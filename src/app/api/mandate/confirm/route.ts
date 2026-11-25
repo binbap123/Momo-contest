@@ -1,0 +1,32 @@
+// Người dùng xác nhận (và có thể sửa) điều kiện trên thẻ ủy quyền.
+import { and, eq } from "drizzle-orm";
+import { z } from "zod";
+import { db } from "@/db";
+import { mandates } from "@/db/schema";
+import { Conditions } from "@/core/mandate";
+import { jsonError, readBody } from "@/core/http";
+
+/** Thời gian hiệu lực của giấy ủy quyền sau khi xác nhận. TODO: chốt con số với nhóm. */
+export const MANDATE_TTL_MINUTES = 30;
+
+const Body = z.object({ sessionId: z.uuid(), mandateId: z.uuid(), conditions: Conditions });
+
+export async function POST(req: Request) {
+  const body = await readBody(req, Body);
+  if ("error" in body) return body.error;
+  const { sessionId, mandateId, conditions } = body.data;
+
+  const [m] = await db.select().from(mandates).where(and(eq(mandates.id, mandateId), eq(mandates.sessionId, sessionId)));
+  if (!m) return jsonError("Không tìm thấy giấy ủy quyền.", 404);
+  if (m.status === "used" || m.status === "expired") return jsonError("Giấy ủy quyền đã dùng hoặc đã hết hạn, hãy tạo lệnh mới.", 409);
+
+  // Sửa điều kiện sau khi đã xác nhận -> tăng phiên bản (đặc tả mục 3, bước 3).
+  const changed = JSON.stringify(m.conditions) !== JSON.stringify(conditions);
+  const version = m.status === "confirmed" && changed ? m.version + 1 : m.version;
+  const expiresAt = new Date(Date.now() + MANDATE_TTL_MINUTES * 60_000);
+
+  const [row] = await db.update(mandates)
+    .set({ conditions, service: conditions.service, status: "confirmed", version, expiresAt })
+    .where(eq(mandates.id, mandateId)).returning();
+  return Response.json({ mandateId: row.id, version: row.version, status: row.status, expiresAt: row.expiresAt, conditions: row.conditions });
+}
