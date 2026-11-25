@@ -1,3 +1,4 @@
+import type { Conditions } from "../core/mandate";
 import { pgTable, uuid, text, integer, bigint, jsonb, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 
 /** Một dòng tiền trên đơn cuối. kind "fee" là phí; chỉ phí có mã trong danh mục dịch vụ mới được coi là đã thỏa thuận. */
@@ -24,7 +25,7 @@ export const mandates = pgTable("mandates", {
   version: integer("version").notNull().default(1),
   service: text("service").notNull(),              // bus | movie | electricity | water | mobile_data
   rawText: text("raw_text").notNull(),             // lời dặn gốc
-  conditions: jsonb("conditions").notNull(),       // điều kiện đã chuẩn hoá
+  conditions: jsonb("conditions").$type<Conditions>().notNull(),      // điều kiện đã chuẩn hoá
   status: text("status").notNull().default("draft"), // draft | confirmed | used | expired
   expiresAt: timestamp("expires_at", { withTimezone: true }),
   createdAt: now(),

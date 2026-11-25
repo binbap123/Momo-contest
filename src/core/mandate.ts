@@ -1,0 +1,37 @@
+import { z } from "zod";
+
+export const Budget = z.object({
+  op: z.enum(["lte", "lt"]),          // "tối đa" = lte, "dưới" = lt
+  amountVnd: z.number().int().positive(),
+});
+export type Budget = z.infer<typeof Budget>;
+
+const base = { budget: Budget, escalateIf: z.array(z.string()).default([]) };
+const time = z.string().regex(/^\d{2}:\d{2}$/);
+const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+export const BusCond = z.object({ service: z.literal("bus"), ...base,
+  origin: z.string(), destination: z.string(), date, departFrom: time, departTo: time,
+  quantity: z.number().int().min(1).max(6),
+  seatsAdjacent: z.boolean(), deck: z.enum(["lower", "upper", "any"]),
+  operatorIds: z.array(z.string()).nullable().default(null) }); // bổ sung theo đặc tả 4.1; null = mọi nhà xe
+
+export const MovieCond = z.object({ service: z.literal("movie"), ...base,
+  movieId: z.string(), cinemaIds: z.array(z.string()).nullable(), // null = mọi rạp đã cho phép
+  date, timeFrom: time, timeTo: time, quantity: z.number().int().min(1).max(8),
+  language: z.enum(["subtitled", "dubbed", "any"]), seatsAdjacent: z.boolean(), noCombo: z.boolean() });
+
+const utility = { ...base, placeId: z.string(), period: z.string().regex(/^\d{4}-\d{2}$/) };
+export const ElecCond = z.object({ service: z.literal("electricity"), ...utility });
+export const WaterCond = z.object({ service: z.literal("water"), ...utility });
+
+export const DataCond = z.object({ service: z.literal("mobile_data"), ...base,
+  contactId: z.string(), subscriberId: z.string(), days: z.number().int().positive(),
+  allocation: z.enum(["daily", "total"]), gb: z.number().positive(),
+  network: z.enum(["4g", "5g", "any"]), autoRenew: z.literal(false), // bản thi chỉ mua một lần
+  scope: z.string().nullable().default(null) }); // bổ sung theo đặc tả 4.4: phạm vi truy cập; null = mọi ứng dụng
+
+export const Conditions = z.discriminatedUnion("service", [BusCond, MovieCond, ElecCond, WaterCond, DataCond]);
+export type Conditions = z.infer<typeof Conditions>;
+export type Service = Conditions["service"];
+export const SERVICES = ["bus", "movie", "electricity", "water", "mobile_data"] as const satisfies readonly Service[];

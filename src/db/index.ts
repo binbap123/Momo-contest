@@ -23,3 +23,6 @@ export const db = new Proxy({} as Db, {
     return typeof value === "function" ? value.bind(real) : value;
   },
 });
+
+/** Kiểu của `tx` trong db.transaction(async (tx) => ...). */
+export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];

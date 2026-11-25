@@ -1,0 +1,288 @@
+// Chuẩn hoá: LLM chỉ trả văn bản thô, code đổi ra giá trị (ngày theo giờ Việt Nam, tiền VND nguyên, khung giờ...).
+import type { Service } from "./mandate";
+
+export const VN_TZ = "Asia/Ho_Chi_Minh";
+
+// ---------------------------------------------------------------- Tiền
+
+// Sửa so với code mẫu: đặt "triệu" trước "tr" trong regex, nếu không "tr" khớp trước và "1 triệu rưỡi" mất phần "rưỡi".
+const UNIT: Record<string, number> = { k: 1e3, "nghìn": 1e3, "ngàn": 1e3, tr: 1e6, "triệu": 1e6, "củ": 1e6 };
+
+export function parseVnd(text: string): number | null {
+  const s = text.normalize("NFC").toLowerCase().replace(/đồng|vnđ|vnd|đ/g, " ").trim();
+  const m = s.match(/(\d+(?:[.,]\d+)*)\s*(triệu|tr|nghìn|ngàn|k|củ)?(\d)?\s*(rưỡi)?/);
+  if (!m) return null;
+  const digits = m[1].replace(/[.,](?=\d{3}(\D|$))/g, "").replace(",", "."); // 900.000 -> 900000; 1,5 -> 1.5
+  const unit = m[2] ? UNIT[m[2]] : 1;
+  let n = parseFloat(digits) * unit;
+  if (m[2] && m[3]) n += (Number(m[3]) / 10) * unit;                           // "1tr5" = 1.500.000
+  if (m[4]) n += 0.5 * unit;                                                    // "1 triệu rưỡi"
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : null;
+}
+
+export function parseBudgetOp(text: string): "lte" | "lt" {
+  return /dưới|nhỏ hơn|ít hơn/.test(text.normalize("NFC").toLowerCase()) ? "lt" : "lte";
+}
+
+/** 900000 -> "900.000đ" */
+export function formatVnd(n: number): string {
+  return `${new Intl.NumberFormat("vi-VN").format(n)}đ`;
+}
+
+// ---------------------------------------------------------------- Ngày
+
+/** Ngày hiện tại theo giờ Việt Nam, dạng YYYY-MM-DD. */
+export function todayVN(now: Date): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: VN_TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+}
+
+export function addDays(date: string, days: number): string {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+/** 0 = Chủ nhật ... 6 = thứ Bảy */
+function weekday(date: string): number {
+  return new Date(`${date}T00:00:00Z`).getUTCDay();
+}
+
+// Không dùng \b: \b của JS chỉ hiểu chữ ASCII nên hỏng với "thứ tư".
+const END = "(?![\\p{L}\\p{N}])";
+const WEEKDAYS: [RegExp, number][] = ([
+  ["chủ nhật|(?<![\\p{L}])cn", 0],
+  ["thứ (hai|2)", 1],
+  ["thứ (ba|3)", 2],
+  ["thứ (tư|4)", 3],
+  ["thứ (năm|5)", 4],
+  ["thứ (sáu|6)", 5],
+  ["thứ (bảy|7)", 6],
+] as const).map(([src, d]) => [new RegExp(`(?:${src})${END}`, "u"), d]);
+
+export type DateResult = { date: string | null; ambiguous: boolean };
+
+/** Đổi cụm ngày tiếng Việt ra YYYY-MM-DD, tính từ thời điểm gửi lệnh theo giờ Việt Nam. */
+export function resolveDate(text: string | null | undefined, now: Date): DateResult {
+  if (!text) return { date: null, ambiguous: false };
+  const s = text.normalize("NFC").toLowerCase();
+  const today = todayVN(now);
+
+  if (/cuối tuần|tuần này|dịp|hôm nào/.test(s) && !WEEKDAYS.some(([re]) => re.test(s))) {
+    return { date: null, ambiguous: true };
+  }
+
+  const dm = s.match(/(\d{1,2})\s*[/-]\s*(\d{1,2})(?:\s*[/-]\s*(\d{4}))?/) ??
+    s.match(/ngày\s+(\d{1,2})\s+tháng\s+(\d{1,2})(?:\s+năm\s+(\d{4}))?/);
+  if (dm) {
+    const [d, mo] = [Number(dm[1]), Number(dm[2])];
+    let y = dm[3] ? Number(dm[3]) : Number(today.slice(0, 4));
+    let candidate = `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    if (!dm[3] && candidate < today) { y += 1; candidate = `${y}-${candidate.slice(5)}`; }
+    const check = new Date(`${candidate}T00:00:00Z`);
+    if (Number.isNaN(check.getTime()) || check.toISOString().slice(0, 10) !== candidate) return { date: null, ambiguous: true };
+    return { date: candidate, ambiguous: false };
+  }
+
+  if (/hôm nay|(?<!\p{L})nay(?!\p{L})/u.test(s)) return { date: today, ambiguous: false };
+  if (/ngày kia|(?<!\p{L})mốt(?!\p{L})/u.test(s)) return { date: addDays(today, 2), ambiguous: false };
+  if (/ngày mai|(?<!\p{L})mai(?!\p{L})/u.test(s)) return { date: addDays(today, 1), ambiguous: false };
+
+  const wd = WEEKDAYS.find(([re]) => re.test(s));
+  if (wd) {
+    const target = wd[1];
+    const nextWeek = /tuần sau|tuần tới/.test(s);
+    if (nextWeek) {
+      // tuần bắt đầu từ thứ Hai
+      const sinceMonday = (weekday(today) + 6) % 7;
+      const nextMonday = addDays(today, 7 - sinceMonday);
+      return { date: addDays(nextMonday, (target + 6) % 7), ambiguous: false };
+    }
+    return { date: addDays(today, (target - weekday(today) + 7) % 7), ambiguous: false };
+  }
+
+  return { date: null, ambiguous: true };
+}
+
+// ---------------------------------------------------------------- Giờ
+
+export type TimeRange = { from: string; to: string; assumed: boolean };
+
+const PARTS_OF_DAY: [RegExp, string, string, boolean][] = [
+  // [mẫu, từ, đến, giờ < 12 cần cộng 12]
+  [/sáng/, "05:00", "10:59", false],
+  [/trưa/, "11:00", "12:59", false],
+  [/chiều/, "13:00", "17:59", true],
+  [/tối|đêm/, "18:00", "23:59", true],
+];
+
+function hhmm(h: number, m: number): string | null {
+  if (h > 23 || m > 59) return null;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+const TIME_TOKEN = /(\d{1,2})\s*(?:h|giờ|:)\s*(\d{2})?/g;
+
+/** Đổi cụm giờ ("tối", "sau 19h", "từ 18h đến 21h30", "19:30") ra khung giờ HH:MM. */
+export function parseTimeRange(text: string | null | undefined): TimeRange | null {
+  if (!text) return null;
+  const s = text.normalize("NFC").toLowerCase();
+  const part = PARTS_OF_DAY.find(([re]) => re.test(s));
+  const times = [...s.matchAll(TIME_TOKEN)].map((m) => {
+    let h = Number(m[1]);
+    if (part?.[3] && h < 12) h += 12; // "9 giờ tối" = 21:00
+    return hhmm(h, Number(m[2] ?? 0));
+  }).filter((t): t is string => t !== null);
+
+  if (times.length >= 2) return { from: times[0], to: times[1], assumed: false };
+  if (times.length === 1) {
+    if (/sau|từ|muộn hơn/.test(s)) return { from: times[0], to: "23:59", assumed: false };
+    if (/trước|không quá|muộn nhất/.test(s)) return { from: part ? part[1] : "00:00", to: times[0], assumed: false };
+    return { from: times[0], to: times[0], assumed: false };
+  }
+  if (part) return { from: part[1], to: part[2], assumed: true }; // hiển thị khoảng đã hiểu để người dùng kiểm tra
+  return null;
+}
+
+/** "Sau 21 giờ thì hỏi tôi" -> ["after:21:00"]; cụm khác giữ nguyên để hiển thị và hỏi lại. */
+export function parseEscalate(text: string | null | undefined): string[] {
+  if (!text) return [];
+  const r = parseTimeRange(text);
+  if (r && /sau|muộn hơn/.test(text.toLowerCase())) return [`after:${r.from}`];
+  return [text.trim()];
+}
+
+// ---------------------------------------------------------------- Kỳ hóa đơn
+
+/** "tháng 10/2026", "10/2026", "tháng 10 năm 2026", "tháng trước", "tháng này" -> "2026-10" */
+export function parsePeriod(text: string | null | undefined, now: Date): string | null {
+  if (!text) return null;
+  const s = text.normalize("NFC").toLowerCase();
+  const [cy, cm] = todayVN(now).split("-").map(Number);
+  const fmt = (y: number, m: number) => `${y}-${String(m).padStart(2, "0")}`;
+  if (/tháng này/.test(s)) return fmt(cy, cm);
+  if (/tháng trước/.test(s)) return cm === 1 ? fmt(cy - 1, 12) : fmt(cy, cm - 1);
+  const m = s.match(/(?:tháng\s*)?(\d{1,2})\s*(?:\/|-|năm)\s*(\d{4})/) ?? s.match(/tháng\s*(\d{1,2})/);
+  if (!m) return null;
+  const month = Number(m[1]);
+  if (month < 1 || month > 12) return null;
+  const year = m[2] ? Number(m[2]) : month > cm ? cy - 1 : cy; // không ghi năm: kỳ gần nhất đã qua
+  return fmt(year, month);
+}
+
+// ---------------------------------------------------------------- Gói data
+
+export function parseDataNeed(text: string | null | undefined): {
+  gb: number | null; days: number | null; allocation: "daily" | "total" | null;
+} {
+  if (!text) return { gb: null, days: null, allocation: null };
+  const s = text.normalize("NFC").toLowerCase();
+  const gbm = s.match(/(\d+(?:[.,]\d+)?)\s*gb/);
+  const dm = s.match(/(\d+)\s*ngày/) ?? (/(1|một)\s*tuần|cả tuần/.test(s) ? ["", "7"] : null);
+  const allocation = /mỗi ngày|\/\s*ngày|một ngày|hằng ngày|hàng ngày/.test(s) ? "daily"
+    : /tổng|cả kỳ|toàn kỳ|cho cả|dùng chung/.test(s) ? "total" : null;
+  return { gb: gbm ? Number(gbm[1].replace(",", ".")) : null, days: dm ? Number(dm[1]) : null, allocation };
+}
+
+// ---------------------------------------------------------------- Gộp kết quả tách lệnh
+
+/** Đầu ra thô của Gemini (xem ParseSchema trong core/llm.ts). */
+export type ParsedRaw = {
+  service: Service | "unknown";
+  origin?: string | null; destination?: string | null; date_text?: string | null; time_text?: string | null;
+  quantity?: number | null;
+  budget_text?: string | null; budget_vnd_guess?: number | null;
+  seat_text?: string | null; movie_text?: string | null; cinema_text?: string | null;
+  language_text?: string | null; combo_text?: string | null;
+  place_alias?: string | null; period_text?: string | null;
+  contact_alias?: string | null; data_text?: string | null; renew_text?: string | null;
+  escalate_text?: string | null;
+  missing: string[];
+};
+
+export type Draft = {
+  service: Service | null;
+  conditions: Record<string, unknown>;
+  missing: string[];      // trường thiếu hoặc mơ hồ, cần hỏi lại
+  assumptions: string[];  // trường code tự hiểu, tô vàng trên thẻ để người dùng kiểm tra
+};
+
+/** Gộp đầu ra thô của LLM thành điều kiện ứng viên. Zod kiểm tra lại ở route.
+ * TODO (Bước 6): tra bí danh trong danh bạ phiên (địa điểm, liên hệ, phim, rạp, bến xe) qua services/*. */
+export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date }): Draft {
+  const missing: string[] = [];
+  const assumptions: string[] = [];
+  if (raw.service === "unknown") return { service: null, conditions: {}, missing: ["service"], assumptions };
+  const service = raw.service;
+  const c: Record<string, unknown> = { service };
+
+  // Ngân sách
+  const parsed = raw.budget_text ? parseVnd(raw.budget_text) : null;
+  const amountVnd = parsed ?? raw.budget_vnd_guess ?? null;
+  if (amountVnd === null) missing.push("budget");
+  else {
+    if (parsed === null) assumptions.push("budget.amountVnd");
+    c.budget = { op: parseBudgetOp(raw.budget_text ?? ""), amountVnd };
+  }
+  c.escalateIf = parseEscalate(raw.escalate_text);
+
+  const dateAndTime = (fromKey: string, toKey: string) => {
+    const d = resolveDate(raw.date_text, ctx.now);
+    if (d.date) c.date = d.date; else missing.push("date");
+    const t = parseTimeRange(raw.time_text ?? raw.date_text);
+    if (t) { c[fromKey] = t.from; c[toKey] = t.to; if (t.assumed) assumptions.push(fromKey, toKey); }
+    else { c[fromKey] = "00:00"; c[toKey] = "23:59"; assumptions.push(fromKey, toKey); }
+  };
+  const seatText = (raw.seat_text ?? "").toLowerCase();
+
+  switch (service) {
+    case "bus": {
+      if (raw.origin) c.origin = raw.origin.trim(); else missing.push("origin");
+      if (raw.destination) c.destination = raw.destination.trim(); else missing.push("destination");
+      dateAndTime("departFrom", "departTo");
+      if (raw.quantity) c.quantity = raw.quantity; else missing.push("quantity");
+      c.seatsAdjacent = /cạnh nhau|liền nhau|kề nhau|sát nhau/.test(seatText);
+      c.deck = /tầng dưới/.test(seatText) ? "lower" : /tầng trên/.test(seatText) ? "upper" : "any";
+      c.operatorIds = null;
+      break;
+    }
+    case "movie": {
+      // TODO (Bước 6): movieId, cinemaIds tra từ movie_text, cinema_text trong danh mục services/movie/data.ts
+      if (!raw.movie_text) missing.push("movieId");
+      if (!raw.cinema_text) missing.push("cinemaIds");
+      dateAndTime("timeFrom", "timeTo");
+      if (raw.quantity) c.quantity = raw.quantity; else missing.push("quantity");
+      const lang = (raw.language_text ?? "").toLowerCase();
+      c.language = /phụ đề|vietsub/.test(lang) ? "subtitled" : /lồng tiếng|thuyết minh/.test(lang) ? "dubbed" : "any";
+      c.seatsAdjacent = /cạnh nhau|liền nhau|kề nhau|sát nhau/.test(seatText);
+      c.noCombo = /không|khỏi|bỏ/.test((raw.combo_text ?? "").toLowerCase());
+      break;
+    }
+    case "electricity":
+    case "water": {
+      // TODO (Bước 6): placeId tra place_alias trong danh bạ phiên (services/utility/data.ts), không để LLM suy ra mã khách
+      if (!raw.place_alias) missing.push("placeId");
+      const period = parsePeriod(raw.period_text, ctx.now);
+      if (period) c.period = period; else missing.push("period");
+      break;
+    }
+    case "mobile_data": {
+      // TODO (Bước 6): contactId, subscriberId tra contact_alias trong danh bạ thuê bao (services/mobile/data.ts)
+      if (!raw.contact_alias) missing.push("contactId");
+      const need = parseDataNeed(raw.data_text);
+      if (need.gb !== null) c.gb = need.gb; else missing.push("gb");
+      if (need.days !== null) c.days = need.days; else missing.push("days");
+      if (need.allocation) c.allocation = need.allocation; else missing.push("allocation"); // "2 GB mỗi ngày hay cả kỳ?"
+      const net = (raw.data_text ?? "").toLowerCase();
+      c.network = /5g/.test(net) ? "5g" : /4g/.test(net) ? "4g" : "any";
+      const renew = (raw.renew_text ?? "").toLowerCase();
+      if (/không gia hạn|dừng|một lần|1 lần/.test(renew) || !renew) {
+        c.autoRenew = false;
+        if (!renew) assumptions.push("autoRenew");
+      } else missing.push("autoRenew"); // bản thi chỉ mua một lần: hỏi người dùng có muốn mua một lần không
+      c.scope = null;
+      break;
+    }
+  }
+
+  return { service, conditions: c, missing: [...new Set([...raw.missing, ...missing])], assumptions };
+}
