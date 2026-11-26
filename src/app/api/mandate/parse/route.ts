@@ -39,5 +39,5 @@ export async function POST(req: Request) {
   }).returning({ id: mandates.id });
 
   return Response.json({ mandateId: row.id, conditions: check.success ? check.data : draft.conditions,
-    missing, assumptions: draft.assumptions, rawText: text });
+    missing, assumptions: draft.assumptions, choices: draft.choices ?? {}, rawText: text });
 }

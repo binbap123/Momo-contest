@@ -80,6 +80,19 @@ export const seatBookings = pgTable("seat_bookings", {
   transactionId: uuid("transaction_id").notNull(),
 }, (t) => [uniqueIndex("seat_once").on(t.sessionId, t.showId, t.seatCode)]);
 
+/** Lượt kích hoạt gói data thử nghiệm, ghi cùng transaction với ghi nợ. Mỗi đơn kích hoạt tối đa một lần (ca DATA-01). */
+export const dataActivations = pgTable("data_activations", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  sessionId: uuid("session_id").notNull(),
+  orderId: uuid("order_id").notNull(),
+  transactionId: uuid("transaction_id").notNull(),
+  subscriberId: text("subscriber_id").notNull(),
+  packageId: text("package_id").notNull(),
+  termsVersion: text("terms_version").notNull(),
+  activatedAt: timestamp("activated_at", { withTimezone: true }).defaultNow().notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+}, (t) => [uniqueIndex("data_activation_once").on(t.orderId)]);
+
 export const blockLog = pgTable("block_log", {
   id: uuid("id").primaryKey().defaultRandom(),
   sessionId: uuid("session_id").notNull(),
