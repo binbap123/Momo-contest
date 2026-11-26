@@ -1,5 +1,6 @@
 // Chuẩn hoá: LLM chỉ trả văn bản thô, code đổi ra giá trị (ngày theo giờ Việt Nam, tiền VND nguyên, khung giờ...).
 import type { Service } from "./mandate";
+import { places, resolvePlace } from "@/services/utility/data";
 
 export const VN_TZ = "Asia/Ho_Chi_Minh";
 
@@ -204,6 +205,7 @@ export type Draft = {
   conditions: Record<string, unknown>;
   missing: string[];      // trường thiếu hoặc mơ hồ, cần hỏi lại
   assumptions: string[];  // trường code tự hiểu, tô vàng trên thẻ để người dùng kiểm tra
+  choices?: Record<string, { id: string; label: string }[]>; // trường mơ hồ -> danh sách để người dùng chọn
 };
 
 /** Gộp đầu ra thô của LLM thành điều kiện ứng viên. Zod kiểm tra lại ở route.
@@ -211,6 +213,7 @@ export type Draft = {
 export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date }): Draft {
   const missing: string[] = [];
   const assumptions: string[] = [];
+  const choices: NonNullable<Draft["choices"]> = {};
   if (raw.service === "unknown") return { service: null, conditions: {}, missing: ["service"], assumptions };
   const service = raw.service;
   const c: Record<string, unknown> = { service };
@@ -259,8 +262,14 @@ export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date }): Draft {
     }
     case "electricity":
     case "water": {
-      // TODO (Bước 6): placeId tra place_alias trong danh bạ phiên (services/utility/data.ts), không để LLM suy ra mã khách
-      if (!raw.place_alias) missing.push("placeId");
+      // Bí danh địa điểm tra trong danh bạ phiên; mã khách lấy từ danh bạ, không để LLM suy ra.
+      // Không nói địa điểm hoặc bí danh khớp nhiều nơi -> hỏi lại kèm danh sách địa điểm đã lưu (CH-05).
+      const match = resolvePlace(raw.place_alias);
+      if (match.kind === "one") c.placeId = match.place.id;
+      else {
+        missing.push("placeId");
+        choices.placeId = (match.kind === "many" ? match.places : places).map((p) => ({ id: p.id, label: `${p.name} · ${p.address}` }));
+      }
       const period = parsePeriod(raw.period_text, ctx.now);
       if (period) c.period = period; else missing.push("period");
       break;
@@ -284,5 +293,6 @@ export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date }): Draft {
     }
   }
 
-  return { service, conditions: c, missing: [...new Set([...raw.missing, ...missing])], assumptions };
+  return { service, conditions: c, missing: [...new Set([...raw.missing, ...missing])], assumptions,
+    ...(Object.keys(choices).length ? { choices } : {}) };
 }
