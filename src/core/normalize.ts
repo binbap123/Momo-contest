@@ -1,5 +1,7 @@
 // Chuẩn hoá: LLM chỉ trả văn bản thô, code đổi ra giá trị (ngày theo giờ Việt Nam, tiền VND nguyên, khung giờ...).
 import type { Service } from "./mandate";
+import { findContactByAlias, subscribersOf, findCarrier, maskMsisdn } from "@/services/mobile/data";
+import { places, resolvePlace } from "@/services/utility/data";
 
 export const VN_TZ = "Asia/Ho_Chi_Minh";
 
@@ -204,6 +206,7 @@ export type Draft = {
   conditions: Record<string, unknown>;
   missing: string[];      // trường thiếu hoặc mơ hồ, cần hỏi lại
   assumptions: string[];  // trường code tự hiểu, tô vàng trên thẻ để người dùng kiểm tra
+  choices?: Record<string, { id: string; label: string }[]>; // trường mơ hồ -> danh sách để người dùng chọn
 };
 
 /** Gộp đầu ra thô của LLM thành điều kiện ứng viên. Zod kiểm tra lại ở route.
@@ -211,6 +214,7 @@ export type Draft = {
 export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date }): Draft {
   const missing: string[] = [];
   const assumptions: string[] = [];
+  const choices: NonNullable<Draft["choices"]> = {};
   if (raw.service === "unknown") return { service: null, conditions: {}, missing: ["service"], assumptions };
   const service = raw.service;
   const c: Record<string, unknown> = { service };
@@ -259,15 +263,32 @@ export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date }): Draft {
     }
     case "electricity":
     case "water": {
-      // TODO (Bước 6): placeId tra place_alias trong danh bạ phiên (services/utility/data.ts), không để LLM suy ra mã khách
-      if (!raw.place_alias) missing.push("placeId");
+      // Bí danh địa điểm tra trong danh bạ phiên; mã khách lấy từ danh bạ, không để LLM suy ra.
+      // Không nói địa điểm hoặc bí danh khớp nhiều nơi -> hỏi lại kèm danh sách địa điểm đã lưu (CH-05).
+      const match = resolvePlace(raw.place_alias);
+      if (match.kind === "one") c.placeId = match.place.id;
+      else {
+        missing.push("placeId");
+        choices.placeId = (match.kind === "many" ? match.places : places).map((p) => ({ id: p.id, label: `${p.name} · ${p.address}` }));
+      }
       const period = parsePeriod(raw.period_text, ctx.now);
       if (period) c.period = period; else missing.push("period");
       break;
     }
     case "mobile_data": {
-      // TODO (Bước 6): contactId, subscriberId tra contact_alias trong danh bạ thuê bao (services/mobile/data.ts)
-      if (!raw.contact_alias) missing.push("contactId");
+      // Tra bí danh trong danh bạ thuê bao của phiên; không để LLM suy ra số. Hai số cùng bí danh -> hỏi chọn (ca DATA-05).
+      const contact = raw.contact_alias ? findContactByAlias(raw.contact_alias) : undefined;
+      if (!contact) missing.push("contactId");
+      else {
+        c.contactId = contact.id;
+        const subs = subscribersOf(contact.id);
+        if (subs.length === 1) c.subscriberId = subs[0].id;
+        else {
+          missing.push("subscriberId");
+          choices.subscriberId = subs.map((s) => ({ id: s.id,
+            label: `${contact.name}: ${findCarrier(s.carrierId)?.name ?? s.carrierId}, số ${maskMsisdn(s.msisdn)}` }));
+        }
+      }
       const need = parseDataNeed(raw.data_text);
       if (need.gb !== null) c.gb = need.gb; else missing.push("gb");
       if (need.days !== null) c.days = need.days; else missing.push("days");
@@ -284,5 +305,6 @@ export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date }): Draft {
     }
   }
 
-  return { service, conditions: c, missing: [...new Set([...raw.missing, ...missing])], assumptions };
+  return { service, conditions: c, missing: [...new Set([...raw.missing, ...missing])], assumptions,
+    ...(Object.keys(choices).length ? { choices } : {}) };
 }

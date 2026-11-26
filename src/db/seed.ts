@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { db } from "./index";
-import { sessions, wallets, bills } from "./schema";
+import { sessions, wallets, bills, billPayments } from "./schema";
 import { initialBills } from "../services/utility/data";
 
 /** Số dư thử nghiệm đầu phiên (VND). */
@@ -23,6 +23,7 @@ export async function resetSession(sessionId: string): Promise<void> {
   await db.transaction(async (tx) => {
     await tx.update(wallets).set({ balanceVnd: INITIAL_BALANCE_VND }).where(eq(wallets.sessionId, sessionId));
     await tx.delete(bills).where(eq(bills.sessionId, sessionId));
+    await tx.delete(billPayments).where(eq(billPayments.sessionId, sessionId)); // nếu không, hóa đơn mới nạp vẫn bị coi là đã trả
     const seed = initialBills();
     if (seed.length) await tx.insert(bills).values(seed.map((b) => ({ ...b, sessionId })));
   });
