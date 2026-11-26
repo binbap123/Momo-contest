@@ -4,9 +4,12 @@
 pnpm test            # = pnpm vitest run
 ```
 
-`normalize.test.ts` và `verify.test.ts` chạy không cần database.
+`normalize.test.ts`, `verify.test.ts` và `utility.test.ts` chạy không cần database.
 
-## Test ghi nợ song song (`wallet.test.ts`)
+`utility.db.test.ts` chạy luồng điện/nước từ đầu đến cuối (tra, tạo đơn, sửa đơn, kiểm tra, ghi nợ) cho các ca
+OK-03, OK-04, DI-01, DI-02, NU-01, NU-02, CH-02. Cũng cần `TEST_DATABASE_URL` như dưới đây.
+
+## Test trên database (`wallet.test.ts`, `utility.db.test.ts`)
 
 Test này cần một PostgreSQL **riêng cho test** (không dùng database Supabase đang chạy demo). Không có
 `TEST_DATABASE_URL` thì test tự bỏ qua (skip).
