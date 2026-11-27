@@ -1,7 +1,8 @@
 // Vé xe khách liên tỉnh: các ca nghiệm thu OK-01, XE-01, XE-02, CH-04 và các quy tắc B0–B12 (phần không cần database).
 // Phần cần database (live.recheck / fulfil trên seat_bookings) nằm ở bus.db.test.ts.
 import { describe, expect, it } from "vitest";
-import type { Conditions } from "@/core/mandate";
+import { Conditions } from "@/core/mandate";
+import { normalizeParsed, type ParsedRaw } from "@/core/normalize";
 import type { OrderRow } from "@/db/schema";
 import type { Tx } from "@/db";
 import { verify } from "@/core/verify";
@@ -75,6 +76,41 @@ describe("danh mục xe (đặc tả mục 8)", () => {
     expect(arePairAdjacent("sleeper_1_2", "A02", "A03")).toBe(true);
     // Khác tầng không bao giờ kề nhau
     expect(isAdjacentGroup(layoutById("sleeper_2_1")!, ["A01", "B02"])).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------- Chuẩn hoá lệnh
+
+describe("chuẩn hoá lệnh xe: tra bí danh thành phố", () => {
+  const raw: ParsedRaw = {
+    service: "bus", origin: "Sài Gòn", destination: "Đà Lạt", date_text: "tối thứ Sáu", time_text: null,
+    quantity: 2, budget_text: "tối đa 900.000đ", budget_vnd_guess: null,
+    seat_text: "hai giường tầng dưới cạnh nhau", escalate_text: "Sau 21 giờ thì hỏi tôi", missing: [],
+  };
+
+  it("bí danh đổi ra tên chuẩn và tô vàng để người dùng kiểm tra", () => {
+    const d = normalizeParsed(raw, { now: NOW });
+    expect(d.missing).toEqual([]);
+    expect(d.conditions).toMatchObject({ origin: "TP.HCM", destination: "Đà Lạt" });
+    expect(d.assumptions).toContain("origin");
+    expect(d.assumptions).not.toContain("destination"); // đã đúng tên chuẩn
+  });
+
+  it("lệnh đã chuẩn hoá tìm ra chuyến OK-01", () => {
+    const d = normalizeParsed(raw, { now: NOW });
+    const c = Conditions.parse(d.conditions) as BusCond;
+    expect(searchBus(c).options[0]?.tripId).toBe("gcn_1930");
+  });
+
+  it("thành phố không có trong danh mục thì hỏi lại ngay, kèm danh sách để chọn", () => {
+    const d = normalizeParsed({ ...raw, destination: "Hà Nội" }, { now: NOW });
+    expect(d.missing).toContain("destination");
+    expect(d.conditions).not.toHaveProperty("destination");
+    expect(d.choices?.destination?.map((x) => x.id)).toEqual(["TP.HCM", "Đà Lạt"]);
+  });
+
+  it("thiếu điểm đi thì hỏi lại", () => {
+    expect(normalizeParsed({ ...raw, origin: null }, { now: NOW }).missing).toContain("origin");
   });
 });
 
