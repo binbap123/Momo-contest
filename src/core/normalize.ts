@@ -2,6 +2,7 @@
 import type { Service } from "./mandate";
 import { findContactByAlias, subscribersOf, findCarrier, maskMsisdn } from "@/services/mobile/data";
 import { places, resolvePlace } from "@/services/utility/data";
+import { cities, resolveCity } from "@/services/bus/data";
 
 export const VN_TZ = "Asia/Ho_Chi_Minh";
 
@@ -240,8 +241,18 @@ export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date }): Draft {
 
   switch (service) {
     case "bus": {
-      if (raw.origin) c.origin = raw.origin.trim(); else missing.push("origin");
-      if (raw.destination) c.destination = raw.destination.trim(); else missing.push("destination");
+      // Bí danh thành phố tra trong danh mục ("Sài Gòn" -> "TP.HCM"). Không nhận ra thì hỏi lại kèm danh sách,
+      // không để chuỗi lạ đi tới bước tìm rồi mới báo "không có chuyến".
+      for (const [key, text] of [["origin", raw.origin], ["destination", raw.destination]] as const) {
+        const city = resolveCity(text);
+        if (city) {
+          c[key] = city.name;
+          if (text!.trim() !== city.name) assumptions.push(key); // tô vàng: code đã đổi bí danh
+        } else {
+          missing.push(key);
+          choices[key] = cities.map((x) => ({ id: x.name, label: x.name }));
+        }
+      }
       dateAndTime("departFrom", "departTo");
       if (raw.quantity) c.quantity = raw.quantity; else missing.push("quantity");
       c.seatsAdjacent = /cạnh nhau|liền nhau|kề nhau|sát nhau/.test(seatText);
