@@ -57,8 +57,8 @@ export function MandateCard({ draft, confirmed, catalog, busy, error, onConfirm 
   const tone = (key: string) => (missing.has(key) || (c[key] === undefined && key !== "service") ? "missing" : assumed.has(key) ? "assumed" : "ok");
   const choicesFor = (key: string, fallback: Choice[]) => draft.choices[key]?.length ? draft.choices[key] : fallback;
 
-  const row = (key: string, input: ReactNode, hint?: ReactNode) => (
-    <Field key={key} label={FIELD_LABEL[key] ?? key} tone={tone(key)} hint={hint}>{input}</Field>
+  const row = (key: string, input: ReactNode, hint?: ReactNode, wide?: boolean) => (
+    <Field key={key} label={FIELD_LABEL[key] ?? key} tone={tone(key)} hint={hint} wide={wide}>{input}</Field>
   );
   const str = (k: string) => (typeof c[k] === "string" ? (c[k] as string) : "");
   const num = (k: string) => (typeof c[k] === "number" ? String(c[k]) : "");
@@ -126,7 +126,7 @@ export function MandateCard({ draft, confirmed, catalog, busy, error, onConfirm 
       ];
       case "electricity":
       case "water": return [
-        row("placeId", select("placeId", choicesFor("placeId", catalog.places)), "Mã khách lấy từ danh bạ địa điểm, AI không tự suy ra."),
+        row("placeId", select("placeId", choicesFor("placeId", catalog.places)), "Mã khách lấy từ danh bạ địa điểm, AI không tự suy ra.", true),
         row("period", <input className="field" type="month" value={str("period")} onChange={(e) => set("period", e.target.value || undefined)} />,
           "Kỳ ghi trên công nợ, có thể khác tháng đến hạn."),
       ];
@@ -134,7 +134,7 @@ export function MandateCard({ draft, confirmed, catalog, busy, error, onConfirm 
         const subs = draft.choices.subscriberId?.length ? draft.choices.subscriberId
           : catalog.subscribers.filter((x) => !c.contactId || x.contactId === c.contactId);
         return [
-          <Field key="sub" label={FIELD_LABEL.subscriberId} tone={tone("subscriberId") === "ok" ? tone("contactId") : tone("subscriberId")}
+          <Field key="sub" wide label={FIELD_LABEL.subscriberId} tone={tone("subscriberId") === "ok" ? tone("contactId") : tone("subscriberId")}
             hint="Nhà mạng của số này là bên nhận tiền.">
             <select className="field" value={str("subscriberId")} onChange={(e) => {
               const sub = catalog.subscribers.find((x) => x.id === e.target.value);
@@ -230,10 +230,12 @@ export function MandateCard({ draft, confirmed, catalog, busy, error, onConfirm 
   );
 }
 
-function Field({ label, tone, hint, children }: { label: string; tone: "ok" | "missing" | "assumed"; hint?: ReactNode; children: ReactNode }) {
+function Field({ label, tone, hint, children, wide }: {
+  label: string; tone: "ok" | "missing" | "assumed"; hint?: ReactNode; children: ReactNode; wide?: boolean;
+}) {
   const ring = tone === "missing" ? "border-red-300 bg-red-50/60" : tone === "assumed" ? "border-amber-300 bg-amber-50/70" : "border-transparent";
   return (
-    <div className={`rounded-xl border p-2 ${ring}`}>
+    <div className={`min-w-0 rounded-xl border p-2 ${ring} ${wide ? "sm:col-span-2" : ""}`}>
       <div className="mb-1 flex items-center gap-2 text-xs font-medium text-zinc-600">
         {label}
         {tone === "missing" && <Badge tone="red">Thiếu</Badge>}
