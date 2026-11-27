@@ -1,0 +1,61 @@
+// Định dạng hiển thị phía trình duyệt (không import core/normalize để bundle client khỏi kéo danh mục dịch vụ).
+import type { Service, Verdict } from "./types";
+
+export const vnd = (n: number) => `${new Intl.NumberFormat("vi-VN").format(n)}đ`;
+
+export const SERVICE_LABEL: Record<Service, string> = {
+  bus: "Vé xe khách", movie: "Vé xem phim", electricity: "Tiền điện", water: "Tiền nước", mobile_data: "Gói data 4G/5G",
+};
+
+export const SERVICE_ICON: Record<Service, string> = { bus: "🚌", movie: "🎬", electricity: "⚡", water: "💧", mobile_data: "📶" };
+
+export const VERDICT_LABEL: Record<Verdict, string> = { MATCH: "KHỚP", CLARIFY: "CẦN LÀM RÕ", BLOCK: "CHẶN" };
+
+export function dateTime(iso: string): string {
+  return new Intl.DateTimeFormat("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit",
+    day: "2-digit", month: "2-digit" }).format(new Date(iso));
+}
+
+/** "2026-11-27" -> "Thứ Sáu, 27/11/2026" */
+export function dayLabel(date: string): string {
+  const d = new Date(`${date}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return date;
+  const wd = ["Chủ nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"][d.getUTCDay()];
+  return `${wd}, ${date.slice(8, 10)}/${date.slice(5, 7)}/${date.slice(0, 4)}`;
+}
+
+/** "after:21:00" -> "Sau 21:00 thì hỏi tôi" */
+export function escalateLabel(item: string): string {
+  const m = item.match(/^after:(\d{2}:\d{2})$/);
+  return m ? `Sau ${m[1]} thì hỏi tôi` : item;
+}
+
+/** Nhãn tiếng Việt cho các khóa trong details của đơn cuối. */
+export const DETAIL_LABEL: Record<string, string> = {
+  tripId: "Mã chuyến", date: "Ngày đi", departAt: "Giờ chạy", operatorName: "Nhà xe", seats: "Mã giường", seatLabels: "Vị trí giường",
+  service: "Dịch vụ", providerId: "Đơn vị thu", customerCode: "Mã khách hàng", billCode: "Mã hóa đơn", period: "Kỳ hóa đơn",
+  contactId: "Liên hệ", subscriberId: "Thuê bao", msisdnMasked: "Số nhận data", carrierId: "Nhà mạng", packageId: "Mã gói",
+  termsVersion: "Phiên bản điều khoản", quota: "Dung lượng", days: "Thời hạn (ngày)", autoRenew: "Tự gia hạn",
+};
+
+export function detailValue(key: string, v: unknown): string {
+  if (v === undefined || v === null || v === "") return "— (thiếu)";
+  if (key === "autoRenew") return v ? "Có" : "Không, mua một lần";
+  if (key === "service" && typeof v === "string" && v in SERVICE_LABEL) return SERVICE_LABEL[v as Service];
+  if (key === "period" && typeof v === "string" && /^\d{4}-\d{2}$/.test(v)) return `${v.slice(5)}/${v.slice(0, 4)}`;
+  if (key === "date" && typeof v === "string") return dayLabel(v);
+  if (Array.isArray(v)) return v.join(", ");
+  if (typeof v === "object") return JSON.stringify(v);
+  return String(v);
+}
+
+/** Tên trường trên thẻ ủy quyền (khớp khóa conditions và đường dẫn Zod trong `missing`). */
+export const FIELD_LABEL: Record<string, string> = {
+  service: "Dịch vụ", budget: "Ngân sách", "budget.amountVnd": "Ngân sách", "budget.op": "Cách tính ngân sách",
+  origin: "Điểm đi", destination: "Điểm đến", date: "Ngày", departFrom: "Khởi hành từ", departTo: "Khởi hành đến",
+  quantity: "Số vé", seatsAdjacent: "Ghế cạnh nhau", deck: "Tầng", operatorIds: "Nhà xe",
+  movieId: "Phim", cinemaIds: "Rạp", timeFrom: "Suất từ", timeTo: "Suất đến", language: "Ngôn ngữ", noCombo: "Không combo",
+  placeId: "Địa điểm", period: "Kỳ hóa đơn",
+  contactId: "Người nhận data", subscriberId: "Số thuê bao", days: "Số ngày", allocation: "Cách tính dung lượng", gb: "Dung lượng (GB)",
+  network: "Loại mạng", autoRenew: "Gia hạn", scope: "Phạm vi", escalateIf: "Dặn phải hỏi",
+};

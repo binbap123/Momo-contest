@@ -6,6 +6,7 @@ import { Conditions } from "@/core/mandate";
 import { normalizeParsed, type ParsedRaw } from "@/core/normalize";
 import { generateJson, LlmUnavailableError, ParseSchema, PARSE_SYSTEM_PROMPT, takeLlmQuota } from "@/core/llm";
 import { jsonError, readBody } from "@/core/http";
+import { cachedParse } from "@/core/samples";
 
 const Body = z.object({ sessionId: z.uuid(), text: z.string().trim().min(1).max(500) });
 
@@ -14,17 +15,18 @@ export async function POST(req: Request) {
   if ("error" in body) return body.error;
   const { sessionId, text } = body.data;
 
-  // TODO: kết quả của 5 câu mẫu lưu sẵn trong file JSON để bấm câu mẫu không tốn lượt gọi.
-  if (!takeLlmQuota(sessionId)) {
-    return jsonError("Phiên này đã dùng hết lượt tách lệnh bằng AI. Bạn có thể nhập điều kiện bằng tay.", 429, { fallback: "manual" });
-  }
-
-  let raw: ParsedRaw;
-  try {
-    raw = await generateJson<ParsedRaw>(PARSE_SYSTEM_PROMPT, text, ParseSchema);
-  } catch (e) {
-    if (e instanceof LlmUnavailableError) return jsonError(e.message, 503, { fallback: "manual" });
-    throw e;
+  // Câu mẫu dùng đầu ra lưu sẵn, không tốn lượt gọi (hướng dẫn bước 4, tiết kiệm quota).
+  let raw: ParsedRaw | null = cachedParse(text);
+  if (!raw) {
+    if (!takeLlmQuota(sessionId)) {
+      return jsonError("Phiên này đã dùng hết lượt tách lệnh bằng AI. Bạn có thể nhập điều kiện bằng tay.", 429, { fallback: "manual" });
+    }
+    try {
+      raw = await generateJson<ParsedRaw>(PARSE_SYSTEM_PROMPT, text, ParseSchema);
+    } catch (e) {
+      if (e instanceof LlmUnavailableError) return jsonError(e.message, 503, { fallback: "manual" });
+      throw e;
+    }
   }
 
   const draft = normalizeParsed(raw, { now: new Date() }); // TODO (Bước 6): tra alias trong danh bạ phiên
