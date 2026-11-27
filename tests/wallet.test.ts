@@ -1,7 +1,7 @@
 // Test ghi nợ trên database thật. Bị bỏ qua khi chưa có TEST_DATABASE_URL — xem tests/README.md.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { busConditions } from "./fixtures";
+import { busConditions, busDetails, busLines } from "./fixtures";
 
 const TEST_DB = process.env.TEST_DATABASE_URL;
 
@@ -23,8 +23,8 @@ describe.skipIf(!TEST_DB)("pay() trên database thật", async () => {
     const total = opts.totalVnd ?? 840_000;
     const [o] = await db.insert(orders).values({
       sessionId: s.id, mandateId: m.id, payeeId: opts.payeeId ?? "payee_bus_gio_cao_nguyen",
-      lines: [{ kind: "ticket", label: "Giường A1", amountVnd: total / 2 }, { kind: "ticket", label: "Giường A3", amountVnd: total / 2 }],
-      totalVnd: total, details: { seats: ["A1", "A3"] },
+      lines: busLines.map((l) => ({ ...l, amountVnd: total / 2 })), // đơn xe hợp lệ (fixtures), giường A04–A05
+      totalVnd: total, details: busDetails,
     }).returning();
     return { sessionId: s.id, orderId: o.id, mandateId: m.id };
   }

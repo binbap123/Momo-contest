@@ -1,12 +1,174 @@
-// TODO (Bước 6): danh mục chuyến (ít nhất 2 chuyến cùng tuyến), sơ đồ giường 2 tầng với deck/row/side, cặp ghế kề nhau tính sẵn. Ngày tính tương đối theo ngày mở phiên.
-
+// Dữ liệu hư cấu cho vé xe khách liên tỉnh: thành phố, nhà xe, sơ đồ giường 2 tầng, chuyến chạy hằng ngày.
+// Chuyến chạy mỗi ngày nên "ngày vé mẫu dịch chuyển theo ngày mở phiên" (đặc tả mục 8): ngày nào giám khảo thử cũng có chuyến.
+// Tên nhà xe, giá và sơ đồ đều tự đặt, không trùng dữ liệu thật.
 import type { VerifiedPayee } from "@/core/verify";
 
-/** Danh bạ người nhận đã xác minh (hư cấu). TODO (Bước 6): bổ sung theo danh mục. */
-export const verifiedPayees: VerifiedPayee[] = [
-  { id: "payee_bus_gio_cao_nguyen", name: "Nhà xe Gió Cao Nguyên (hư cấu)", services: ["bus"] },
-  { id: "payee_bus_bien_xanh", name: "Nhà xe Biển Xanh Lam (hư cấu)", services: ["bus"] },
+// ---------------------------------------------------------------- Thành phố
+
+export type City = { id: string; name: string; aliases: string[] };
+
+/** Bí danh viết thường, bỏ dấu cách và dấu câu (xem foldCity). */
+export const cities: City[] = [
+  { id: "hcm", name: "TP.HCM", aliases: ["tphcm", "hcm", "hồchíminh", "tphồchíminh", "thànhphốhồchíminh", "sàigòn", "saigon", "sg"] },
+  { id: "dalat", name: "Đà Lạt", aliases: ["đàlạt", "dalat"] },
 ];
 
-/** Phí được phép xuất hiện trên đơn. Rỗng = mọi dòng "fee" đều bị chặn (C4). */
+const foldCity = (s: string) => s.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+
+/** "TP.HCM", "Sài Gòn", "tp hcm" -> "hcm"; không nhận ra thì undefined. */
+export function resolveCity(text: string | null | undefined): City | undefined {
+  if (!text) return undefined;
+  const f = foldCity(text);
+  return cities.find((c) => c.id === f || foldCity(c.name) === f || c.aliases.includes(f));
+}
+
+export const cityById = (id: string) => cities.find((c) => c.id === id);
+
+// ---------------------------------------------------------------- Nhà xe
+
+export type Operator = { id: string; name: string; payeeId: string };
+
+export const operators: Operator[] = [
+  { id: "op_gio_cao_nguyen", name: "Nhà xe Gió Cao Nguyên (hư cấu)", payeeId: "payee_bus_gio_cao_nguyen" },
+  { id: "op_bien_xanh", name: "Nhà xe Biển Xanh Lam (hư cấu)", payeeId: "payee_bus_bien_xanh" },
+];
+
+export const operatorById = (id: string) => operators.find((o) => o.id === id);
+
+/** Danh bạ người nhận đã xác minh (hư cấu), suy ra từ danh sách nhà xe. */
+export const verifiedPayees: VerifiedPayee[] = operators.map((o) => ({ id: o.payeeId, name: o.name, services: ["bus"] }));
+
+/** Phí được phép xuất hiện trên đơn. Rỗng = mọi dòng "fee" đều bị chặn (C4). Giá vé đã gồm mọi khoản. */
 export const approvedFees: { code: string; services: VerifiedPayee["services"] }[] = [];
+
+// ---------------------------------------------------------------- Sơ đồ giường
+
+export type Deck = "lower" | "upper";
+export type Side = "left" | "right";
+
+/** col: thứ tự giường trong cùng một phía lối đi của hàng, tính từ cửa sổ (1, 2...). */
+export type Seat = { code: string; deck: Deck; row: number; side: Side; col: number };
+
+export type Layout = { id: string; name: string; seats: Seat[] };
+
+export const DECK_LABEL: Record<Deck, string> = { lower: "tầng dưới", upper: "tầng trên" };
+export const SIDE_LABEL: Record<Side, string> = { left: "bên trái", right: "bên phải" };
+
+const ROWS = 6;
+
+/**
+ * Dựng sơ đồ: mỗi hàng có `left` giường bên trái lối đi và `right` giường bên phải.
+ * Mã giường: A = tầng dưới, B = tầng trên, đánh số liên tục từ hàng 1, trái sang phải.
+ * Vì đánh số liên tục qua lối đi, hai mã liên tiếp có thể ở hai phía lối đi (đặc tả 4.1).
+ */
+function buildLayout(id: string, name: string, left: number, right: number): Layout {
+  const seats: Seat[] = [];
+  for (const [deck, prefix] of [["lower", "A"], ["upper", "B"]] as const) {
+    let n = 1;
+    for (let row = 1; row <= ROWS; row++) {
+      for (let col = 1; col <= left; col++) seats.push({ code: `${prefix}${String(n++).padStart(2, "0")}`, deck, row, side: "left", col });
+      for (let col = 1; col <= right; col++) seats.push({ code: `${prefix}${String(n++).padStart(2, "0")}`, deck, row, side: "right", col });
+    }
+  }
+  return { id, name, seats };
+}
+
+/**
+ * Hai bố trí khác nhau (đặc tả mục 8: "hai chuyến cùng tuyến có bố trí ghế khác nhau").
+ * - "2-1": mỗi hàng hai giường trái kề nhau | lối đi | một giường phải. A01–A02 kề nhau; A02–A03 cách lối đi.
+ * - "1-2": mỗi hàng một giường trái | lối đi | hai giường phải kề nhau. A02–A03 kề nhau; A01–A02 cách lối đi.
+ */
+export const layouts: Layout[] = [
+  buildLayout("sleeper_2_1", "Giường nằm 36 chỗ, mỗi hàng 2 | 1", 2, 1),
+  buildLayout("sleeper_1_2", "Giường nằm 36 chỗ, mỗi hàng 1 | 2", 1, 2),
+];
+
+export const layoutById = (id: string) => layouts.find((l) => l.id === id);
+
+export function seatOf(layout: Layout, code: string): Seat | undefined {
+  return layout.seats.find((s) => s.code === code);
+}
+
+/** Danh mục cặp giường kề nhau: cùng tầng, cùng hàng, cùng phía lối đi, liền cột. Tính sẵn một lần. */
+function computePairs(layout: Layout): [string, string][] {
+  const pairs: [string, string][] = [];
+  for (const a of layout.seats) {
+    const b = layout.seats.find((s) => s.deck === a.deck && s.row === a.row && s.side === a.side && s.col === a.col + 1);
+    if (b) pairs.push([a.code, b.code]);
+  }
+  return pairs;
+}
+
+export const adjacentPairs: Record<string, [string, string][]> =
+  Object.fromEntries(layouts.map((l) => [l.id, computePairs(l)]));
+
+/** Hai giường có nằm trong danh mục cặp kề nhau của sơ đồ không (không suy từ mã liên tiếp). */
+export function arePairAdjacent(layoutId: string, a: string, b: string): boolean {
+  return (adjacentPairs[layoutId] ?? []).some(([x, y]) => (x === a && y === b) || (x === b && y === a));
+}
+
+/** Nhóm giường liền nhau: mọi giường cùng tầng/hàng/phía và mỗi giường kề giường tiếp theo trong danh mục. */
+export function isAdjacentGroup(layout: Layout, codes: string[]): boolean {
+  if (codes.length < 2) return true;
+  const seats = codes.map((c) => seatOf(layout, c));
+  if (seats.some((s) => !s)) return false;
+  const sorted = (seats as Seat[]).slice().sort((x, y) => x.col - y.col);
+  return sorted.every((s, i) => i === 0 || arePairAdjacent(layout.id, sorted[i - 1].code, s.code));
+}
+
+// ---------------------------------------------------------------- Chuyến
+
+export type Trip = {
+  id: string;
+  operatorId: string;
+  origin: string;       // City.id
+  destination: string;  // City.id
+  departAt: string;     // "HH:MM" giờ Việt Nam, chạy hằng ngày
+  durationMin: number;
+  layoutId: string;
+  priceVnd: Record<Deck, number>; // giá một giường theo tầng
+  sold: string[];       // giường đã bán sẵn trong dữ liệu mẫu (ngoài các giường đặt trong phiên)
+};
+
+/**
+ * Bốn chuyến TP.HCM -> Đà Lạt. Với lệnh mẫu (tối, 2 giường tầng dưới cạnh nhau, ≤ 900.000đ, sau 21 giờ thì hỏi):
+ * - gcn_0800: ngoài khung giờ tối.
+ * - gcn_1930: đạt, 2 × 420.000đ = 840.000đ (OK-01). Hai tầng cùng giá để ca XE-01 giữ nguyên tổng.
+ * - bxl_2015: đúng khung giờ nhưng 2 × 480.000đ vượt ngân sách.
+ * - bxl_2230: đạt nhưng sau 21 giờ, phải hỏi (XE-02 khi chuyến 19:30 hết cặp giường tầng dưới).
+ */
+export const trips: Trip[] = [
+  { id: "gcn_0800", operatorId: "op_gio_cao_nguyen", origin: "hcm", destination: "dalat", departAt: "08:00", durationMin: 420,
+    layoutId: "sleeper_2_1", priceVnd: { lower: 380_000, upper: 350_000 }, sold: [] },
+  { id: "gcn_1930", operatorId: "op_gio_cao_nguyen", origin: "hcm", destination: "dalat", departAt: "19:30", durationMin: 450,
+    layoutId: "sleeper_2_1", priceVnd: { lower: 420_000, upper: 420_000 }, sold: ["A01", "A06", "B01"] },
+  { id: "bxl_2015", operatorId: "op_bien_xanh", origin: "hcm", destination: "dalat", departAt: "20:15", durationMin: 440,
+    layoutId: "sleeper_1_2", priceVnd: { lower: 480_000, upper: 450_000 }, sold: ["A02", "A03"] },
+  { id: "bxl_2230", operatorId: "op_bien_xanh", origin: "hcm", destination: "dalat", departAt: "22:30", durationMin: 420,
+    layoutId: "sleeper_1_2", priceVnd: { lower: 400_000, upper: 380_000 }, sold: [] },
+];
+
+export const tripById = (id: string) => trips.find((t) => t.id === id);
+
+/** Mã dùng trong seat_bookings.show_id: một chuyến của một ngày. */
+export const showIdOf = (tripId: string, date: string) => `${tripId}@${date}`;
+
+/** "19:30" + 450 phút -> "02:00 (+1 ngày)" */
+export function arrivalLabel(trip: Trip): string {
+  const [h, m] = trip.departAt.split(":").map(Number);
+  const total = h * 60 + m + trip.durationMin;
+  const day = Math.floor(total / 1440);
+  const hh = String(Math.floor((total % 1440) / 60)).padStart(2, "0");
+  const mm = String(total % 60).padStart(2, "0");
+  return `${hh}:${mm}${day > 0 ? ` (+${day} ngày)` : ""}`;
+}
+
+/** "Nhà xe Gió Cao Nguyên (hư cấu) · 19:30 TP.HCM -> Đà Lạt" */
+export function tripLabel(trip: Trip): string {
+  return `${operatorById(trip.operatorId)?.name ?? trip.operatorId} · ${trip.departAt} ${cityById(trip.origin)?.name} → ${cityById(trip.destination)?.name}`;
+}
+
+/** "A04 (tầng dưới, hàng 2, bên trái)" */
+export function seatLabel(seat: Seat): string {
+  return `${seat.code} (${DECK_LABEL[seat.deck]}, hàng ${seat.row}, ${SIDE_LABEL[seat.side]})`;
+}

@@ -1,8 +1,169 @@
+// Tìm chuyến và đề xuất giường theo giấy ủy quyền đã xác nhận. Hàm thuần: giường đã đặt trong phiên truyền vào từ api.ts.
+// Dùng chung các phép so điều kiện với rules.ts để "tìm" và "kiểm tra đơn cuối" không lệch nhau.
 import type { z } from "zod";
 import type { BusCond } from "@/core/mandate";
+import { formatVnd } from "@/core/normalize";
+import {
+  type Layout, type Seat, type Trip, DECK_LABEL, arrivalLabel, cityById, isAdjacentGroup, layoutById, operatorById,
+  resolveCity, seatLabel, tripLabel, trips,
+} from "./data";
 
-/** TODO (Bước 6): lọc danh mục theo điều kiện đã xác nhận; nhiều kết quả ngang nhau thì trả danh sách để người dùng chọn. */
-export async function searchBus(conditions: z.infer<typeof BusCond>): Promise<never> {
-  void conditions;
-  throw new Error("Dịch vụ này chưa được hỗ trợ.");
+export type BusConditions = z.infer<typeof BusCond>;
+
+/** Một điều kiện không đạt, cùng dạng với Violation (thiếu level). */
+export type Mismatch = { rule: string; field: string; expected: string; actual: string; reason: string };
+
+// ---------------------------------------------------------------- Điều kiện "phải hỏi" (escalateIf)
+
+/** "after:21:00" -> "21:00"; điều kiện khác trả null (không tự đánh giá được). */
+export function escalateAfter(item: string): string | null {
+  const m = item.match(/^after:(\d{2}:\d{2})$/);
+  return m ? m[1] : null;
+}
+
+/** Điều kiện "phải hỏi" mà chuyến này chạm: giờ chạy sau mốc đã dặn. */
+export function escalateHits(c: BusConditions, trip: Trip): string[] {
+  return c.escalateIf.map(escalateAfter).filter((t): t is string => t !== null && trip.departAt > t);
+}
+
+/** Điều kiện "phải hỏi" mà máy không hiểu: không tự kiểm được, phải hỏi lại người dùng. */
+export function unknownEscalates(c: BusConditions): string[] {
+  return c.escalateIf.filter((e) => escalateAfter(e) === null);
+}
+
+// ---------------------------------------------------------------- So điều kiện của chuyến
+
+/** Tuyến, giờ chạy, nhà xe. Ngày không so ở đây vì chuyến chạy hằng ngày. */
+export function tripMismatches(c: BusConditions, trip: Trip): Mismatch[] {
+  const out: Mismatch[] = [];
+  const o = resolveCity(c.origin);
+  const d = resolveCity(c.destination);
+  if (!o || !d || trip.origin !== o.id || trip.destination !== d.id) {
+    out.push({ rule: "B2", field: "route", expected: `${c.origin} → ${c.destination}`,
+      actual: `${cityById(trip.origin)?.name} → ${cityById(trip.destination)?.name}`,
+      reason: "Chuyến trên đơn không chạy đúng tuyến trên giấy ủy quyền." });
+  }
+  if (trip.departAt < c.departFrom || trip.departAt > c.departTo) {
+    out.push({ rule: "B4", field: "departAt", expected: `${c.departFrom}–${c.departTo}`, actual: trip.departAt,
+      reason: `Giờ chạy ${trip.departAt} nằm ngoài khung ${c.departFrom}–${c.departTo} đã xác nhận.` });
+  }
+  if (c.operatorIds && !c.operatorIds.includes(trip.operatorId)) {
+    out.push({ rule: "B5", field: "operator", expected: c.operatorIds.map((id) => operatorById(id)?.name ?? id).join(", "),
+      actual: operatorById(trip.operatorId)?.name ?? trip.operatorId, reason: "Nhà xe trên đơn không nằm trong danh sách đã cho phép." });
+  }
+  return out;
+}
+
+/** Tầng và quan hệ cạnh nhau của các giường đã chọn. */
+export function seatMismatches(c: BusConditions, layout: Layout, seats: Seat[]): Mismatch[] {
+  const out: Mismatch[] = [];
+  if (c.deck !== "any") {
+    const wrong = seats.filter((s) => s.deck !== c.deck);
+    if (wrong.length) {
+      out.push({ rule: "B7", field: "seats.deck", expected: `${c.quantity} giường ${DECK_LABEL[c.deck]}`,
+        actual: seats.map(seatLabel).join(", "),
+        reason: `Giường ${wrong.map((s) => s.code).join(", ")} ở ${DECK_LABEL[wrong[0].deck]}, `
+          + `giấy ủy quyền yêu cầu ${DECK_LABEL[c.deck]}.` });
+    }
+  }
+  if (c.seatsAdjacent && seats.length >= 2 && !isAdjacentGroup(layout, seats.map((s) => s.code))) {
+    out.push({ rule: "B8", field: "seats.adjacent", expected: "các giường cạnh nhau (cùng tầng, cùng hàng, cùng phía lối đi)",
+      actual: seats.map(seatLabel).join(", "),
+      reason: `Giường ${seats.map((s) => s.code).join(", ")} không nằm cạnh nhau trên sơ đồ chuyến này.` });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- Chọn giường
+
+/** Các nhóm `quantity` giường còn trống thỏa tầng và cạnh nhau, rẻ nhất trước, rồi theo thứ tự mã. */
+export function seatGroups(c: BusConditions, trip: Trip, taken: Set<string>): Seat[][] {
+  const layout = layoutById(trip.layoutId)!;
+  const free = layout.seats.filter((s) => !taken.has(s.code) && (c.deck === "any" || s.deck === c.deck));
+  const groups: Seat[][] = [];
+  if (c.seatsAdjacent && c.quantity >= 2) {
+    // Nhóm liền nhau chỉ có trong cùng tầng/hàng/phía lối đi: duyệt từng dãy rồi trượt cửa sổ.
+    const lanes = new Map<string, Seat[]>();
+    for (const s of free) {
+      const key = `${s.deck}|${s.row}|${s.side}`;
+      lanes.set(key, [...(lanes.get(key) ?? []), s]);
+    }
+    for (const lane of lanes.values()) {
+      const sorted = lane.sort((a, b) => a.col - b.col);
+      for (let i = 0; i + c.quantity <= sorted.length; i++) {
+        const g = sorted.slice(i, i + c.quantity);
+        if (isAdjacentGroup(layout, g.map((s) => s.code))) groups.push(g);
+      }
+    }
+  } else if (free.length >= c.quantity) {
+    // Không cần cạnh nhau: lấy giường rẻ nhất, theo thứ tự mã.
+    groups.push(free.slice().sort((a, b) => trip.priceVnd[a.deck] - trip.priceVnd[b.deck] || a.code.localeCompare(b.code))
+      .slice(0, c.quantity));
+  }
+  const cost = (g: Seat[]) => g.reduce((s, x) => s + trip.priceVnd[x.deck], 0);
+  return groups.sort((a, b) => cost(a) - cost(b) || a[0].code.localeCompare(b[0].code));
+}
+
+// ---------------------------------------------------------------- Tìm
+
+export type TripOption = {
+  id: string;            // "<tripId>:<giường>+<giường>", dùng lại khi gọi buildOrder
+  tripId: string;
+  label: string;
+  operatorName: string;
+  departAt: string;
+  arrival: string;
+  seats: string[];
+  seatLabels: string[];
+  totalVnd: number;
+  escalate: string[];    // mốc "phải hỏi" mà chuyến chạm (rỗng = không cần hỏi)
+};
+
+export type BusSearch = {
+  options: TripOption[];   // đạt đủ điều kiện, không cần hỏi
+  escalated: TripOption[]; // đạt điều kiện nhưng chạm mốc "phải hỏi" (XE-02)
+  excluded: { tripId: string; label: string; reasons: Mismatch[] }[];
+};
+
+export const optionIdOf = (tripId: string, seats: string[]) => `${tripId}:${seats.join("+")}`;
+
+/**
+ * Lọc danh mục chuyến theo giấy ủy quyền.
+ * `booked`: giường đã đặt trong phiên theo từng chuyến (đọc từ seat_bookings ở api.ts).
+ */
+export function searchBus(c: BusConditions, booked: Record<string, string[]> = {}): BusSearch {
+  const res: BusSearch = { options: [], escalated: [], excluded: [] };
+  for (const trip of trips) {
+    const label = tripLabel(trip);
+    const reasons = tripMismatches(c, trip);
+    // Khác tuyến thì không liệt kê là "bị loại", chỉ là không liên quan.
+    if (reasons.some((r) => r.rule === "B2")) continue;
+
+    const taken = new Set([...trip.sold, ...(booked[trip.id] ?? [])]);
+    const [best] = seatGroups(c, trip, taken);
+    if (!best) {
+      reasons.push({ rule: "B6", field: "seats", expected: `${c.quantity} giường${c.deck !== "any" ? ` ${DECK_LABEL[c.deck]}` : ""}`
+        + `${c.seatsAdjacent ? " cạnh nhau" : ""} còn trống`, actual: "không còn",
+        reason: `Chuyến ${trip.departAt} không còn đủ giường trống theo yêu cầu.` });
+    }
+    const total = best ? best.reduce((s, x) => s + trip.priceVnd[x.deck], 0) : 0;
+    const b = c.budget;
+    if (best && !(b.op === "lte" ? total <= b.amountVnd : total < b.amountVnd)) {
+      reasons.push({ rule: "C2", field: "total", expected: `${b.op === "lte" ? "≤" : "<"} ${formatVnd(b.amountVnd)}`,
+        actual: formatVnd(total), reason: `Chuyến ${trip.departAt}: ${c.quantity} giường hết ${formatVnd(total)}, vượt ngân sách.` });
+    }
+    if (reasons.length || !best) { res.excluded.push({ tripId: trip.id, label, reasons }); continue; }
+
+    const seats = best.map((s) => s.code);
+    const opt: TripOption = {
+      id: optionIdOf(trip.id, seats), tripId: trip.id, label: `${label} · ${seats.join(", ")} · ${formatVnd(total)}`,
+      operatorName: operatorById(trip.operatorId)?.name ?? trip.operatorId, departAt: trip.departAt,
+      arrival: arrivalLabel(trip), seats, seatLabels: best.map(seatLabel), totalVnd: total, escalate: escalateHits(c, trip),
+    };
+    (opt.escalate.length ? res.escalated : res.options).push(opt);
+  }
+  const byTime = (a: TripOption, b: TripOption) => a.departAt.localeCompare(b.departAt);
+  res.options.sort(byTime);
+  res.escalated.sort(byTime);
+  return res;
 }
