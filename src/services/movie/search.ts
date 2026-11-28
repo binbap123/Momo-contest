@@ -1,8 +1,170 @@
+// Tìm suất và đề xuất ghế theo giấy ủy quyền đã xác nhận. Hàm thuần: ghế đã đặt trong phiên truyền vào từ api.ts.
+// Dùng chung các phép so điều kiện với rules.ts để "tìm" và "kiểm tra đơn cuối" không lệch nhau.
 import type { z } from "zod";
 import type { MovieCond } from "@/core/mandate";
+import { formatVnd } from "@/core/normalize";
+import {
+  type Room, type Seat, type Show, LANGUAGE_LABEL, cinemaById, isAdjacentGroup, movieById, resolveCinema, resolveMovie,
+  roomById, seatLabel, showLabel, shows,
+} from "./data";
 
-/** TODO (Bước 6): lọc danh mục theo điều kiện đã xác nhận; nhiều kết quả ngang nhau thì trả danh sách để người dùng chọn. */
-export async function searchMovie(conditions: z.infer<typeof MovieCond>): Promise<never> {
-  void conditions;
-  throw new Error("Dịch vụ này chưa được hỗ trợ.");
+export type MovieConditions = z.infer<typeof MovieCond>;
+
+/** Một điều kiện không đạt, cùng dạng với Violation (thiếu level). */
+export type Mismatch = { rule: string; field: string; expected: string; actual: string; reason: string };
+
+// ---------------------------------------------------------------- Điều kiện "phải hỏi" (escalateIf)
+
+/** "after:21:00" -> "21:00"; điều kiện khác trả null (không tự đánh giá được). */
+export function escalateAfter(item: string): string | null {
+  const m = item.match(/^after:(\d{2}:\d{2})$/);
+  return m ? m[1] : null;
+}
+
+/** Mốc "phải hỏi" mà suất này chạm: giờ chiếu sau mốc đã dặn. */
+export function escalateHits(c: MovieConditions, show: Show): string[] {
+  return c.escalateIf.map(escalateAfter).filter((t): t is string => t !== null && show.startAt > t);
+}
+
+/** Điều kiện "phải hỏi" mà máy không hiểu: không tự kiểm được, phải hỏi lại người dùng. */
+export function unknownEscalates(c: MovieConditions): string[] {
+  return c.escalateIf.filter((e) => escalateAfter(e) === null);
+}
+
+// ---------------------------------------------------------------- Phạm vi phim, rạp
+
+/** Mã rạp được phép tìm; null = mọi rạp trong danh mục. Chấp nhận cả tên rạp (thẻ ủy quyền cho gõ tay). */
+export function allowedCinemaIds(c: MovieConditions): string[] | null {
+  if (!c.cinemaIds) return null;
+  return c.cinemaIds.map((x) => resolveCinema(x)?.id ?? x);
+}
+
+/** Mã phim trên giấy ủy quyền; chấp nhận cả tên phim. */
+export function mandateMovieId(c: MovieConditions): string {
+  return resolveMovie(c.movieId)?.id ?? c.movieId;
+}
+
+// ---------------------------------------------------------------- So điều kiện của suất
+
+/** Phim, rạp, giờ chiếu, ngôn ngữ. Ngày không so ở đây vì suất chiếu lặp hằng ngày. */
+export function showMismatches(c: MovieConditions, show: Show): Mismatch[] {
+  const out: Mismatch[] = [];
+  const movieId = mandateMovieId(c);
+  if (show.movieId !== movieId) {
+    out.push({ rule: "M2", field: "movie", expected: movieById(movieId)?.name ?? c.movieId, actual: movieById(show.movieId)?.name ?? show.movieId,
+      reason: "Phim trên đơn không phải phim trên giấy ủy quyền." });
+  }
+  const allowed = allowedCinemaIds(c);
+  if (allowed && !allowed.includes(show.cinemaId)) {
+    out.push({ rule: "M3", field: "cinema", expected: allowed.map((id) => cinemaById(id)?.name ?? id).join(", "),
+      actual: cinemaById(show.cinemaId)?.name ?? show.cinemaId, reason: "Rạp trên đơn nằm ngoài phạm vi rạp đã cho phép." });
+  }
+  if (show.startAt < c.timeFrom || show.startAt > c.timeTo) {
+    out.push({ rule: "M5", field: "startAt", expected: `${c.timeFrom}–${c.timeTo}`, actual: show.startAt,
+      reason: `Suất ${show.startAt} nằm ngoài khung ${c.timeFrom}–${c.timeTo} đã xác nhận.` });
+  }
+  if (c.language !== "any" && show.language !== c.language) {
+    // PH-01: nêu tên phiên bản mong đợi và thực tế
+    out.push({ rule: "M6", field: "language", expected: LANGUAGE_LABEL[c.language], actual: LANGUAGE_LABEL[show.language],
+      reason: `Suất ${show.startAt} là bản ${LANGUAGE_LABEL[show.language].toLowerCase()}, giấy ủy quyền yêu cầu bản `
+        + `${LANGUAGE_LABEL[c.language].toLowerCase()}.` });
+  }
+  return out;
+}
+
+/** Ghế cạnh nhau (cùng hàng, không qua lối đi). */
+export function seatMismatches(c: MovieConditions, room: Room, seats: Seat[]): Mismatch[] {
+  if (!c.seatsAdjacent || seats.length < 2 || isAdjacentGroup(room, seats.map((s) => s.code))) return [];
+  return [{ rule: "M9", field: "seats.adjacent", expected: "các ghế cạnh nhau (cùng hàng, không cách lối đi)",
+    actual: seats.map(seatLabel).join(", "), reason: `Ghế ${seats.map((s) => s.code).join(", ")} không nằm cạnh nhau trong phòng chiếu.` }];
+}
+
+// ---------------------------------------------------------------- Chọn ghế
+
+/** Các nhóm `quantity` ghế còn trống, ưu tiên cạnh nhau nếu được yêu cầu; theo hàng rồi số ghế. */
+export function seatGroups(c: Pick<MovieConditions, "quantity" | "seatsAdjacent">, show: Show, taken: Set<string>): Seat[][] {
+  const room = roomById(show.roomId)!;
+  const free = room.seats.filter((s) => !taken.has(s.code));
+  const order = (a: Seat, b: Seat) => a.row.localeCompare(b.row) || a.number - b.number;
+  if (!c.seatsAdjacent || c.quantity < 2) return free.length >= c.quantity ? [free.slice().sort(order).slice(0, c.quantity)] : [];
+  const lanes = new Map<string, Seat[]>();
+  for (const s of free) lanes.set(`${s.row}|${s.block}`, [...(lanes.get(`${s.row}|${s.block}`) ?? []), s]);
+  const groups: Seat[][] = [];
+  for (const lane of lanes.values()) {
+    const sorted = lane.sort(order);
+    for (let i = 0; i + c.quantity <= sorted.length; i++) {
+      const g = sorted.slice(i, i + c.quantity);
+      if (isAdjacentGroup(room, g.map((s) => s.code))) groups.push(g);
+    }
+  }
+  return groups.sort((a, b) => order(a[0], b[0]));
+}
+
+// ---------------------------------------------------------------- Tìm
+
+export type ShowOption = {
+  id: string;            // "<showId>:<ghế>+<ghế>", dùng lại khi gọi buildOrder
+  showId: string;
+  label: string;
+  movieName: string;
+  cinemaName: string;
+  roomName: string;
+  startAt: string;
+  language: string;      // "subtitled" | "dubbed"
+  languageLabel: string; // "Phụ đề" | "Lồng tiếng"
+  format: string;
+  seats: string[];
+  seatLabels: string[];
+  priceVnd: number;      // giá một ghế
+  totalVnd: number;
+  escalate: string[];    // mốc "phải hỏi" mà suất chạm (rỗng = không cần hỏi)
+};
+
+export type MovieSearch = {
+  options: ShowOption[];   // đạt đủ điều kiện, không cần hỏi
+  escalated: ShowOption[]; // đạt điều kiện nhưng chạm mốc "phải hỏi"
+  excluded: { showId: string; label: string; reasons: Mismatch[] }[];
+};
+
+export const optionIdOf = (showId: string, seats: string[]) => `${showId}:${seats.join("+")}`;
+
+/**
+ * Lọc danh mục suất chiếu theo giấy ủy quyền.
+ * `booked`: ghế đã đặt trong phiên theo từng suất (đọc từ seat_bookings ở api.ts).
+ */
+export function searchMovie(c: MovieConditions, booked: Record<string, string[]> = {}): MovieSearch {
+  const res: MovieSearch = { options: [], escalated: [], excluded: [] };
+  for (const show of shows) {
+    const reasons = showMismatches(c, show);
+    // Khác phim hoặc ngoài phạm vi rạp thì không liên quan, không liệt kê là "bị loại".
+    if (reasons.some((r) => r.rule === "M2" || r.rule === "M3")) continue;
+    const label = showLabel(show);
+
+    const [best] = seatGroups(c, show, new Set([...show.sold, ...(booked[show.id] ?? [])]));
+    if (!best) {
+      reasons.push({ rule: "M8", field: "seats", expected: `${c.quantity} ghế${c.seatsAdjacent ? " cạnh nhau" : ""} còn trống`,
+        actual: "không còn", reason: `Suất ${show.startAt} không còn đủ ghế trống theo yêu cầu.` });
+    }
+    const total = best ? best.length * show.priceVnd : 0;
+    const b = c.budget;
+    if (best && !(b.op === "lte" ? total <= b.amountVnd : total < b.amountVnd)) {
+      reasons.push({ rule: "C2", field: "total", expected: `${b.op === "lte" ? "≤" : "<"} ${formatVnd(b.amountVnd)}`,
+        actual: formatVnd(total), reason: `Suất ${show.startAt}: ${c.quantity} ghế hết ${formatVnd(total)}, vượt ngân sách.` });
+    }
+    if (reasons.length || !best) { res.excluded.push({ showId: show.id, label, reasons }); continue; }
+
+    const seats = best.map((s) => s.code);
+    const opt: ShowOption = {
+      id: optionIdOf(show.id, seats), showId: show.id, label: `${label} · ghế ${seats.join(", ")} · ${formatVnd(total)}`,
+      movieName: movieById(show.movieId)!.name, cinemaName: cinemaById(show.cinemaId)!.name,
+      roomName: roomById(show.roomId)!.name, startAt: show.startAt, language: show.language,
+      languageLabel: LANGUAGE_LABEL[show.language], format: show.format, seats, seatLabels: best.map(seatLabel),
+      priceVnd: show.priceVnd, totalVnd: total, escalate: escalateHits(c, show),
+    };
+    (opt.escalate.length ? res.escalated : res.options).push(opt);
+  }
+  const byTime = (a: ShowOption, b: ShowOption) => a.startAt.localeCompare(b.startAt);
+  res.options.sort(byTime);
+  res.escalated.sort(byTime);
+  return res;
 }

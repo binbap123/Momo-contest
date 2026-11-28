@@ -3,6 +3,7 @@ import type { Service } from "./mandate";
 import { findContactByAlias, subscribersOf, findCarrier, maskMsisdn } from "@/services/mobile/data";
 import { places, resolvePlace } from "@/services/utility/data";
 import { cities, resolveCity } from "@/services/bus/data";
+import { cinemas, meansAnyCinema, movies, resolveCinema, resolveMovie } from "@/services/movie/data";
 
 export const VN_TZ = "Asia/Ho_Chi_Minh";
 
@@ -211,7 +212,7 @@ export type Draft = {
 };
 
 /** Gộp đầu ra thô của LLM thành điều kiện ứng viên. Zod kiểm tra lại ở route.
- * TODO (Bước 6): tra bí danh trong danh bạ phiên (địa điểm, liên hệ, phim, rạp, bến xe) qua services/*. */
+ * Bí danh (địa điểm, liên hệ, phim, rạp, thành phố) tra trong danh mục của từng dịch vụ qua services/*. */
 export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date }): Draft {
   const missing: string[] = [];
   const assumptions: string[] = [];
@@ -261,9 +262,15 @@ export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date }): Draft {
       break;
     }
     case "movie": {
-      // TODO (Bước 6): movieId, cinemaIds tra từ movie_text, cinema_text trong danh mục services/movie/data.ts
-      if (!raw.movie_text) missing.push("movieId");
-      if (!raw.cinema_text) missing.push("cinemaIds");
+      // Phim và rạp tra trong danh mục ("Mưa Hè" -> mua_he, "Ánh Sao" -> anh_sao). Không nhận ra thì hỏi lại kèm danh sách.
+      const movie = resolveMovie(raw.movie_text);
+      if (movie) c.movieId = movie.id;
+      else { missing.push("movieId"); choices.movieId = movies.map((m) => ({ id: m.id, label: m.name })); }
+      // Phạm vi rạp (đặc tả 4.2): một rạp cụ thể, hoặc "mọi rạp" = null. Không nói rạp thì hỏi, không tự mở rộng.
+      const cinema = resolveCinema(raw.cinema_text);
+      if (cinema) c.cinemaIds = [cinema.id];
+      else if (meansAnyCinema(raw.cinema_text)) c.cinemaIds = null;
+      else { missing.push("cinemaIds"); choices.cinemaIds = cinemas.map((x) => ({ id: x.id, label: x.name })); }
       dateAndTime("timeFrom", "timeTo");
       if (raw.quantity) c.quantity = raw.quantity; else missing.push("quantity");
       const lang = (raw.language_text ?? "").toLowerCase();
