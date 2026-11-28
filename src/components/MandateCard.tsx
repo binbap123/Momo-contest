@@ -73,9 +73,6 @@ export function MandateCard({ draft, confirmed, catalog, busy, error, onConfirm 
     <input className="field" type="number" min={min} step={step} value={num(k)}
       onChange={(e) => set(k, e.target.value === "" ? undefined : Number(e.target.value))} />
   );
-  const textInput = (k: string, placeholder?: string) => (
-    <input className="field" value={str(k)} placeholder={placeholder} onChange={(e) => set(k, e.target.value || undefined)} />
-  );
   const time = (k: string) => <input className="field" type="time" value={str(k)} onChange={(e) => set(k, e.target.value || undefined)} />;
   const check = (k: string, label: string) => (
     <label className="flex items-center gap-2 py-1.5 text-sm">
@@ -109,11 +106,32 @@ export function MandateCard({ draft, confirmed, catalog, busy, error, onConfirm 
             onChange={(e) => set("escalateIf", [...escalate.filter((x) => !x.startsWith("after:")), ...(e.target.value ? [`after:${e.target.value}`] : [])])} />
         </Field>,
       ];
-      case "movie": return [
-        row("movieId", textInput("movieId", "Mã hoặc tên phim")),
-        <Field key="cinemaIds" label={FIELD_LABEL.cinemaIds} tone={missing.has("cinemaIds") ? "missing" : "ok"} hint="Để trống = mọi rạp trong danh mục">
-          <input className="field" value={Array.isArray(c.cinemaIds) ? (c.cinemaIds as string[]).join(", ") : ""}
-            onChange={(e) => { const v = e.target.value.split(",").map((x) => x.trim()).filter(Boolean); set("cinemaIds", v.length ? v : null); }} />
+      case "movie": {
+        // Phạm vi rạp (đặc tả 4.2): một hoặc vài rạp cụ thể, hoặc "mọi rạp trong danh mục" (null). Chưa chọn = undefined -> phải hỏi.
+        const picked = Array.isArray(c.cinemaIds) ? (c.cinemaIds as string[]) : [];
+        const anyCinema = c.cinemaIds === null;
+        const toggleCinema = (id: string, on: boolean) => {
+          const next = on ? [...picked.filter((x) => x !== id), id] : picked.filter((x) => x !== id);
+          set("cinemaIds", next.length ? next : undefined);
+        };
+        return [
+        row("movieId", select("movieId", choicesFor("movieId", catalog.movies), "Chọn phim…")),
+        <Field key="cinemaIds" wide label={FIELD_LABEL.cinemaIds} tone={c.cinemaIds === undefined || missing.has("cinemaIds") ? "missing" : "ok"}
+          hint="Chọn rạp cụ thể, hoặc cho phép tìm ở mọi rạp trong danh mục.">
+          <div className="flex flex-wrap gap-x-4">
+            {choicesFor("cinemaIds", catalog.cinemas).map((x) => (
+              <label key={x.id} className="flex items-center gap-2 py-1.5 text-sm">
+                <input type="checkbox" className="size-4 accent-brand-600" disabled={anyCinema}
+                  checked={picked.includes(x.id)} onChange={(e) => toggleCinema(x.id, e.target.checked)} />
+                {x.label}
+              </label>
+            ))}
+            <label className="flex items-center gap-2 py-1.5 text-sm">
+              <input type="checkbox" className="size-4 accent-brand-600" checked={anyCinema}
+                onChange={(e) => set("cinemaIds", e.target.checked ? null : undefined)} />
+              Mọi rạp trong danh mục
+            </label>
+          </div>
         </Field>,
         row("date", dateInput("date"), typeof c.date === "string" ? dayLabel(c.date) : undefined),
         <TimeRange key="t" label="Khung giờ suất chiếu" from={time("timeFrom")} to={time("timeTo")} tone={tone("timeFrom") === "ok" ? tone("timeTo") : tone("timeFrom")} />,
@@ -123,7 +141,8 @@ export function MandateCard({ draft, confirmed, catalog, busy, error, onConfirm 
           {check("seatsAdjacent", "Ghế cạnh nhau")}
           {check("noCombo", "Không mua combo")}
         </Field>,
-      ];
+        ];
+      }
       case "electricity":
       case "water": return [
         row("placeId", select("placeId", choicesFor("placeId", catalog.places)), "Mã khách lấy từ danh bạ địa điểm, AI không tự suy ra.", true),

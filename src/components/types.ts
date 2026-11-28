@@ -24,8 +24,8 @@ export type SearchResult = {
   message: string;
   options: SearchOption[];
   recommendedId?: string | null;                                     // gói data
-  escalated?: SearchOption[];                                         // vé xe: chuyến phải hỏi (XE-02)
-  excluded?: { id?: string; tripId?: string; label: string; reasons: Mismatch[] }[];
+  escalated?: SearchOption[];                                         // vé xe/phim: chuyến, suất phải hỏi (XE-02)
+  excluded?: { id?: string; tripId?: string; showId?: string; label: string; reasons: Mismatch[] }[];
 };
 
 export type OrderLine = { kind: "ticket" | "bill" | "package" | "addon" | "fee"; code?: string; label: string; amountVnd: number };
@@ -61,5 +61,7 @@ export type Catalog = {
   places: Choice[];
   subscribers: (Choice & { contactId: string })[];
   cities: Choice[];
+  movies: Choice[];                          // vé phim: mã phim -> tên phim
+  cinemas: Choice[];                         // vé phim: mã rạp -> tên rạp
   presets: Partial<Record<Service, Record<string, string>>>;
 };

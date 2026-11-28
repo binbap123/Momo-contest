@@ -34,7 +34,7 @@ export function SearchResults({ service, result, selected, onSelect, onCreate, b
                 badge={<Badge tone="amber">Phải hỏi: {(o.data.escalate as string[] | undefined)?.map((e) => e.replace("after:", "sau ")).join(", ")}</Badge>} />
             ))}
           </ul>
-          <p className="text-xs text-zinc-500">AI không tự nới điều kiện. Muốn đi chuyến này, hãy sửa giờ “dặn phải hỏi” trên thẻ ủy quyền và xác nhận lại.</p>
+          <p className="text-xs text-zinc-500">AI không tự nới điều kiện. Muốn chọn {service === "movie" ? "suất" : "chuyến"} này, hãy sửa giờ “dặn phải hỏi” trên thẻ ủy quyền và xác nhận lại.</p>
         </div>
       )}
 
@@ -45,7 +45,7 @@ export function SearchResults({ service, result, selected, onSelect, onCreate, b
           </summary>
           <ul className="space-y-2 px-3.5 pb-3">
             {result.excluded.map((e) => (
-              <li key={e.id ?? e.tripId ?? e.label} className="rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm">
+              <li key={e.id ?? e.tripId ?? e.showId ?? e.label}className="rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm">
                 <div className="font-medium text-zinc-800">{e.label}</div>
                 <ul className="mt-1 space-y-0.5 text-xs text-zinc-600">
                   {e.reasons.map((r, i) => (
@@ -111,6 +111,18 @@ function renderOption(service: Service, o: SearchOption): { title: ReactNode; su
       return {
         title: <span className="font-medium">{s("departAt")} · {s("operatorName")}</span>,
         sub: <>Đến {s("arrival")} · Giường {(d.seats as string[]).join(", ")} ({(d.seatLabels as string[]).join("; ")})</>,
+        price: vnd(Number(d.totalVnd)),
+      };
+    case "movie":
+      return {
+        title: (
+          <span className="flex flex-wrap items-center gap-2 font-medium">
+            {s("startAt")} · {s("movieName")}
+            {/* Phiên bản ngôn ngữ in đậm: đây là điều PH-01 kiểm tra */}
+            <Badge tone={d.language === "dubbed" ? "amber" : "blue"}>{s("languageLabel")} {s("format")}</Badge>
+          </span>
+        ),
+        sub: <>{s("cinemaName")} · {s("roomName")} · Ghế {(d.seats as string[]).join(", ")} ({(d.seatLabels as string[]).join("; ")}) · {vnd(Number(d.priceVnd))}/ghế</>,
         price: vnd(Number(d.totalVnd)),
       };
     case "electricity":

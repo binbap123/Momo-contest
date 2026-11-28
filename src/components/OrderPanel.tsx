@@ -236,6 +236,7 @@ export function OrderView({ order, catalog, changed }: { order: Order; catalog: 
               <td className="py-1.5 pr-2">
                 {l.label}
                 {l.kind === "fee" && <Badge tone="amber">phí</Badge>}
+                {l.kind === "addon" && <Badge tone="amber">combo</Badge>}
               </td>
               <td className="py-1.5 text-right tabular-nums">{vnd(l.amountVnd)}</td>
             </tr>

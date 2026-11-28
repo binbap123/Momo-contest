@@ -30,9 +30,13 @@ export function escalateLabel(item: string): string {
   return m ? `Sau ${m[1]} thì hỏi tôi` : item;
 }
 
+/** Phiên bản ngôn ngữ của suất chiếu (vé phim). */
+export const LANGUAGE_LABEL: Record<string, string> = { subtitled: "Phụ đề", dubbed: "Lồng tiếng", any: "Bản nào cũng được" };
+
 /** Nhãn tiếng Việt cho các khóa trong details của đơn cuối. */
 export const DETAIL_LABEL: Record<string, string> = {
-  tripId: "Mã chuyến", date: "Ngày đi", departAt: "Giờ chạy", operatorName: "Nhà xe", seats: "Mã giường", seatLabels: "Vị trí giường",
+  tripId: "Mã chuyến", date: "Ngày", departAt: "Giờ chạy", operatorName: "Nhà xe", seats: "Mã ghế/giường", seatLabels: "Vị trí ghế/giường",
+  showId: "Suất chiếu", movieName: "Phim", cinemaName: "Rạp", startAt: "Giờ chiếu", language: "Phiên bản", format: "Định dạng",
   service: "Dịch vụ", providerId: "Đơn vị thu", customerCode: "Mã khách hàng", billCode: "Mã hóa đơn", period: "Kỳ hóa đơn",
   contactId: "Liên hệ", subscriberId: "Thuê bao", msisdnMasked: "Số nhận data", carrierId: "Nhà mạng", packageId: "Mã gói",
   termsVersion: "Phiên bản điều khoản", quota: "Dung lượng", days: "Thời hạn (ngày)", autoRenew: "Tự gia hạn",
@@ -41,6 +45,7 @@ export const DETAIL_LABEL: Record<string, string> = {
 export function detailValue(key: string, v: unknown): string {
   if (v === undefined || v === null || v === "") return "— (thiếu)";
   if (key === "autoRenew") return v ? "Có" : "Không, mua một lần";
+  if (key === "language" && typeof v === "string") return LANGUAGE_LABEL[v] ?? v;
   if (key === "service" && typeof v === "string" && v in SERVICE_LABEL) return SERVICE_LABEL[v as Service];
   if (key === "period" && typeof v === "string" && /^\d{4}-\d{2}$/.test(v)) return `${v.slice(5)}/${v.slice(0, 4)}`;
   if (key === "date" && typeof v === "string") return dayLabel(v);

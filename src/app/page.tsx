@@ -6,6 +6,7 @@ import { serviceApis } from "@/services/registry";
 import { BUS_PRESETS } from "@/services/bus/api";
 import { UTILITY_PRESETS } from "@/services/utility/api";
 import { DATA_PRESETS } from "@/services/mobile/api";
+import { MOVIE_PRESETS } from "@/services/movie/api";
 import * as busData from "@/services/bus/data";
 import * as movieData from "@/services/movie/data";
 import * as utilityData from "@/services/utility/data";
@@ -24,6 +25,7 @@ function catalog(): Catalog {
       ...mobileData.carriers.map((c) => [c.id, c.name] as const),
       ...mobileData.contacts.map((c) => [c.id, c.name] as const),
       ...mobileData.subscribers.map((s) => [s.id, `${contactName(s.contactId)} · ${mobileData.maskMsisdn(s.msisdn)}`] as const),
+      ...movieData.shows.map((s) => [s.id, `${movieData.showLabel(s)} (${s.id})`] as const),
     ]),
     places: utilityData.places.map((p) => ({ id: p.id, label: `${p.name} · ${p.address}` })),
     subscribers: mobileData.subscribers.map((s) => ({
@@ -31,7 +33,9 @@ function catalog(): Catalog {
       label: `${contactName(s.contactId)}: ${mobileData.findCarrier(s.carrierId)?.name ?? s.carrierId}, số ${mobileData.maskMsisdn(s.msisdn)}`,
     })),
     cities: busData.cities.map((c) => ({ id: c.name, label: c.name })),
-    presets: { bus: BUS_PRESETS, electricity: UTILITY_PRESETS, water: UTILITY_PRESETS, mobile_data: DATA_PRESETS },
+    movies: movieData.movies.map((m) => ({ id: m.id, label: m.name })),
+    cinemas: movieData.cinemas.map((c) => ({ id: c.id, label: c.name })),
+    presets: { bus: BUS_PRESETS, movie: MOVIE_PRESETS, electricity: UTILITY_PRESETS, water: UTILITY_PRESETS, mobile_data: DATA_PRESETS },
   };
 }
 
