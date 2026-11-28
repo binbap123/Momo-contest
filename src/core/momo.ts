@@ -53,11 +53,16 @@ export function parseMomoOrderId(momoOrderId: string): { orderId: string; orderV
 
 async function post<T>(path: string, body: Record<string, unknown>): Promise<T> {
   const res = await fetch(`${momoConfig().endpoint}${path}`, {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    method: "POST", body: JSON.stringify(body),
+    headers: { "content-type": "application/json", accept: "application/json", "user-agent": "ViUyQuyen/1.0 (+momocontest123.vercel.app)" },
     signal: AbortSignal.timeout(12_000), cache: "no-store",
   });
-  const data = await res.json().catch(() => null);
-  if (!data || typeof data !== "object") throw new Error(`MoMo trả về dữ liệu không đọc được (HTTP ${res.status}).`);
+  const text = await res.text();
+  let data: unknown = null;
+  try { data = JSON.parse(text); } catch { /* MoMo hoặc tường lửa trả về HTML */ }
+  if (!data || typeof data !== "object") {
+    throw new Error(`MoMo trả về dữ liệu không đọc được (HTTP ${res.status}): ${text.replace(/\s+/g, " ").slice(0, 300)}`);
+  }
   return data as T;
 }
 
