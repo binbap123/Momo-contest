@@ -39,9 +39,12 @@ export const ParseSchema: Schema = {
   type: Type.OBJECT,
   properties: {
     service: { type: Type.STRING, enum: ["bus", "movie", "electricity", "water", "mobile_data", "unknown"] },
-    origin: str, destination: str, date_text: str, time_text: str,
+    origin: str, destination: str,
+    date_text: { ...str, description: "Cụm chỉ NGÀY, kể cả thứ trong tuần: \"thứ Bảy\", \"tối thứ Sáu\", \"mai\", \"25/12\". Có thứ hoặc ngày thì không để null." },
+    time_text: { ...str, description: "Cụm chỉ GIỜ hoặc buổi: \"tối\", \"sau 19h\", \"từ 18h đến 21h\". Không chứa thứ trong tuần." },
     quantity: { type: Type.INTEGER, nullable: true },
-    budget_text: str, budget_vnd_guess: { type: Type.INTEGER, nullable: true },
+    budget_text: { ...str, description: "Chép NGUYÊN cụm ngân sách KÈM từ so sánh: \"dưới 300 nghìn\", \"tối đa 900k\", \"không quá 1 triệu\". Không bỏ chữ \"dưới\"/\"tối đa\"." },
+    budget_vnd_guess: { type: Type.INTEGER, nullable: true },
     seat_text: str, movie_text: str, cinema_text: str, language_text: str, combo_text: str,
     place_alias: str, period_text: str,
     contact_alias: str, data_text: str, renew_text: str,
@@ -55,6 +58,10 @@ export const PARSE_SYSTEM_PROMPT = `Bạn tách lệnh tiếng Việt thành JSO
 tiền điện (electricity), tiền nước (water), gói data 4G/5G (mobile_data).
 Quy tắc:
 - Chép nguyên cụm từ người dùng nói vào trường *_text, không tự đổi ngày hay tính tiền.
+- budget_text phải giữ cả từ so sánh đứng trước số tiền: "dưới 300 nghìn" (KHÔNG chỉ "300 nghìn"), "tối đa 900k", "không quá 1 triệu".
+  "dưới" và "tối đa" khác nghĩa nên bỏ mất chữ này là sai.
+- Ngày và giờ tách riêng: thứ trong tuần hoặc ngày ("thứ Bảy", "mai", "25/12") vào date_text; buổi hoặc giờ ("tối", "sau 19h") vào time_text.
+  Câu "tối thứ Bảy" thì date_text = "tối thứ Bảy", time_text = "tối". Đã có thứ hoặc ngày thì không ghi "date" vào missing.
 - Không đoán thông tin không có trong câu; để null.
 - Liệt kê vào missing các thông tin bắt buộc còn thiếu hoặc mơ hồ (vd "cuối tuần" không rõ ngày).
 - budget_vnd_guess là số tiền VND nếu người dùng nói bằng chữ.

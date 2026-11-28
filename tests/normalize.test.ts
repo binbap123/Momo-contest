@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  parseVnd, parseBudgetOp, formatVnd, todayVN, resolveDate, parseTimeRange, parseEscalate,
+  parseVnd, parseBudgetOp, budgetOp, formatVnd, todayVN, resolveDate, parseTimeRange, parseEscalate,
   parsePeriod, parseDataNeed, normalizeParsed, type ParsedRaw,
 } from "@/core/normalize";
 import { Conditions } from "@/core/mandate";
@@ -151,5 +151,55 @@ describe("normalizeParsed", () => {
     const draft = normalizeParsed({ service: "mobile_data", contact_alias: "mẹ", data_text: "7 ngày mỗi ngày 2 GB",
       budget_text: "tối đa 100.000đ", renew_text: "tự gia hạn hằng tuần", missing: [] }, { now: NOW });
     expect(draft.missing).toContain("autoRenew");
+  });
+});
+
+// Hai lỗi thấy khi chạy Gemini thật (28/11): LLM bỏ chữ "dưới" khỏi budget_text, và chép "tối thứ Bảy" vào time_text.
+describe("dự phòng khi LLM đặt sai trường", () => {
+  const TEXT = "đặt 2 vé Mưa Hè rạp Ánh Sao tối thứ bảy bản phụ đề, không lấy bắp nước, dưới 300 nghìn";
+  // Đúng đầu ra lỗi đã gặp: budget_text mất "dưới", date_text null, "tối thứ bảy" nằm ở time_text, missing có "date_text".
+  const raw: ParsedRaw = {
+    service: "movie", movie_text: "Mưa Hè", cinema_text: "Ánh Sao", date_text: null, time_text: "tối thứ bảy", quantity: 2,
+    language_text: "phụ đề", combo_text: "không lấy bắp nước", budget_text: "300 nghìn", budget_vnd_guess: 300_000,
+    missing: ["date_text"],
+  };
+
+  it('budget_text mất "dưới": đọc lại từ câu gốc thành phép so sánh chặt (<)', () => {
+    const d = normalizeParsed(raw, { now: NOW, text: TEXT });
+    expect(d.conditions.budget).toEqual({ op: "lt", amountVnd: 300_000 });
+  });
+
+  it("thứ trong tuần nằm ở time_text: vẫn ra ngày, khung giờ tối, không còn hỏi ngày", () => {
+    const d = normalizeParsed(raw, { now: NOW, text: TEXT });
+    expect(d.conditions).toMatchObject({ date: "2026-11-28", timeFrom: "18:00", timeTo: "23:59" });
+    expect(d.missing).toEqual([]);
+    expect(Conditions.safeParse(d.conditions).success).toBe(true);
+  });
+
+  it("LLM đã chép đúng thì giữ nguyên kết quả", () => {
+    const d = normalizeParsed({ ...raw, budget_text: "dưới 300 nghìn", date_text: "tối thứ bảy", time_text: "tối", missing: [] },
+      { now: NOW, text: TEXT });
+    expect(d.conditions).toMatchObject({ budget: { op: "lt", amountVnd: 300_000 }, date: "2026-11-28" });
+  });
+
+  it("không có câu gốc thì giữ cách cũ (mặc định tối đa)", () => {
+    expect(normalizeParsed(raw, { now: NOW }).conditions.budget).toEqual({ op: "lte", amountVnd: 300_000 });
+  });
+
+  it("không ghi ngày ở đâu cả thì vẫn hỏi lại ngày", () => {
+    expect(normalizeParsed({ ...raw, time_text: "tối" }, { now: NOW, text: TEXT }).missing).toContain("date");
+  });
+});
+
+describe("budgetOp", () => {
+  it.each([
+    ["300 nghìn", "mua vé dưới 300 nghìn", "lt"],
+    ["300 nghìn", "mua vé không quá 300 nghìn", "lte"],
+    ["900k", "giường tầng dưới cạnh nhau, tối đa 900k", "lte"], // "tầng dưới" không phải từ so sánh
+    ["900k", "giường tầng dưới cạnh nhau, 900k", "lte"],
+    ["dưới 300k", "bất kỳ", "lt"],
+    ["tối đa 300k", "câu có chữ dưới 5 người", "lte"], // budget_text đã có từ so sánh thì không đọc câu gốc
+  ] as const)("budget_text %j, câu %j -> %s", (budgetText, text, op) => {
+    expect(budgetOp(budgetText, text)).toBe(op);
   });
 });

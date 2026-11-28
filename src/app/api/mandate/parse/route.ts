@@ -29,7 +29,8 @@ export async function POST(req: Request) {
     }
   }
 
-  const draft = normalizeParsed(raw, { now: new Date() }); // TODO (Bước 6): tra alias trong danh bạ phiên
+  // Câu gốc dùng làm dự phòng khi LLM bỏ mất từ so sánh ngân sách ("dưới" / "tối đa").
+  const draft = normalizeParsed(raw, { now: new Date(), text });
   const check = Conditions.safeParse(draft.conditions);
   const missing = [...new Set([...draft.missing, ...(check.success ? [] : check.error.issues.map((i) => i.path.join(".")))])];
 
