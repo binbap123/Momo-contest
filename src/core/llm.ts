@@ -17,7 +17,8 @@ export async function generateJson<T>(system: string, prompt: string, schema: Sc
   let lastErr: unknown;
   for (const apiKey of keys) {
     try {
-      const ai = new GoogleGenAI({ apiKey });
+      // Không để SDK tự thử lại (mặc định 5 lần, chờ tới 60 giây mỗi lần): lỗi phải hiện ra nhanh để chuyển key / nhập tay.
+      const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: 25_000, retryOptions: { attempts: 1 } } });
       const res = await ai.models.generateContent({
         model,
         contents: prompt,
@@ -41,6 +42,7 @@ export function describeLlmError(e: unknown, model: string): string {
   if (status === 404) return `Gemini không tìm thấy model "${model}" (404). Kiểm tra biến GEMINI_MODEL.` + tail;
   if (status === 400 || status === 401 || status === 403) return `Gemini từ chối API key hoặc yêu cầu (${status}). Kiểm tra GEMINI_API_KEY.` + tail;
   if (status >= 500) return `Máy chủ Gemini đang lỗi (${status}). Thử lại sau.` + tail;
+  if (e instanceof Error && (e.name === "AbortError" || /abort|timed? ?out/i.test(e.message))) return "Gemini trả lời quá chậm (quá 25 giây)." + tail;
   if (e instanceof SyntaxError) return "Gemini trả về dữ liệu không đọc được." + tail;
   return "Không gọi được Gemini (lỗi kết nối)." + tail;
 }
