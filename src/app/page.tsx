@@ -1,15 +1,44 @@
-// Màn giao việc + ví. TODO (Bước 6/7): ô nhập lệnh, 5 câu mẫu, thẻ ủy quyền, bảng sửa đơn, ví và lịch sử.
+// Màn giao việc + ví. Trang (server) chỉ gom danh mục tĩnh; toàn bộ thao tác chạy trong WalletApp (client) qua các API route.
+import { WalletApp } from "@/components/WalletApp";
+import type { Catalog, Service } from "@/components/types";
+import { SAMPLES } from "@/core/samples";
+import { serviceApis } from "@/services/registry";
+import { BUS_PRESETS } from "@/services/bus/api";
+import { UTILITY_PRESETS } from "@/services/utility/api";
+import { DATA_PRESETS } from "@/services/mobile/api";
+import { MOVIE_PRESETS } from "@/services/movie/api";
+import * as busData from "@/services/bus/data";
+import * as movieData from "@/services/movie/data";
+import * as utilityData from "@/services/utility/data";
+import * as mobileData from "@/services/mobile/data";
+
+function catalog(): Catalog {
+  const payees = Object.fromEntries([busData, movieData, utilityData, mobileData]
+    .flatMap((c) => c.verifiedPayees.map((p) => [p.id, p.name] as const)));
+  const contactName = (id: string) => mobileData.contacts.find((c) => c.id === id)?.name ?? id;
+  return {
+    samples: SAMPLES.map(({ service, label, text }) => ({ service, label, text })),
+    services: Object.keys(serviceApis) as Service[],
+    payees,
+    names: Object.fromEntries([
+      ...utilityData.providers.map((p) => [p.id, p.name] as const),
+      ...mobileData.carriers.map((c) => [c.id, c.name] as const),
+      ...mobileData.contacts.map((c) => [c.id, c.name] as const),
+      ...mobileData.subscribers.map((s) => [s.id, `${contactName(s.contactId)} · ${mobileData.maskMsisdn(s.msisdn)}`] as const),
+      ...movieData.shows.map((s) => [s.id, `${movieData.showLabel(s)} (${s.id})`] as const),
+    ]),
+    places: utilityData.places.map((p) => ({ id: p.id, label: `${p.name} · ${p.address}` })),
+    subscribers: mobileData.subscribers.map((s) => ({
+      id: s.id, contactId: s.contactId,
+      label: `${contactName(s.contactId)}: ${mobileData.findCarrier(s.carrierId)?.name ?? s.carrierId}, số ${mobileData.maskMsisdn(s.msisdn)}`,
+    })),
+    cities: busData.cities.map((c) => ({ id: c.name, label: c.name })),
+    movies: movieData.movies.map((m) => ({ id: m.id, label: m.name })),
+    cinemas: movieData.cinemas.map((c) => ({ id: c.id, label: c.name })),
+    presets: { bus: BUS_PRESETS, movie: MOVIE_PRESETS, electricity: UTILITY_PRESETS, water: UTILITY_PRESETS, mobile_data: DATA_PRESETS },
+  };
+}
+
 export default function Home() {
-  return (
-    <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 px-4 py-12">
-      <h1 className="text-3xl font-semibold">Ví Ủy Quyền</h1>
-      <p className="text-zinc-600">
-        Giao việc cho AI bằng tiếng Việt: mua vé xe, vé phim, đóng tiền điện, tiền nước hoặc mua gói data.
-        Ví chỉ ghi nợ khi đơn cuối khớp giấy ủy quyền và bạn bấm duyệt.
-      </p>
-      <p className="rounded border border-dashed border-zinc-300 p-4 text-sm text-zinc-500">
-        Giao diện đang được xây dựng.
-      </p>
-    </main>
-  );
+  return <WalletApp catalog={catalog()} />;
 }
