@@ -1,5 +1,5 @@
 // Gọi Gemini, chỉ từ server. Gemini chỉ đọc câu tiếng Việt và trả JSON văn bản thô; code chuẩn hoá, Zod kiểm tra.
-import { GoogleGenAI, Type, type Schema } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel, Type, type Schema } from "@google/genai";
 
 export class LlmUnavailableError extends Error {
   constructor(message = "Không gọi được Gemini (hết lượt hoặc lỗi kết nối). Bạn có thể nhập điều kiện bằng tay.", options?: ErrorOptions) {
@@ -22,7 +22,8 @@ export async function generateJson<T>(system: string, prompt: string, schema: Sc
       const res = await ai.models.generateContent({
         model,
         contents: prompt,
-        config: { systemInstruction: system, temperature: 0,
+        // Tách lệnh là việc đơn giản: suy nghĩ ở mức tối thiểu, nếu không gemini-3.8-flash mất hơn 25 giây và bị 504.
+        config: { systemInstruction: system, temperature: 0, thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
                   responseMimeType: "application/json", responseSchema: schema },
       });
       return JSON.parse(res.text ?? "") as T;
