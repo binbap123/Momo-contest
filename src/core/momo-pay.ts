@@ -6,7 +6,7 @@ import { orders } from "@/db/schema";
 import { pay, precheck, type PayResult, type PrecheckResult } from "./wallet";
 import {
   MOMO_MAX_VND, MOMO_MIN_VND, MOMO_PENDING, createPayment, momoConfig, momoOrderIdFor, parseMomoOrderId,
-  queryPayment, refundPayment,
+  queryPayment, refundPayment, MomoBlockedError,
 } from "./momo";
 import { formatVnd } from "./normalize";
 
@@ -42,6 +42,9 @@ export async function startMomo(sessionId: string, orderId: string, orderVersion
     return { status: "REDIRECT", payUrl: r.payUrl, momoOrderId };
   } catch (e) {
     console.error("[momo] create", e);
+    if (e instanceof MomoBlockedError) {
+      return { status: "MOMO_UNAVAILABLE", message: "Cổng MoMo sandbox chỉ nhận kết nối từ máy chủ đặt tại Việt Nam nên bản online chưa gọi được. Hãy trả bằng ví thử nghiệm (chạy app trên máy ở Việt Nam thì dùng được MoMo)." };
+    }
     return { status: "MOMO_UNAVAILABLE", message: "Không kết nối được MoMo sandbox. Hãy trả bằng ví thử nghiệm." };
   }
 }

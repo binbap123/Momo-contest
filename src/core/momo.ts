@@ -51,6 +51,11 @@ export function parseMomoOrderId(momoOrderId: string): { orderId: string; orderV
 
 // ------------------------------------------------------------------ Gọi API
 
+/** Cổng thử nghiệm của MoMo chặn IP máy chủ ngoài Việt Nam (đã thử Vercel ở Mỹ và Singapore: nginx 403). */
+export class MomoBlockedError extends Error {
+  constructor() { super("MoMo sandbox chặn địa chỉ IP của máy chủ (HTTP 403)."); }
+}
+
 async function post<T>(path: string, body: Record<string, unknown>): Promise<T> {
   const res = await fetch(`${momoConfig().endpoint}${path}`, {
     method: "POST", body: JSON.stringify(body),
@@ -60,6 +65,7 @@ async function post<T>(path: string, body: Record<string, unknown>): Promise<T> 
   const text = await res.text();
   let data: unknown = null;
   try { data = JSON.parse(text); } catch { /* MoMo hoặc tường lửa trả về HTML */ }
+  if (res.status === 403 && (!data || typeof data !== "object")) throw new MomoBlockedError();
   if (!data || typeof data !== "object") {
     throw new Error(`MoMo trả về dữ liệu không đọc được (HTTP ${res.status}): ${text.replace(/\s+/g, " ").slice(0, 300)}`);
   }
