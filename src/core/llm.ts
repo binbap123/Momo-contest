@@ -1,5 +1,5 @@
 // Gọi Gemini, chỉ từ server. Gemini chỉ đọc câu tiếng Việt và trả JSON văn bản thô; code chuẩn hoá, Zod kiểm tra.
-import { GoogleGenAI, Type, type Schema } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel, Type, type Schema } from "@google/genai";
 
 export class LlmUnavailableError extends Error {
   constructor(message = "Không gọi được Gemini (hết lượt hoặc lỗi kết nối). Bạn có thể nhập điều kiện bằng tay.", options?: ErrorOptions) {
@@ -14,24 +14,35 @@ export async function generateJson<T>(system: string, prompt: string, schema: Sc
   const keys = [process.env.GEMINI_API_KEY, process.env.GEMINI_API_KEY_BACKUP].filter(Boolean) as string[];
   const model = process.env.GEMINI_MODEL;
   if (!keys.length || !model) throw new LlmUnavailableError("Chưa cấu hình GEMINI_API_KEY hoặc GEMINI_MODEL.");
+  // Model dự phòng khi model chính quá tải (503) hoặc quá chậm (504).
+  const fallback = process.env.GEMINI_MODEL_FALLBACK ?? DEFAULT_FALLBACK_MODEL;
+  const models = fallback && fallback !== model ? [model, fallback] : [model];
   let lastErr: unknown;
-  for (const apiKey of keys) {
-    try {
-      const ai = new GoogleGenAI({ apiKey });
-      const res = await ai.models.generateContent({
-        model,
-        contents: prompt,
-        config: { systemInstruction: system, temperature: 0,
-                  responseMimeType: "application/json", responseSchema: schema },
-      });
-      return JSON.parse(res.text ?? "") as T;
-    } catch (e) {                      // hết quota / lỗi -> thử key tiếp theo
-      lastErr = e;
-      console.error(`[gemini] key #${keys.indexOf(apiKey) + 1}, model ${model}:`, e instanceof Error ? e.message : e);
+  let lastModel = model;
+  for (const m of models) {
+    for (const [i, apiKey] of keys.entries()) {
+      try {
+        // Không để SDK tự thử lại (mặc định 5 lần, chờ tới 60 giây mỗi lần): lỗi phải hiện ra nhanh để chuyển key / nhập tay.
+        const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: 20_000, retryOptions: { attempts: 1 } } });
+        const res = await ai.models.generateContent({
+          model: m,
+          contents: prompt,
+          // Tách lệnh là việc đơn giản: suy nghĩ ở mức LOW (gemini-3.8-flash không nhận MINIMAL), nếu không model mất hơn 25 giây và bị 504.
+          config: { systemInstruction: system, temperature: 0, thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                    responseMimeType: "application/json", responseSchema: schema },
+        });
+        return JSON.parse(res.text ?? "") as T;
+      } catch (e) {                    // hết quota / lỗi -> thử key tiếp theo, rồi model dự phòng
+        lastErr = e;
+        lastModel = m;
+        console.error(`[gemini] key #${i + 1}, model ${m}:`, e instanceof Error ? e.message : e);
+      }
     }
   }
-  throw new LlmUnavailableError(describeLlmError(lastErr, model), { cause: lastErr });
+  throw new LlmUnavailableError(describeLlmError(lastErr, lastModel), { cause: lastErr });
 }
+
+export const DEFAULT_FALLBACK_MODEL = "gemini-3.5-flash-lite";
 
 /** Nói rõ lý do Gemini lỗi để người chạy demo biết cần sửa gì (key, model hay hết lượt). */
 export function describeLlmError(e: unknown, model: string): string {
@@ -41,6 +52,7 @@ export function describeLlmError(e: unknown, model: string): string {
   if (status === 404) return `Gemini không tìm thấy model "${model}" (404). Kiểm tra biến GEMINI_MODEL.` + tail;
   if (status === 400 || status === 401 || status === 403) return `Gemini từ chối API key hoặc yêu cầu (${status}). Kiểm tra GEMINI_API_KEY.` + tail;
   if (status >= 500) return `Máy chủ Gemini đang lỗi (${status}). Thử lại sau.` + tail;
+  if (e instanceof Error && (e.name === "AbortError" || /abort|timed? ?out/i.test(e.message))) return "Gemini trả lời quá chậm (quá 20 giây)." + tail;
   if (e instanceof SyntaxError) return "Gemini trả về dữ liệu không đọc được." + tail;
   return "Không gọi được Gemini (lỗi kết nối)." + tail;
 }

@@ -10,11 +10,12 @@ export const VN_TZ = "Asia/Ho_Chi_Minh";
 // ---------------------------------------------------------------- Tiền
 
 // Sửa so với code mẫu: đặt "triệu" trước "tr" trong regex, nếu không "tr" khớp trước và "1 triệu rưỡi" mất phần "rưỡi".
-const UNIT: Record<string, number> = { k: 1e3, "nghìn": 1e3, "ngàn": 1e3, tr: 1e6, "triệu": 1e6, "củ": 1e6 };
+// Thêm dạng gõ không dấu ("600 nghin", "1 trieu") vì người dùng hay gõ không dấu.
+const UNIT: Record<string, number> = { k: 1e3, "nghìn": 1e3, "ngàn": 1e3, nghin: 1e3, ngan: 1e3, tr: 1e6, "triệu": 1e6, trieu: 1e6, "củ": 1e6 };
 
 export function parseVnd(text: string): number | null {
   const s = text.normalize("NFC").toLowerCase().replace(/đồng|vnđ|vnd|đ/g, " ").trim();
-  const m = s.match(/(\d+(?:[.,]\d+)*)\s*(triệu|tr|nghìn|ngàn|k|củ)?(\d)?\s*(rưỡi)?/);
+  const m = s.match(/(\d+(?:[.,]\d+)*)\s*(triệu|trieu|tr|nghìn|nghin|ngàn|ngan|k|củ)?(\d)?\s*(rưỡi|ruoi)?/);
   if (!m) return null;
   const digits = m[1].replace(/[.,](?=\d{3}(\D|$))/g, "").replace(",", "."); // 900.000 -> 900000; 1,5 -> 1.5
   const unit = m[2] ? UNIT[m[2]] : 1;

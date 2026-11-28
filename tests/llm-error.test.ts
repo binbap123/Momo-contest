@@ -9,5 +9,6 @@ describe("describeLlmError", () => {
     expect(describeLlmError({ status: 503 }, "m")).toContain("503");
     expect(describeLlmError(new SyntaxError("x"), "m")).toContain("không đọc được");
     expect(describeLlmError(new Error("fetch failed"), "m")).toContain("kết nối");
+    expect(describeLlmError(Object.assign(new Error("This operation was aborted"), { name: "AbortError" }), "m")).toContain("quá chậm");
   });
 });

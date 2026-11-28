@@ -21,6 +21,8 @@ describe("parseVnd", () => {
     ["2 củ", 2_000_000],
     ["dưới 500 nghìn", 500_000],
     ["89000", 89_000],
+    ["toi da 600 nghin", 600_000],
+    ["1 trieu ruoi", 1_500_000],
   ])("%s -> %d", (text, expected) => {
     expect(parseVnd(text)).toBe(expected);
   });
