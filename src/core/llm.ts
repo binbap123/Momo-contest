@@ -25,9 +25,24 @@ export async function generateJson<T>(system: string, prompt: string, schema: Sc
                   responseMimeType: "application/json", responseSchema: schema },
       });
       return JSON.parse(res.text ?? "") as T;
-    } catch (e) { lastErr = e; }       // hết quota / lỗi -> thử key tiếp theo
+    } catch (e) {                      // hết quota / lỗi -> thử key tiếp theo
+      lastErr = e;
+      console.error(`[gemini] key #${keys.indexOf(apiKey) + 1}, model ${model}:`, e instanceof Error ? e.message : e);
+    }
   }
-  throw new LlmUnavailableError(undefined, { cause: lastErr });
+  throw new LlmUnavailableError(describeLlmError(lastErr, model), { cause: lastErr });
+}
+
+/** Nói rõ lý do Gemini lỗi để người chạy demo biết cần sửa gì (key, model hay hết lượt). */
+export function describeLlmError(e: unknown, model: string): string {
+  const status = typeof e === "object" && e !== null && "status" in e ? Number((e as { status: unknown }).status) : NaN;
+  const tail = " Bạn có thể nhập điều kiện bằng tay.";
+  if (status === 429) return "Gemini báo hết lượt gọi (429). Thử lại sau ít phút hoặc đổi API key." + tail;
+  if (status === 404) return `Gemini không tìm thấy model "${model}" (404). Kiểm tra biến GEMINI_MODEL.` + tail;
+  if (status === 400 || status === 401 || status === 403) return `Gemini từ chối API key hoặc yêu cầu (${status}). Kiểm tra GEMINI_API_KEY.` + tail;
+  if (status >= 500) return `Máy chủ Gemini đang lỗi (${status}). Thử lại sau.` + tail;
+  if (e instanceof SyntaxError) return "Gemini trả về dữ liệu không đọc được." + tail;
+  return "Không gọi được Gemini (lỗi kết nối)." + tail;
 }
 
 // ---------------------------------------------------------------- Tách lệnh

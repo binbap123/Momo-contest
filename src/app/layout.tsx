@@ -9,7 +9,7 @@ export const metadata: Metadata = {
   description: "Giao việc cho AI bằng tiếng Việt, ví chỉ trả khi đơn khớp giấy ủy quyền.",
 };
 
-export const viewport: Viewport = { themeColor: "#a50064" };
+export const viewport: Viewport = { themeColor: "#a50064", colorScheme: "light" };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (

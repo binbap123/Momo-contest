@@ -1,6 +1,8 @@
 @import "tailwindcss";
 
 :root {
+  /* Giao diện chỉ có bản sáng: giữ nguyên màu khi máy bật chế độ tối */
+  color-scheme: light;
   --background: #f5f3f6;
   --foreground: #1f1a24;
 }
