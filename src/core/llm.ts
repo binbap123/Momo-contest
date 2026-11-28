@@ -22,8 +22,8 @@ export async function generateJson<T>(system: string, prompt: string, schema: Sc
       const res = await ai.models.generateContent({
         model,
         contents: prompt,
-        // Tách lệnh là việc đơn giản: suy nghĩ ở mức tối thiểu, nếu không gemini-3.8-flash mất hơn 25 giây và bị 504.
-        config: { systemInstruction: system, temperature: 0, thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+        // Tách lệnh là việc đơn giản: suy nghĩ ở mức LOW (model không nhận MINIMAL), nếu không gemini-3.8-flash mất hơn 25 giây và bị 504.
+        config: { systemInstruction: system, temperature: 0, thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
                   responseMimeType: "application/json", responseSchema: schema },
       });
       return JSON.parse(res.text ?? "") as T;
