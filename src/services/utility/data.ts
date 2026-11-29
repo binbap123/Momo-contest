@@ -105,6 +105,13 @@ export function formatPeriod(period: string): string {
   return `${m}/${y}`;
 }
 
+/** Hạn thanh toán mô phỏng: ngày 5 của tháng thứ hai sau kỳ ghi công nợ. "2026-10" -> "2026-12-05" */
+export function dueDateOf(period: string): string {
+  const [y, m] = period.split("-").map(Number);
+  const idx = y * 12 + (m - 1) + 2;
+  return `${Math.floor(idx / 12)}-${String((idx % 12) + 1).padStart(2, "0")}-05`;
+}
+
 export const SERVICE_LABEL: Record<UtilityService, string> = { electricity: "Tiền điện", water: "Tiền nước" };
 
 const fold = (s: string) => s.normalize("NFC").toLowerCase().replace(/\s+/g, " ").trim();

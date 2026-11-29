@@ -91,7 +91,9 @@ Quy tắc:
   Câu "tối thứ Bảy" thì date_text = "tối thứ Bảy", time_text = "tối". Đã có thứ hoặc ngày thì không ghi "date" vào missing.
 - Không đoán thông tin không có trong câu; để null.
 - Liệt kê vào missing các thông tin bắt buộc còn thiếu hoặc mơ hồ (vd "cuối tuần" không rõ ngày).
+- Gói data: contact_alias là người nhận trong danh bạ ("mẹ", "bố") hoặc chép nguyên số điện thoại nếu người dùng đọc số.
 - budget_vnd_guess là số tiền VND nếu người dùng nói bằng chữ.
+- Tiền điện/nước: người dùng chọn từng hóa đơn còn nợ trên thẻ, số tiền là tổng hóa đơn. Không ghi budget hay period vào missing.
 - Nếu lệnh yêu cầu nhiều dịch vụ cùng lúc, chọn dịch vụ đầu tiên và ghi "multiple_services" vào missing.`;
 
 // ---------------------------------------------------------------- Giới hạn lượt gọi

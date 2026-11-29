@@ -21,7 +21,11 @@ export const MovieCond = z.object({ service: z.literal("movie"), ...base,
   date, timeFrom: time, timeTo: time, quantity: z.number().int().min(1).max(8),
   language: z.enum(["subtitled", "dubbed", "any"]), seatsAdjacent: z.boolean(), noCombo: z.boolean() });
 
-const utility = { ...base, placeId: z.string(), period: z.string().regex(/^\d{4}-\d{2}$/) };
+// Điện/nước: người dùng chọn từng hóa đơn còn nợ của địa điểm (như MoMo), số tiền = tổng các hóa đơn đã chọn.
+// Ngân sách không bắt buộc (hạn mức tổng tùy chọn). period chỉ là gợi ý từ câu lệnh để chọn sẵn hóa đơn, không dùng để kiểm tra.
+const utility = { ...base, budget: Budget.optional(), placeId: z.string(),
+  period: z.string().regex(/^\d{4}-\d{2}$/).nullable().default(null),
+  billCodes: z.array(z.string().min(1)).min(1) };
 export const ElecCond = z.object({ service: z.literal("electricity"), ...utility });
 export const WaterCond = z.object({ service: z.literal("water"), ...utility });
 

@@ -59,6 +59,7 @@ export const commonRules: Rule[] = [
   // C2: tổng tiền trong ngân sách ("tối đa" = ≤, "dưới" = <)
   ({ mandate, order }) => {
     const b = mandate.conditions.budget;
+    if (!b) return null; // điện/nước: hạn mức tổng không bắt buộc, số phải trả đối chiếu sổ công nợ (L3)
     const ok = b.op === "lte" ? order.totalVnd <= b.amountVnd : order.totalVnd < b.amountVnd;
     return ok ? null : { rule: "C2", level: "BLOCK", field: "total",
       expected: `${b.op === "lte" ? "≤" : "<"} ${formatVnd(b.amountVnd)}`, actual: formatVnd(order.totalVnd),

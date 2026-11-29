@@ -238,7 +238,8 @@ export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date; text?: string 
   // Ngân sách
   const parsed = raw.budget_text ? parseVnd(raw.budget_text) : null;
   const amountVnd = parsed ?? raw.budget_vnd_guess ?? null;
-  if (amountVnd === null) missing.push("budget");
+  const isBill = service === "electricity" || service === "water"; // hóa đơn: số tiền = tổng hóa đơn đã chọn, hạn mức không bắt buộc
+  if (amountVnd === null) { if (!isBill) missing.push("budget"); }
   else {
     if (parsed === null) assumptions.push("budget.amountVnd");
     c.budget = { op: budgetOp(raw.budget_text, ctx.text), amountVnd };
@@ -308,8 +309,8 @@ export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date; text?: string 
         missing.push("placeId");
         choices.placeId = (match.kind === "many" ? match.places : places).map((p) => ({ id: p.id, label: `${p.name} · ${p.address}` }));
       }
-      const period = parsePeriod(raw.period_text, ctx.now);
-      if (period) c.period = period; else missing.push("period");
+      // Kỳ chỉ dùng để chọn sẵn hóa đơn; không nói kỳ thì chọn sẵn mọi hóa đơn còn nợ (route parse điền billCodes).
+      c.period = parsePeriod(raw.period_text, ctx.now);
       break;
     }
     case "mobile_data": {
@@ -347,7 +348,8 @@ export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date; text?: string 
     const key = ({ date_text: "date", budget_text: "budget" } as Record<string, string>)[x] ?? x;
     return key in c && c[key] !== undefined;
   };
-  const llmMissing = raw.missing.filter((x) => !resolved(x));
+  // Hóa đơn: ngân sách và kỳ không bắt buộc, bỏ nếu LLM vẫn ghi vào missing.
+  const llmMissing = raw.missing.filter((x) => !resolved(x) && !(isBill && (x === "budget" || x === "budget_text" || x === "period" || x === "period_text")));
   return { service, conditions: c, missing: [...new Set([...llmMissing, ...missing])], assumptions,
     ...(Object.keys(choices).length ? { choices } : {}) };
 }
