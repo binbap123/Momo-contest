@@ -15,13 +15,13 @@ export const SAMPLES: Sample[] = [
   },
   {
     service: "electricity", label: "Tiền điện",
-    text: "Thanh toán tiền điện nhà mẹ kỳ tháng 10/2026, tối đa 600.000đ.",
-    raw: { service: "electricity", place_alias: "nhà mẹ", period_text: "kỳ tháng 10/2026", budget_text: "tối đa 600.000đ", missing: [] },
+    text: "Thanh toán tiền điện nhà mẹ kỳ tháng 10/2026.",
+    raw: { service: "electricity", place_alias: "nhà mẹ", period_text: "kỳ tháng 10/2026", budget_text: null, missing: [] },
   },
   {
     service: "water", label: "Tiền nước",
-    text: "Đóng tiền nước căn hộ của tôi kỳ tháng 10/2026, tối đa 200.000đ.",
-    raw: { service: "water", place_alias: "căn hộ của tôi", period_text: "kỳ tháng 10/2026", budget_text: "tối đa 200.000đ", missing: [] },
+    text: "Đóng hết tiền nước còn nợ của căn hộ của tôi.",
+    raw: { service: "water", place_alias: "căn hộ của tôi", period_text: null, budget_text: null, missing: [] },
   },
   {
     service: "movie", label: "Vé phim",

@@ -37,7 +37,7 @@ export const LANGUAGE_LABEL: Record<string, string> = { subtitled: "Phụ đề"
 export const DETAIL_LABEL: Record<string, string> = {
   tripId: "Mã chuyến", date: "Ngày", departAt: "Giờ chạy", operatorName: "Nhà xe", seats: "Mã ghế/giường", seatLabels: "Vị trí ghế/giường",
   showId: "Suất chiếu", movieName: "Phim", cinemaName: "Rạp", startAt: "Giờ chiếu", language: "Phiên bản", format: "Định dạng",
-  service: "Dịch vụ", providerId: "Đơn vị thu", customerCode: "Mã khách hàng", billCode: "Mã hóa đơn", period: "Kỳ hóa đơn",
+  service: "Dịch vụ", providerId: "Đơn vị thu", customerCode: "Mã khách hàng", billCode: "Mã hóa đơn", period: "Kỳ hóa đơn", billCodes: "Mã hóa đơn", periods: "Kỳ hóa đơn",
   contactId: "Liên hệ", subscriberId: "Thuê bao", msisdnMasked: "Số nhận data", carrierId: "Nhà mạng", packageId: "Mã gói",
   termsVersion: "Phiên bản điều khoản", quota: "Dung lượng", days: "Thời hạn (ngày)", autoRenew: "Tự gia hạn",
 };
@@ -48,6 +48,7 @@ export function detailValue(key: string, v: unknown): string {
   if (key === "language" && typeof v === "string") return LANGUAGE_LABEL[v] ?? v;
   if (key === "service" && typeof v === "string" && v in SERVICE_LABEL) return SERVICE_LABEL[v as Service];
   if (key === "period" && typeof v === "string" && /^\d{4}-\d{2}$/.test(v)) return `${v.slice(5)}/${v.slice(0, 4)}`;
+  if (key === "periods" && Array.isArray(v)) return v.map((x) => detailValue("period", x)).join(", ");
   if (key === "date" && typeof v === "string") return dayLabel(v);
   if (Array.isArray(v)) return v.join(", ");
   if (typeof v === "object") return JSON.stringify(v);
@@ -60,7 +61,7 @@ export const FIELD_LABEL: Record<string, string> = {
   origin: "Điểm đi", destination: "Điểm đến", date: "Ngày", departFrom: "Khởi hành từ", departTo: "Khởi hành đến",
   quantity: "Số vé", seatsAdjacent: "Ghế cạnh nhau", deck: "Tầng", operatorIds: "Nhà xe",
   movieId: "Phim", cinemaIds: "Rạp", timeFrom: "Suất từ", timeTo: "Suất đến", language: "Ngôn ngữ", noCombo: "Không combo",
-  placeId: "Địa điểm", period: "Kỳ hóa đơn",
+  placeId: "Địa điểm", period: "Kỳ hóa đơn", billCodes: "Hóa đơn cần trả",
   contactId: "Người nhận data", subscriberId: "Số thuê bao", days: "Số ngày", allocation: "Cách tính dung lượng", gb: "Dung lượng (GB)",
   network: "Loại mạng", autoRenew: "Gia hạn", scope: "Phạm vi", escalateIf: "Dặn phải hỏi",
 };

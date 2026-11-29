@@ -15,7 +15,7 @@ describe.skipIf(!TEST_DB)("gói data: pay() trên database thật", async () => 
 
   const conditions: Conditions = {
     service: "mobile_data", budget: { op: "lte", amountVnd: 100_000 }, escalateIf: [],
-    contactId: "contact_me", subscriberId: "sub_me_may", days: 7, allocation: "daily", gb: 2,
+    contactId: "contact_me", subscriberId: "sub_me_mbf", days: 7, allocation: "daily", gb: 2,
     network: "any", autoRenew: false, scope: null,
   };
 
@@ -35,15 +35,15 @@ describe.skipIf(!TEST_DB)("gói data: pay() trên database thật", async () => 
 
   afterAll(async () => { await db.$client.end(); });
 
-  it("DATA-01: chọn A đúng thuê bao, bấm duyệt hai lần -> ghi nợ 89.000đ một lần, một lượt kích hoạt", async () => {
+  it("DATA-01: chọn A đúng thuê bao, bấm duyệt hai lần -> ghi nợ 30.000đ một lần, một lượt kích hoạt", async () => {
     const { sessionId, orderId } = await setup();
     const results = await Promise.all([pay(sessionId, orderId, 1), pay(sessionId, orderId, 1)]);
     expect(results.map((r) => r.status).sort()).toEqual(["ALREADY_PAID", "PAID"]);
-    expect(await balance(sessionId)).toBe(911_000);
+    expect(await balance(sessionId)).toBe(970_000);
     expect(await db.select().from(transactions).where(eq(transactions.orderId, orderId))).toHaveLength(1);
     const acts = await db.select().from(dataActivations).where(eq(dataActivations.orderId, orderId));
     expect(acts).toHaveLength(1);
-    expect(acts[0]).toMatchObject({ packageId: "MAY_7N2G", subscriberId: "sub_me_may", termsVersion: "2026.11-a" });
+    expect(acts[0]).toMatchObject({ packageId: "MBF_MFB30", subscriberId: "sub_me_mbf", termsVersion: "2026.11" });
     expect(acts[0].expiresAt.getTime() - acts[0].activatedAt.getTime()).toBe(7 * 86_400_000);
   });
 

@@ -5,7 +5,7 @@ import { DETAIL_LABEL, SERVICE_ICON, SERVICE_LABEL, VERDICT_LABEL, dateTime, det
 import { Badge, VERDICT_TONE } from "./ui";
 
 /** Chi tiết đáng in trên biên nhận theo dịch vụ. */
-const RECEIPT_KEYS = ["departAt", "date", "seats", "operatorName", "billCode", "period", "customerCode", "packageId", "msisdnMasked", "quota"];
+const RECEIPT_KEYS = ["departAt", "date", "seats", "operatorName", "billCode", "period", "billCodes", "periods", "customerCode", "packageId", "msisdnMasked", "quota"];
 
 export function HistoryPanel({ state, catalog }: { state: SessionState | null; catalog: Catalog }) {
   if (!state) return <div className="h-40 animate-pulse rounded-2xl bg-white" />;

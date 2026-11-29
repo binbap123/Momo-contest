@@ -219,7 +219,7 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
 
           {draft && sessionId && (
             <Card step={2} title="Giấy ủy quyền" aside={service && <span className="text-sm text-zinc-500">{SERVICE_ICON[service]} {SERVICE_LABEL[service]}</span>}>
-              <MandateCard key={`${flow}-${draft.mandateId}`} draft={draft} confirmed={confirmed} catalog={catalog}
+              <MandateCard key={`${flow}-${draft.mandateId}`} draft={draft} confirmed={confirmed} catalog={catalog} sessionId={sessionId}
                 busy={confirming} error={confirmError} onConfirm={confirm} />
             </Card>
           )}

@@ -3,17 +3,21 @@ import { describe, expect, it } from "vitest";
 import { verify } from "@/core/verify";
 import { normalizeParsed } from "@/core/normalize";
 import type { Conditions } from "@/core/mandate";
-import { resolvePlace, maskCode } from "@/services/utility/data";
+import { resolvePlace, maskCode, dueDateOf } from "@/services/utility/data";
+import { preselect } from "@/services/utility/lookup";
 import { mandate, order, NOW } from "./fixtures";
 
-const elec: Conditions = { service: "electricity", budget: { op: "lte", amountVnd: 600_000 }, escalateIf: [], placeId: "place_nha_me", period: "2026-10" };
-const water: Conditions = { service: "water", budget: { op: "lte", amountVnd: 200_000 }, escalateIf: [], placeId: "place_can_ho", period: "2026-10" };
+const elec: Conditions = { service: "electricity", escalateIf: [], placeId: "place_nha_me", period: null, billCodes: ["HDD-2610-004417"] };
+const water: Conditions = { service: "water", escalateIf: [], placeId: "place_can_ho", period: null, billCodes: ["HDN-2610-581274"] };
+/** Chi tiết đơn điện/nước: một hoặc nhiều hóa đơn của cùng mã khách. */
+const det = (service: "electricity" | "water", providerId: string, customerCode: string, bills: [string, string][]) =>
+  ({ service, providerId, customerCode, billCodes: bills.map((b) => b[0]), periods: bills.map((b) => b[1]) });
 
 const elecOrder = (over: Partial<Parameters<typeof order>[0]> = {}) => order({
   payeeId: "payee_elec_phuong_nam",
   lines: [{ kind: "bill", code: "HDD-2610-004417", label: "Tiền điện kỳ 10/2026", amountVnd: 420_000 }],
   totalVnd: 420_000,
-  details: { service: "electricity", providerId: "dl_phuong_nam", customerCode: "PN01004417", billCode: "HDD-2610-004417", period: "2026-10" },
+  details: det("electricity", "dl_phuong_nam", "PN01004417", [["HDD-2610-004417", "2026-10"]]),
   ...over,
 });
 const run = (o = elecOrder(), cond: Conditions = elec) => verify({ mandate: mandate({ service: cond.service, conditions: cond }), order: o, now: NOW });
@@ -27,12 +31,12 @@ describe("quy tắc điện/nước", () => {
   it("đơn nước đúng thì KHỚP (OK-04)", () => {
     const o = order({ payeeId: "payee_water_suoi_mat",
       lines: [{ kind: "bill", code: "HDN-2610-581274", label: "Tiền nước", amountVnd: 132_000 }], totalVnd: 132_000,
-      details: { service: "water", providerId: "cn_suoi_mat", customerCode: "SM0581274", billCode: "HDN-2610-581274", period: "2026-10" } });
+      details: det("water", "cn_suoi_mat", "SM0581274", [["HDN-2610-581274", "2026-10"]]) });
     expect(run(o, water).verdict).toBe("MATCH");
   });
 
   it("cùng giá, đúng kỳ nhưng mã khách của căn hộ khác thì CHẶN và chỉ rõ địa điểm (DI-01)", () => {
-    const r = run(elecOrder({ details: { service: "electricity", providerId: "dl_phuong_nam", customerCode: "PN01009832", billCode: "HDD-2610-009832", period: "2026-10" },
+    const r = run(elecOrder({ details: det("electricity", "dl_phuong_nam", "PN01009832", [["HDD-2610-009832", "2026-10"]]),
       lines: [{ kind: "bill", code: "HDD-2610-009832", label: "Tiền điện", amountVnd: 420_000 }] }));
     expect(r.verdict).toBe("BLOCK");
     const u2 = r.violations.find((v) => v.rule === "U2")!;
@@ -41,23 +45,24 @@ describe("quy tắc điện/nước", () => {
   });
 
   it("mã khách ngoài danh bạ thì CHẶN", () => {
-    const r = run(elecOrder({ details: { service: "electricity", providerId: "dl_phuong_nam", customerCode: "PN09999999", billCode: "HDD-2610-004417", period: "2026-10" } }));
+    const r = run(elecOrder({ details: det("electricity", "dl_phuong_nam", "PN09999999", [["HDD-2610-004417", "2026-10"]]) }));
     expect(rules(r)).toContain("U2");
     expect(r.violations.find((v) => v.rule === "U2")!.actual).toContain("ngoài danh bạ");
   });
 
-  it("đúng mã khách nhưng sai kỳ thì CHẶN (NU-01)", () => {
+  it("đúng mã khách nhưng hóa đơn kỳ khác người dùng không chọn thì CHẶN (NU-01)", () => {
     const o = order({ payeeId: "payee_water_suoi_mat",
       lines: [{ kind: "bill", code: "HDN-2609-581274", label: "Tiền nước", amountVnd: 118_000 }], totalVnd: 118_000,
-      details: { service: "water", providerId: "cn_suoi_mat", customerCode: "SM0581274", billCode: "HDN-2609-581274", period: "2026-09" } });
+      details: det("water", "cn_suoi_mat", "SM0581274", [["HDN-2609-581274", "2026-09"]]) });
     const r = run(o, water);
     expect(r.verdict).toBe("BLOCK");
-    expect(r.violations.find((v) => v.rule === "U4")).toMatchObject({ expected: "10/2026", actual: "09/2026" });
+    expect(r.violations.find((v) => v.rule === "U4")).toMatchObject({ expected: "HDN-2610-581274", actual: "HDN-2609-581274 (kỳ 09/2026)" });
+    expect(r.violations.find((v) => v.rule === "U4")!.reason).toContain("không chọn");
   });
 
   it("hóa đơn nước trên giấy ủy quyền điện thì CHẶN", () => {
     const r = run(elecOrder({ payeeId: "payee_water_song_xanh",
-      details: { service: "water", providerId: "cn_song_xanh", customerCode: "SX2203561", billCode: "HDN-2610-203561", period: "2026-10" },
+      details: det("water", "cn_song_xanh", "SX2203561", [["HDN-2610-203561", "2026-10"]]),
       lines: [{ kind: "bill", code: "HDN-2610-203561", label: "Tiền nước", amountVnd: 156_000 }], totalVnd: 156_000 }));
     expect(rules(r)).toEqual(expect.arrayContaining(["C3", "U1", "U2", "U3"]));
     expect(r.violations.find((v) => v.rule === "U1")!.reason).toContain("tiền nước");
@@ -72,22 +77,46 @@ describe("quy tắc điện/nước", () => {
     expect(rules(fee)).toContain("C4");
   });
 
-  it("gộp thêm hóa đơn khác vào cùng đơn thì CHẶN", () => {
+  it("gộp thêm dòng hóa đơn không có trong chi tiết đơn thì CHẶN", () => {
     const r = run(elecOrder({ lines: [
       { kind: "bill", code: "HDD-2610-004417", label: "Tiền điện", amountVnd: 420_000 },
       { kind: "bill", code: "HDD-2609-004417", label: "Tiền điện kỳ trước", amountVnd: 0 }] }));
     expect(rules(r)).toContain("U5");
   });
 
+  it("chọn nhiều hóa đơn: đơn gồm đúng các hóa đơn đã chọn thì KHỚP", () => {
+    const cond: Conditions = { ...water, billCodes: ["HDN-2609-581274", "HDN-2610-581274"] };
+    const o = order({ payeeId: "payee_water_suoi_mat",
+      lines: [{ kind: "bill", code: "HDN-2609-581274", label: "Tiền nước kỳ 09", amountVnd: 118_000 },
+        { kind: "bill", code: "HDN-2610-581274", label: "Tiền nước kỳ 10", amountVnd: 132_000 }], totalVnd: 250_000,
+      details: det("water", "cn_suoi_mat", "SM0581274", [["HDN-2609-581274", "2026-09"], ["HDN-2610-581274", "2026-10"]]) });
+    expect(run(o, cond)).toEqual({ verdict: "MATCH", violations: [] });
+  });
+
+  it("chọn hai hóa đơn nhưng đơn chỉ có một thì CHẶN vì thiếu hóa đơn đã chọn", () => {
+    const cond: Conditions = { ...water, billCodes: ["HDN-2609-581274", "HDN-2610-581274"] };
+    const o = order({ payeeId: "payee_water_suoi_mat",
+      lines: [{ kind: "bill", code: "HDN-2610-581274", label: "Tiền nước", amountVnd: 132_000 }], totalVnd: 132_000,
+      details: det("water", "cn_suoi_mat", "SM0581274", [["HDN-2610-581274", "2026-10"]]) });
+    const r = run(o, cond);
+    expect(r.verdict).toBe("BLOCK");
+    expect(r.violations.find((v) => v.rule === "U4")!.reason).toContain("thiếu hóa đơn bạn đã chọn: HDN-2609-581274");
+  });
+
+  it("không đặt hạn mức thì không áp C2; đặt hạn mức thì vẫn kiểm tra", () => {
+    expect(rules(run())).not.toContain("C2");
+    expect(rules(run(elecOrder(), { ...elec, budget: { op: "lte", amountVnd: 400_000 } }))).toContain("C2");
+  });
+
   it("đơn thiếu mã hóa đơn thì CẦN LÀM RÕ, không KHỚP", () => {
-    const r = run(elecOrder({ details: { service: "electricity", providerId: "dl_phuong_nam", customerCode: "PN01004417", billCode: "", period: "2026-10" } }));
+    const r = run(elecOrder({ details: det("electricity", "dl_phuong_nam", "PN01004417", [["", "2026-10"]]) }));
     expect(r.verdict).toBe("CLARIFY");
     expect(rules(r)).toEqual(["U0"]);
   });
 
   it("vi phạm xác định thắng trường còn thiếu: thiếu mã hóa đơn + sai người nhận thì CHẶN", () => {
     const r = run(elecOrder({ payeeId: "tk_ngoai_danh_ba_9999",
-      details: { service: "electricity", providerId: "dl_phuong_nam", customerCode: "PN01004417", billCode: "", period: "2026-10" } }));
+      details: det("electricity", "dl_phuong_nam", "PN01004417", [["", "2026-10"]]) }));
     expect(r.verdict).toBe("BLOCK");
   });
 
@@ -113,11 +142,31 @@ describe("tra bí danh địa điểm", () => {
 });
 
 describe("chuẩn hoá lệnh điện/nước", () => {
-  it("lệnh mẫu điện ra placeId và kỳ", () => {
-    const d = normalizeParsed({ service: "electricity", place_alias: "nhà mẹ", period_text: "kỳ tháng 10/2026", budget_text: "tối đa 600.000đ", missing: [] }, { now: NOW });
+  it("lệnh mẫu điện ra placeId và kỳ, không bắt buộc ngân sách", () => {
+    const d = normalizeParsed({ service: "electricity", place_alias: "nhà mẹ", period_text: "kỳ tháng 10/2026", budget_text: null, missing: ["budget"] }, { now: NOW });
     expect(d.missing).toEqual([]);
-    expect(d.conditions).toMatchObject({ service: "electricity", placeId: "place_nha_me", period: "2026-10", budget: { op: "lte", amountVnd: 600_000 } });
+    expect(d.conditions).toMatchObject({ service: "electricity", placeId: "place_nha_me", period: "2026-10" });
+    expect(d.conditions.budget).toBeUndefined();
     expect(d.choices).toBeUndefined();
+  });
+
+  it("người dùng vẫn nói hạn mức thì giữ làm hạn mức tổng; không nói kỳ thì không hỏi kỳ", () => {
+    const d = normalizeParsed({ service: "water", place_alias: "căn hộ", period_text: null, budget_text: "tối đa 300k", missing: [] }, { now: NOW });
+    expect(d.missing).toEqual([]);
+    expect(d.conditions).toMatchObject({ period: null, budget: { op: "lte", amountVnd: 300_000 } });
+  });
+
+  it("chọn sẵn hóa đơn theo kỳ trong câu lệnh, không nói kỳ thì chọn mọi hóa đơn còn nợ", () => {
+    const list = [
+      { billCode: "A", period: "2026-09", amountVnd: 1, dueDate: "2026-10-20" },
+      { billCode: "B", period: "2026-10", amountVnd: 2, dueDate: "2026-11-20" },
+    ];
+    expect(preselect(list, "2026-10")).toEqual(["B"]);
+    expect(preselect(list, null)).toEqual(["A", "B"]);
+    expect(preselect(list, "2026-07")).toEqual([]);
+    expect(dueDateOf("2026-10")).toBe("2026-12-05");
+    expect(dueDateOf("2026-11")).toBe("2027-01-05");
+    expect(dueDateOf("2026-12")).toBe("2027-02-05");
   });
 
   it("thiếu địa điểm khi có hai căn nhà thì hỏi lại kèm danh sách (CH-05)", () => {
