@@ -10,7 +10,9 @@ import type { Mismatch } from "./search";
 /** Kết quả tìm gói: thêm gói đề xuất và các gói bị loại kèm lý do để giao diện cho xem. */
 export type DataSearchResponse = SearchResult & {
   recommendedId: string | null;
-  excluded: { id: string; label: string; reasons: Mismatch[] }[];
+  excluded: { id: string; label: string; reasons: Mismatch[]; data: PackageOption }[];
+  /** Thuê bao nhận data: nhà mạng (để hiện logo) và số đã che. */
+  subscriber?: { id: string; carrierId: string; carrierName: string; msisdnMasked: string };
 };
 
 function dataCond(m: MandateRow): DataConditions | null {
@@ -18,7 +20,7 @@ function dataCond(m: MandateRow): DataConditions | null {
 }
 
 const optionLabel = (o: PackageOption) =>
-  `${o.name} (${o.id}) · ${o.quota} · ${o.network.toUpperCase()} · ${formatVnd(o.priceVnd)} · ${o.autoRenew ? "tự gia hạn" : "mua một lần"}`;
+  `${o.name} (${o.code}) · ${o.quota} · ${o.network.toUpperCase()} · ${formatVnd(o.priceVnd)} · ${o.autoRenew ? "tự gia hạn" : "mua một lần"}`;
 
 const toSearchOption = (o: PackageOption): SearchOption => ({ id: o.id, label: optionLabel(o), data: o });
 
@@ -32,7 +34,7 @@ export function orderFor(pkg: DataPackage, sub: Subscriber): NewOrder {
   };
   return {
     payeeId: carrier.payeeId,
-    lines: [{ kind: "package", code: pkg.id, label: `${pkg.name}: ${describeQuota(pkg)}`, amountVnd: pkg.priceVnd }],
+    lines: [{ kind: "package", code: pkg.id, label: `${pkg.name} (${pkg.code}): ${describeQuota(pkg)}`, amountVnd: pkg.priceVnd }],
     totalVnd: pkg.priceVnd,
     details,
   };
@@ -67,7 +69,7 @@ export function presetChange(order: Pick<OrderRow, "details" | "lines">, preset:
       return swap(sibling(pkg, (p) => p.autoRenew && p.priceVnd === pkg.priceVnd && p.gb === pkg.gb && p.days === pkg.days, all),
         "gói cùng giá tự gia hạn");
     case "swap_low_quota":
-      return swap(sibling(pkg, (p) => p.priceVnd < pkg.priceVnd && p.days >= pkg.days && !p.autoRenew && p.scope === null, all),
+      return swap(sibling(pkg, (p) => p.priceVnd < pkg.priceVnd && p.days >= pkg.days && !p.autoRenew && p.scope === null && p.region === "domestic", all),
         "gói rẻ hơn cùng thời hạn");
     case "swap_5g":
       return swap(sibling(pkg, (p) => p.network === "5g", all), "gói 5G");
@@ -96,9 +98,9 @@ export const mobileApi: ServiceApi = {
     if (r.status === "SUBSCRIBER_NOT_FOUND") {
       return { status: "none", message: "Không tìm thấy thuê bao đã chọn trong danh bạ.", options: [] };
     }
-    const excluded = r.excluded.map((e) => ({ id: e.option.id, label: optionLabel(e.option), reasons: e.reasons }));
+    const excluded = r.excluded.map((e) => ({ id: e.option.id, label: optionLabel(e.option), reasons: e.reasons, data: e.option }));
     if (r.options.length === 0) {
-      const none: DataSearchResponse = { status: "none", options: [], recommendedId: null, excluded,
+      const none: DataSearchResponse = { status: "none", options: [], recommendedId: null, excluded, subscriber: r.subscriber,
         message: `Không có gói nào của nhà mạng thuê bao ${r.subscriber.msisdnMasked} đáp ứng đủ yêu cầu.` };
       return none;
     }
@@ -112,6 +114,7 @@ export const mobileApi: ServiceApi = {
       options: r.options.map(toSearchOption),
       recommendedId: r.recommendedId,
       excluded, // gói bị loại kèm lý do (vd gói B thiếu dung lượng, gói 5G thuê bao không dùng được)
+      subscriber: r.subscriber,
     };
     return res;
   },

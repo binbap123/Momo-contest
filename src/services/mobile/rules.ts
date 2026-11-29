@@ -97,7 +97,7 @@ export const dataRules: Rule[] = [
     const pkg = orderPackage(ctx.order);
     const flag = details(ctx.order).autoRenew;
     if (pkg?.autoRenew) return block({ ...renewMismatch(true)!,
-      reason: `Gói ${pkg.id} (${describeQuota(pkg)}, ${formatVnd(pkg.priceVnd)}) tự gia hạn khi hết kỳ, trái với lời dặn mua một lần.` });
+      reason: `Gói ${pkg.code} (${describeQuota(pkg)}, ${formatVnd(pkg.priceVnd)}) tự gia hạn khi hết kỳ, trái với lời dặn mua một lần.` });
     if (flag === true) return block(renewMismatch(true)!);
     if (flag === undefined || flag === null) return { rule: "D9", level: "CLARIFY", field: "package.autoRenew",
       expected: "có thông tin gia hạn", actual: "nhà cung cấp không ghi",
@@ -107,8 +107,8 @@ export const dataRules: Rule[] = [
 ];
 
 /** Thời điểm hết hiệu lực của gói tính từ lúc kích hoạt. */
-export function packageExpiresAt(pkg: Pick<DataPackage, "days">, activatedAt: Date): Date {
-  return new Date(activatedAt.getTime() + pkg.days * 86_400_000);
+export function packageExpiresAt(pkg: Pick<DataPackage, "days" | "hours">, activatedAt: Date): Date {
+  return new Date(activatedAt.getTime() + (pkg.hours ? pkg.hours * 3_600_000 : pkg.days * 86_400_000));
 }
 
 export const live: LiveHooks = {

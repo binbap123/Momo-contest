@@ -29,7 +29,7 @@ function catalog(): Catalog {
     ]),
     places: utilityData.places.map((p) => ({ id: p.id, label: `${p.name} · ${p.address}` })),
     subscribers: mobileData.subscribers.map((s) => ({
-      id: s.id, contactId: s.contactId,
+      id: s.id, contactId: s.contactId, carrierId: s.carrierId,
       label: `${contactName(s.contactId)}: ${mobileData.findCarrier(s.carrierId)?.name ?? s.carrierId}, số ${mobileData.maskMsisdn(s.msisdn)}`,
     })),
     cities: busData.cities.map((c) => ({ id: c.name, label: c.name })),

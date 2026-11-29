@@ -15,7 +15,7 @@ describe.skipIf(!TEST_DB)("gói data: pay() trên database thật", async () => 
 
   const conditions: Conditions = {
     service: "mobile_data", budget: { op: "lte", amountVnd: 100_000 }, escalateIf: [],
-    contactId: "contact_me", subscriberId: "sub_me_may", days: 7, allocation: "daily", gb: 2,
+    contactId: "contact_me", subscriberId: "sub_me_mbf", days: 7, allocation: "daily", gb: 2,
     network: "any", autoRenew: false, scope: null,
   };
 
@@ -43,7 +43,7 @@ describe.skipIf(!TEST_DB)("gói data: pay() trên database thật", async () => 
     expect(await db.select().from(transactions).where(eq(transactions.orderId, orderId))).toHaveLength(1);
     const acts = await db.select().from(dataActivations).where(eq(dataActivations.orderId, orderId));
     expect(acts).toHaveLength(1);
-    expect(acts[0]).toMatchObject({ packageId: "MAY_7N2G", subscriberId: "sub_me_may", termsVersion: "2026.11-a" });
+    expect(acts[0]).toMatchObject({ packageId: "MBF_7D14", subscriberId: "sub_me_mbf", termsVersion: "2026.11-a" });
     expect(acts[0].expiresAt.getTime() - acts[0].activatedAt.getTime()).toBe(7 * 86_400_000);
   });
 
