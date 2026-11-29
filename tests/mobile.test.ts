@@ -18,8 +18,11 @@ const dataConditions: Extract<Conditions, { service: "mobile_data" }> = {
   contactId: "contact_me", subscriberId: "sub_me_mbf", days: 7, allocation: "daily", gb: 2,
   network: "any", autoRenew: false, scope: null,
 };
-const A = findPackage("MBF_7D14")!, B = findPackage("MBF_7D7")!, C = findPackage("MBF_7D14GH")!;
+const A = findPackage("MBF_MFB30")!, B = findPackage("MBF_D30")!, C = findPackage("MBF_MFB30_GH")!;
 const subMe = findSubscriber("sub_me_mbf")!;
+const subMeVtl = findSubscriber("sub_me_vtl")!;
+// Số Viettel của mẹ: cần 2 GB/ngày trong 3 ngày (gói Viettel có gói 3 ngày và gói 5G)
+const vtlConditions = { ...dataConditions, subscriberId: "sub_me_vtl", days: 3 };
 
 const dataMandate = (c = dataConditions) => mandate({ service: "mobile_data", conditions: c, rawText: "Mua gói data cho mẹ (hư cấu)" });
 const dataOrder = (over: Partial<OrderRow> = {}) => order({ ...orderFor(A, subMe), ...over } as Partial<OrderRow>);
@@ -37,9 +40,9 @@ describe("danh mục gói theo nhà mạng (mô phỏng)", () => {
     expect(new Set(packages.map((p) => p.id)).size).toBe(packages.length);
     expect(new Set(packages.map((p) => p.carrierId)).size).toBeGreaterThanOrEqual(2);
     expect(packages.some((p) => p.allocation === "daily") && packages.some((p) => p.allocation === "total")).toBe(true);
-    expect(A.priceVnd).toBe(89_000); expect(C.priceVnd).toBe(89_000);
+    expect(A.priceVnd).toBe(30_000); expect(C.priceVnd).toBe(30_000);
     expect([A.autoRenew, C.autoRenew]).toEqual([false, true]);
-    expect([B.priceVnd, B.allocation, B.gb]).toEqual([69_000, "total", 7]);
+    expect([B.priceVnd, B.allocation, B.gb]).toEqual([30_000, "daily", 1]);
     expect(packages.every((p) => p.termsVersion.length > 0)).toBe(true);
   });
 });
@@ -49,33 +52,38 @@ describe("tìm gói cho lệnh mẫu", () => {
   if (r.status !== "OK") throw new Error("phải tìm được thuê bao");
 
   it("đề xuất gói A, rẻ nhất trong các gói đạt", () => {
-    expect(r.recommendedId).toBe("MBF_7D14");
-    expect(r.options.map((o) => o.id)).toEqual(["MBF_7D14"]);
+    expect(r.recommendedId).toBe("MBF_MFB30");
+    expect(r.options.map((o) => o.id)).toEqual(["MBF_MFB30", "MBF_7CD"]);
     expect(r.subscriber.msisdnMasked).toBe("0900 *** 101");
   });
   it("loại B vì không đủ dung lượng, C vì tự gia hạn", () => {
     const why = (id: string) => r.excluded.find((e) => e.option.id === id)?.reasons.map((m) => m.rule);
-    expect(why("MBF_7D7")).toEqual(["D5"]);
-    expect(why("MBF_7D14GH")).toEqual(["D9"]);
+    expect(why("MBF_D30")).toEqual(["D5"]);
+    expect(why("MBF_MFB30_GH")).toEqual(["D9"]);
   });
   it("DATA-06: gói 5G bị loại khỏi kết quả khi thuê bao không đủ điều kiện", () => {
-    const e = r.excluded.find((x) => x.option.id === "MBF_5G7D");
+    const rv = searchDataPackage(vtlConditions);
+    if (rv.status !== "OK") throw new Error("phải tìm được thuê bao");
+    const e = rv.excluded.find((x) => x.option.id === "VTL_5G30");
     expect(e?.reasons.map((m) => m.rule)).toContain("D4");
-    expect(r.options.some((o) => o.network === "5g")).toBe(false);
+    expect(rv.options.some((o) => o.network === "5g")).toBe(false);
+    expect(rv.recommendedId).toBe("VTL_3N");
   });
   it("chỉ xét gói của nhà mạng thuê bao", () => {
     expect([...r.options, ...r.excluded.map((e) => e.option)].every((o) => o.carrierId === "mobifone")).toBe(true);
   });
   it("yêu cầu 5G: thuê bao đủ điều kiện thì chọn gói 5G", () => {
-    const r5 = searchDataPackage({ ...dataConditions, contactId: "contact_bo", subscriberId: "sub_bo_mbf", network: "5g" });
-    expect(r5.status === "OK" && r5.recommendedId).toBe("MBF_5G7D");
+    const r5 = searchDataPackage({ ...vtlConditions, contactId: "contact_toi", subscriberId: "sub_toi_vtl", network: "5g" });
+    expect(r5.status === "OK" && r5.recommendedId).toBe("VTL_5G20");
   });
   it("thuê bao không thuộc liên hệ đã chọn thì không tìm", () => {
     expect(searchDataPackage({ ...dataConditions, subscriberId: "sub_bo_mbf" }).status).toBe("SUBSCRIBER_NOT_FOUND");
   });
-  it("cần tổng 10 GB trong 7 ngày: gói tổng 7 GB không đủ, gói 2 GB/ngày (14 GB) đủ", () => {
+  it("cần tổng 10 GB trong 7 ngày: gói 1 GB/ngày (7 GB) không đủ, gói 12 GB và 30 GB đủ", () => {
     const rt = searchDataPackage({ ...dataConditions, allocation: "total", gb: 10 });
-    expect(rt.status === "OK" && rt.options.map((o) => o.id)).toEqual(["MBF_7D14"]);
+    if (rt.status !== "OK") throw new Error("phải tìm được thuê bao");
+    expect(rt.options.map((o) => o.id).slice(0, 3)).toEqual(["MBF_MFB30", "MBF_7D", "MBF_7CD"]);
+    expect(rt.excluded.find((e) => e.option.id === "MBF_D30")?.reasons.map((m) => m.rule)).toEqual(["D5"]);
   });
 });
 
@@ -84,8 +92,8 @@ describe("đơn cuối", () => {
 
   it("DATA-02: thay A bằng C thì CHẶN và nêu điều kiện tự gia hạn", () => {
     const o = edited("swap_auto_renew");
-    expect((o.details as { packageId: string }).packageId).toBe("MBF_7D14GH");
-    expect(o.totalVnd).toBe(89_000); // giá giữ nguyên vẫn bị chặn
+    expect((o.details as { packageId: string }).packageId).toBe("MBF_MFB30_GH");
+    expect(o.totalVnd).toBe(30_000); // giá giữ nguyên vẫn bị chặn
     const r = run(o);
     expect(r.verdict).toBe("BLOCK");
     expect(r.violations.find((v) => v.rule === "D9")).toMatchObject({ level: "BLOCK", actual: "tự gia hạn" });
@@ -108,7 +116,7 @@ describe("đơn cuối", () => {
     const r = run(edited("swap_low_quota"));
     expect(r.verdict).toBe("BLOCK");
     expect(r.violations.find((v) => v.rule === "D5")).toMatchObject({
-      expected: "2 GB/ngày trong 7 ngày", actual: "Tổng 7 GB trong 7 ngày" });
+      expected: "2 GB/ngày trong 7 ngày", actual: "1 GB/ngày trong 7 ngày" });
   });
 
   it("DATA-05: đơn thiếu thông tin gia hạn thì HỎI LẠI", () => {
@@ -120,7 +128,10 @@ describe("đơn cuối", () => {
   });
 
   it("DATA-06: gói 5G xuất hiện trong đơn của thuê bao chỉ 4G thì CHẶN", () => {
-    const r = run(edited("swap_5g"));
+    const m = dataMandate(vtlConditions);
+    const base = order({ ...orderFor(findPackage("VTL_3N")!, subMeVtl) } as Partial<OrderRow>);
+    expect(run(base, m).verdict).toBe("MATCH");
+    const r = run(edited("swap_5g", base), m);
     expect(r.verdict).toBe("BLOCK");
     expect(r.violations.find((v) => v.rule === "D4")?.reason).toContain("5G");
   });
@@ -131,8 +142,8 @@ describe("đơn cuối", () => {
   });
 
   it("giá dòng gói khác giá danh mục thì CHẶN", () => {
-    const lines = [{ kind: "package" as const, code: "MBF_7D14", label: "Gói A", amountVnd: 79_000 }];
-    expect(rules(dataOrder({ lines, totalVnd: 79_000 }))).toEqual(["D3"]);
+    const lines = [{ kind: "package" as const, code: "MBF_MFB30", label: "Gói A", amountVnd: 25_000 }];
+    expect(rules(dataOrder({ lines, totalVnd: 25_000 }))).toEqual(["D3"]);
   });
 
   it("người nhận là nhà mạng khác thì CHẶN", () => {
@@ -142,16 +153,16 @@ describe("đơn cuối", () => {
   it("CH-01: thêm phí chưa duyệt thì CHẶN bất kể tổng", () => {
     const base = dataOrder();
     const lines = [...base.lines, { kind: "fee" as const, code: "kich_hoat", label: "Phí kích hoạt", amountVnd: 5_000 }];
-    expect(rules({ ...base, lines, totalVnd: 94_000 })).toEqual(["C4"]);
+    expect(rules({ ...base, lines, totalVnd: 35_000 })).toEqual(["C4"]);
   });
 
-  it("ngân sách 'dưới 89.000đ' thì gói A bị chặn", () => {
-    const m = dataMandate({ ...dataConditions, budget: { op: "lt", amountVnd: 89_000 } });
+  it("ngân sách 'dưới 30.000đ' thì gói A bị chặn", () => {
+    const m = dataMandate({ ...dataConditions, budget: { op: "lt", amountVnd: 30_000 } });
     expect(rules(dataOrder(), m)).toEqual(["C2"]);
   });
 
-  it("gói chỉ dùng cho xem video không khớp mục đích chung", () => {
-    const vid = orderFor(findPackage("MBF_VD1")!, subMe);
+  it("gói chỉ dùng cho YouTube không khớp mục đích chung", () => {
+    const vid = orderFor(findPackage("MBF_YTB")!, subMe);
     expect(rules(dataOrder(vid as Partial<OrderRow>))).toEqual(expect.arrayContaining(["D5", "D6", "D8"]));
   });
 });
@@ -203,11 +214,18 @@ describe("nhà mạng theo đầu số, gói theo giờ, số nhập tay", () =>
   it("số trong danh bạ khớp đúng nhà mạng theo đầu số", () => {
     expect(subscribers.every((s) => detectCarrier(s.msisdn)?.id === s.carrierId)).toBe(true);
   });
-  it("mỗi nhà mạng có gói theo giờ, 1 ngày, 3 ngày; gói theo giờ hết hạn theo giờ", () => {
-    for (const c of ["mobifone", "viettel", "vinaphone"]) {
-      const groups = new Set(packages.filter((p) => p.carrierId === c).map(groupOf));
-      expect([...groups]).toEqual(expect.arrayContaining(["hour", "day1", "day3", "week"]));
+  it("gói như màn ví: MobiFone có gói giờ/1/3/7/30 ngày đúng ảnh chụp; nhà mạng nào cũng có gói 1 và 3 ngày", () => {
+    const mbf = new Set(packages.filter((p) => p.carrierId === "mobifone").map(groupOf));
+    expect([...mbf]).toEqual(expect.arrayContaining(["hour", "day1", "day3", "week", "month"]));
+    for (const c of ["viettel", "vinaphone"]) {
+      expect([...new Set(packages.filter((p) => p.carrierId === c).map(groupOf))]).toEqual(expect.arrayContaining(["day1", "day3"]));
     }
+    // Mã, dung lượng, thời hạn, giá chép từ ảnh chụp màn "Nạp data" (MobiFone)
+    const shot = (code: string) => { const p = findPackage(`MBF_${code}`)!; return [p.gb, p.hours ?? p.days, p.priceVnd]; };
+    expect(shot("2H1")).toEqual([0.5, 2, 2_500]); expect(shot("1D7")).toEqual([2, 1, 8_800]);
+    expect(shot("1D")).toEqual([6, 1, 12_500]); expect(shot("3D")).toEqual([3, 3, 19_000]);
+    expect(shot("MGPVMB1")).toEqual([2, 1, 13_800]); expect(shot("MGPSMB1")).toEqual([2, 1, 16_800]);
+    expect(shot("MGPVMB3")).toEqual([3, 3, 29_000]); expect(shot("MGPSMB3")).toEqual([3, 3, 39_000]);
     const h = findPackage("MBF_2H1")!;
     expect(describeQuota(h)).toBe("Tổng 500 MB trong 2 giờ");
     expect(packageExpiresAt(h, new Date(0)).getTime()).toBe(2 * 3_600_000);
@@ -216,7 +234,7 @@ describe("nhà mạng theo đầu số, gói theo giờ, số nhập tay", () =>
     const r = searchDataPackage(dataConditions);
     if (r.status !== "OK") throw new Error("phải tìm được thuê bao");
     expect(r.excluded.find((e) => e.option.id === "MBF_2H1")?.reasons.map((m) => m.rule)).toContain("D6");
-    expect(r.excluded.find((e) => e.option.id === "MBF_RQ7")?.reasons.map((m) => m.rule)).toContain("D8");
+    expect(r.excluded.find((e) => e.option.id === "MBF_MBRAS")?.reasons.map((m) => m.rule)).toContain("D8");
   });
   it("lệnh đọc thẳng số điện thoại: nhận nhà mạng từ đầu số, tìm gói của nhà mạng đó", () => {
     const d = normalizeParsed({ service: "mobile_data", contact_alias: "số 0912 345 678", budget_text: "tối đa 100.000đ",
@@ -226,7 +244,7 @@ describe("nhà mạng theo đầu số, gói theo giờ, số nhập tay", () =>
     const sub = findSubscriber("tel:0912345678")!;
     expect(sub).toMatchObject({ carrierId: "vinaphone", supports5g: false, type: "prepaid" });
     const r = searchDataPackage({ ...dataConditions, contactId: "tel:0912345678", subscriberId: "tel:0912345678" });
-    expect(r.status === "OK" && r.recommendedId).toBe("VNP_W2");
+    expect(r.status === "OK" && r.recommendedId).toBe("VNP_DT90");
     expect(findSubscriber("tel:0991234567")).toBeUndefined();
   });
 });

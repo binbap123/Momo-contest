@@ -11,7 +11,7 @@ import { carrierInfo } from "@/services/mobile/carriers";
 type Pkg = {
   id: string; code: string; name: string; priceVnd: number; gb: number; allocation: "daily" | "total";
   duration: string; quota: string; network: "4g" | "5g"; region: "domestic" | "international"; autoRenew: boolean;
-  group: string; groupLabel: string; hot: boolean; perk: string | null; note: string | null; termsVersion: string;
+  group: string; groupLabel: string; hot: boolean; scope: string | null; perk: string | null; note: string | null; termsVersion: string;
 };
 type Item = { pkg: Pkg; eligible: boolean; reasons: Mismatch[] };
 
@@ -22,8 +22,9 @@ const SHORT: Record<string, string> = {
 };
 const shortReason = (r: Mismatch) => (r.field === "package.region" ? "Chỉ dùng ở nước ngoài" : SHORT[r.rule] ?? r.rule);
 
-const GROUP_ORDER = ["hour", "day1", "day3", "week", "month"];
-const gbLabel = (p: Pkg) => `${p.gb < 1 ? `${Math.round(p.gb * 1000)}MB` : `${p.gb}GB`}${p.allocation === "daily" ? "/ngày" : ""}`;
+const GROUP_ORDER = ["hour", "day1", "day3", "week", "long", "month"];
+const gbLabel = (p: Pkg) => p.gb === 0 ? "Không giới hạn"
+  : `${p.gb < 1 ? `${Math.round(p.gb * 1000)}MB` : `${String(p.gb).replace(".", ",")}GB`}${p.allocation === "daily" ? "/ngày" : ""}`;
 
 export function CarrierLogo({ carrierId, size = "md" }: { carrierId: string | undefined; size?: "sm" | "md" }) {
   const c = carrierId ? carrierInfo(carrierId) : undefined;
@@ -69,9 +70,11 @@ export function DataPackagePicker({ result, selected, onSelect, onCreate, busy, 
   const suggested = items.filter((i) => i.eligible).slice(0, 4);
   const intlCount = items.filter((i) => i.pkg.region === "international").length;
 
-  const card = (it: Item) => (
+  // Như màn ví: trong khung đề xuất ghi cả thời hạn; trong nhóm theo chu kỳ chỉ gói theo giờ mới ghi thời hạn.
+  const card = (it: Item, inGroup = false) => (
     <PackageCard key={it.pkg.id} item={it} focused={focus === it.pkg.id} chosen={selected === it.pkg.id}
-      recommended={result.recommendedId === it.pkg.id} onClick={() => click(it)} />
+      recommended={result.recommendedId === it.pkg.id} onClick={() => click(it)}
+      showDuration={!inGroup || it.pkg.group === "hour" || it.pkg.group === "long"} />
   );
 
   return (
@@ -98,7 +101,7 @@ export function DataPackagePicker({ result, selected, onSelect, onCreate, busy, 
             AI tư vấn gói data phù hợp
           </div>
           {suggested.length ? (
-            <div className="grid grid-cols-2 gap-2">{suggested.map(card)}</div>
+            <div className="grid grid-cols-2 gap-2">{suggested.map((it) => card(it))}</div>
           ) : (
             <p className="text-sm text-zinc-600">Không gói nào của {sub?.carrierName ?? "nhà mạng này"} khớp đủ giấy ủy quyền. Xem lý do ở từng gói bên dưới.</p>
           )}
@@ -119,7 +122,7 @@ export function DataPackagePicker({ result, selected, onSelect, onCreate, busy, 
       {groups.map((g) => (
         <section key={g.key} className="rounded-2xl border border-zinc-200 bg-white p-3">
           <h3 className="mb-2 text-base font-semibold text-zinc-800">{g.label}</h3>
-          <div className="grid grid-cols-2 gap-2">{g.items.map(card)}</div>
+          <div className="grid grid-cols-2 gap-2">{g.items.map((it) => card(it, true))}</div>
           {focused && g.items.some((i) => i.pkg.id === focused.pkg.id) && !suggested.some((s) => s.pkg.id === focused.pkg.id) && <Detail item={focused} />}
         </section>
       ))}
@@ -136,8 +139,8 @@ export function DataPackagePicker({ result, selected, onSelect, onCreate, busy, 
   );
 }
 
-function PackageCard({ item, focused, chosen, recommended, onClick }: {
-  item: Item; focused: boolean; chosen: boolean; recommended: boolean; onClick: () => void;
+function PackageCard({ item, focused, chosen, recommended, onClick, showDuration }: {
+  item: Item; focused: boolean; chosen: boolean; recommended: boolean; onClick: () => void; showDuration: boolean;
 }) {
   const p = item.pkg;
   const border = chosen ? "border-brand-500 ring-1 ring-brand-500" : focused ? "border-zinc-400" : "border-zinc-200";
@@ -149,16 +152,18 @@ function PackageCard({ item, focused, chosen, recommended, onClick }: {
         <div className={`relative flex w-[46%] flex-col items-center justify-center px-1 pb-2 pt-6 text-center ${block}`}>
           <span className="absolute left-0 top-0 max-w-full truncate rounded-br-lg bg-white px-2 py-0.5 text-[11px] font-medium text-zinc-700">{p.code}</span>
           <span className="text-sm font-bold text-zinc-800">{gbLabel(p)}</span>
-          <span className="text-xs text-zinc-600">{p.duration}</span>
+          {p.gb === 0 && p.scope && <span className="text-xs font-medium text-zinc-700">{p.scope}</span>}
+          {showDuration && <span className="text-xs text-zinc-600">{p.duration}</span>}
         </div>
         <div className="flex flex-1 items-center justify-center px-1 text-base font-semibold text-zinc-900">{vnd(p.priceVnd)}</div>
       </div>
-      {(p.perk || p.network === "5g" || !item.eligible || recommended) && (
+      {(p.perk || p.network === "5g" || p.autoRenew || !item.eligible || recommended) && (
         <div className="flex flex-wrap items-center gap-1 border-t border-zinc-100 px-2 py-1 text-[11px]">
           {recommended && <span className="rounded bg-brand-100 px-1.5 font-medium text-brand-700">AI đề xuất</span>}
           {p.network === "5g" && <span className="rounded bg-violet-100 px-1.5 font-medium text-violet-700">5G</span>}
-          {p.perk && <span className="rounded bg-orange-50 px-1.5 text-orange-700">Gói 📺</span>}
-          {!item.eligible && <span className="text-red-600">{[...new Set(item.reasons.map(shortReason))].slice(0, 2).join(" · ")}</span>}
+          {p.perk && <span className="rounded bg-orange-50 px-1.5 text-orange-700" title={p.perk}>{/truyền hình|MyTV|TV360/.test(p.perk) ? "Gói 📺" : "Có ưu đãi kèm"}</span>}
+          {p.autoRenew && <span className="rounded bg-amber-100 px-1.5 text-amber-800">Tự gia hạn</span>}
+          {!item.eligible && <span className="text-red-600">{[...new Set(item.reasons.filter((r) => !(p.autoRenew && r.rule === "D9")).map(shortReason))].slice(0, 2).join(" · ")}</span>}
         </div>
       )}
       {p.hot && <span className="absolute right-0 top-0 rounded-bl-lg rounded-tr-xl bg-orange-500 px-2 py-0.5 text-[11px] font-semibold text-white">Hot</span>}

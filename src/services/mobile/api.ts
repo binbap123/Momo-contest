@@ -44,12 +44,14 @@ export function orderFor(pkg: DataPackage, sub: Subscriber): NewOrder {
 export const DATA_PRESETS = {
   swap_auto_renew: "Thay bằng gói cùng giá nhưng tự gia hạn (DATA-02)",
   change_subscriber: "Đổi số nhận data sang số khác cùng nhà mạng (DATA-03)",
-  swap_low_quota: "Thay bằng gói rẻ hơn, tổng dung lượng ít hơn (DATA-04)",
+  swap_low_quota: "Thay bằng gói cùng giá hoặc rẻ hơn, dung lượng ít hơn (DATA-04)",
   drop_renew_field: "Bỏ trường gia hạn khỏi đơn (DATA-05)",
   swap_5g: "Thay bằng gói 5G cùng nhà mạng (DATA-06)",
   enable_auto_renew: "Bật cờ tự gia hạn trên gói đang chọn",
 } as const;
 export type DataPreset = keyof typeof DATA_PRESETS;
+
+const totalGb = (p: DataPackage) => (p.allocation === "daily" ? p.gb * p.days : p.gb);
 
 /** Gói thay thế cho kịch bản: cùng nhà mạng, thỏa điều kiện chọn. */
 function sibling(current: DataPackage, pick: (p: DataPackage) => boolean, all: DataPackage[]): DataPackage | undefined {
@@ -69,8 +71,8 @@ export function presetChange(order: Pick<OrderRow, "details" | "lines">, preset:
       return swap(sibling(pkg, (p) => p.autoRenew && p.priceVnd === pkg.priceVnd && p.gb === pkg.gb && p.days === pkg.days, all),
         "gói cùng giá tự gia hạn");
     case "swap_low_quota":
-      return swap(sibling(pkg, (p) => p.priceVnd < pkg.priceVnd && p.days >= pkg.days && !p.autoRenew && p.scope === null && p.region === "domestic", all),
-        "gói rẻ hơn cùng thời hạn");
+      return swap(sibling(pkg, (p) => p.priceVnd <= pkg.priceVnd && totalGb(p) < totalGb(pkg) && p.days >= pkg.days
+        && !p.autoRenew && p.scope === null && p.region === "domestic", all), "gói rẻ hơn, ít dung lượng hơn cùng thời hạn");
     case "swap_5g":
       return swap(sibling(pkg, (p) => p.network === "5g", all), "gói 5G");
     case "change_subscriber": {

@@ -55,70 +55,89 @@ function pkg(prefix: string, carrierId: string, terms: string, p: PkgInput): Dat
   return { network: "4g", scope: null, region: "domestic", autoRenew: false, eligibleTypes: BOTH, allocation: "total",
     termsVersion: terms, note: p.autoRenew ? undefined : NO_RENEW, ...p, carrierId, id: `${prefix}_${p.code}` };
 }
-const mbf = (p: PkgInput) => pkg("MBF", "mobifone", "2026.11-a", p);
-const vtl = (p: PkgInput) => pkg("VTL", "viettel", "v7", p);
-const vnp = (p: PkgInput) => pkg("VNP", "vinaphone", "2026.3", p);
-const vnm = (p: PkgInput) => pkg("VNM", "vietnamobile", "2026.1", p);
+const mbf = (p: PkgInput) => pkg("MBF", "mobifone", "2026.11", p);
+const vtl = (p: PkgInput) => pkg("VTL", "viettel", "2026.11", p);
+const vnp = (p: PkgInput) => pkg("VNP", "vinaphone", "2026.11", p);
 const TV = "Kèm gói xem truyền hình";
+const SMS_RENEW = "Đăng ký qua tin nhắn: tự động gia hạn khi hết chu kỳ nếu tài khoản chính đủ tiền.";
 
 /**
- * Danh mục gói theo nhà mạng, dựng theo kiểu màn "Nạp data" của ví: gói theo giờ, 1 ngày, 3 ngày, tuần, tháng, quốc tế.
- * Giá và mã gói là dữ liệu mô phỏng cho bản thi, không phải bảng giá thật của nhà mạng.
- * A / B / C là ba gói trong bảng mục 4.4 của đặc tả (MobiFone, số của mẹ).
+ * Danh mục gói data thật của từng nhà mạng (mã gói, dung lượng, thời hạn, giá), chép tay ngày 29/11/2026 từ:
+ * - Ảnh chụp màn "Nạp data" của ví (MobiFone: 2H1, 1D7, 1D, MGPVMB1, MGPSMB1, 3D, MGPVMB3, MGPSMB3)
+ * - Bảng gói data MobiFone của cổng nạp AppotaPay (docs.appotapay.com/en/mobile-topup/telcos/mobifoneData)
+ * - Blog momo.vn về gói 4G MobiFone 1 ngày / tuần, Viettel 5K 1 ngày, VinaPhone 1 ngày / tuần / tổng hợp
+ * - Sforum (cellphones.com.vn) gói Viettel 3 ngày
+ * Không có API công khai để lấy gói trực tiếp, nên danh mục để tĩnh trong file; nhà mạng đổi giá thì sửa ở đây.
+ * Gói mua qua ví không tự gia hạn; bản "đăng ký qua tin nhắn" của gói MFB30 tự gia hạn (dùng cho ca DATA-02).
+ * Thuê bao, số điện thoại và việc kích hoạt gói vẫn là mô phỏng.
  */
 export const packages: DataPackage[] = [
   // ---- MobiFone
   mbf({ code: "2H1", name: "Gói 2 giờ 500MB", priceVnd: 2_500, days: 0, hours: 2, gb: 0.5, hot: true }),
   mbf({ code: "1D7", name: "Gói ngày 2GB", priceVnd: 8_800, days: 1, gb: 2 }),
+  mbf({ code: "D10", name: "Gói ngày 8GB", priceVnd: 10_000, days: 1, gb: 8 }),
   mbf({ code: "1D", name: "Gói ngày 6GB", priceVnd: 12_500, days: 1, gb: 6 }),
   mbf({ code: "MGPVMB1", name: "Gói ngày 2GB kèm truyền hình", priceVnd: 13_800, days: 1, gb: 2, perk: TV }),
-  mbf({ code: "MGPSMB1", name: "Gói ngày 2GB kèm truyền hình (gói lớn)", priceVnd: 16_800, days: 1, gb: 2, perk: TV }),
+  mbf({ code: "MGPSMB1", name: "Gói ngày 2GB kèm truyền hình", priceVnd: 16_800, days: 1, gb: 2, perk: TV }),
+  mbf({ code: "TIK", name: "TikTok không giới hạn 1 ngày", priceVnd: 10_000, days: 1, gb: 0, scope: "TikTok" }),
+  mbf({ code: "YTB", name: "YouTube không giới hạn 1 ngày", priceVnd: 10_000, days: 1, gb: 0, scope: "YouTube" }),
   mbf({ code: "3D", name: "Gói 3 ngày 3GB", priceVnd: 19_000, days: 3, gb: 3 }),
   mbf({ code: "MGPVMB3", name: "Gói 3 ngày 3GB kèm truyền hình", priceVnd: 29_000, days: 3, gb: 3, perk: TV }),
-  mbf({ code: "MGPSMB3", name: "Gói 3 ngày 3GB kèm truyền hình (gói lớn)", priceVnd: 39_000, days: 3, gb: 3, perk: TV }),
-  mbf({ code: "VD1", name: "Gói xem phim 1 ngày 5GB", priceVnd: 10_000, days: 1, gb: 5, scope: "video", eligibleTypes: ["prepaid"],
-    note: "Chỉ dùng cho một ứng dụng xem video." }),
-  // B: rẻ hơn A nhưng chỉ 7 GB cho cả 7 ngày -> không đủ 2 GB/ngày
-  mbf({ code: "7D7", name: "Gói tuần 7GB", priceVnd: 69_000, days: 7, gb: 7 }),
-  // A: đề xuất cho lệnh mẫu
-  mbf({ code: "7D14", name: "Gói tuần 2GB/ngày", priceVnd: 89_000, days: 7, allocation: "daily", gb: 2, hot: true }),
-  // C: cùng giá và quyền lợi với A nhưng tự gia hạn
-  mbf({ code: "7D14GH", name: "Gói tuần 2GB/ngày (tự gia hạn)", priceVnd: 89_000, days: 7, allocation: "daily", gb: 2,
-    autoRenew: true, termsVersion: "2026.11-r", note: "Tự động gia hạn khi hết chu kỳ." }),
-  mbf({ code: "5G7D", name: "Gói 5G tuần 3GB/ngày", priceVnd: 99_000, days: 7, allocation: "daily", gb: 3, network: "5g" }),
-  mbf({ code: "30D30", name: "Gói tháng 30GB", priceVnd: 120_000, days: 30, gb: 30 }),
-  mbf({ code: "RQ1", name: "Chuyển vùng quốc tế 1 ngày 1GB", priceVnd: 150_000, days: 1, gb: 1, region: "international",
-    note: "Dùng ở 40 nước châu Á; không dùng trong nước." }),
-  mbf({ code: "RQ7", name: "Chuyển vùng quốc tế 7 ngày 5GB", priceVnd: 450_000, days: 7, gb: 5, region: "international",
-    note: "Dùng ở 40 nước châu Á; không dùng trong nước." }),
+  mbf({ code: "MGPSMB3", name: "Gói 3 ngày 3GB kèm truyền hình", priceVnd: 39_000, days: 3, gb: 3, perk: TV }),
+  // B: cùng giá A nhưng chỉ 1 GB/ngày -> không đủ 2 GB/ngày (ca DATA-04)
+  mbf({ code: "D30", name: "Gói tuần 1GB/ngày", priceVnd: 30_000, days: 7, allocation: "daily", gb: 1 }),
+  // A: đề xuất cho lệnh mẫu (rẻ nhất đủ 2 GB/ngày trong 7 ngày)
+  mbf({ code: "MFB30", name: "Gói tuần 30GB", priceVnd: 30_000, days: 7, gb: 30, hot: true }),
+  // C: cùng gói và giá với A nhưng đăng ký qua tin nhắn nên tự gia hạn (ca DATA-02)
+  { ...mbf({ code: "MFB30", name: "Gói tuần 30GB (đăng ký qua tin nhắn)", priceVnd: 30_000, days: 7, gb: 30,
+    autoRenew: true, termsVersion: "2026.11-sms", note: SMS_RENEW }), id: "MBF_MFB30_GH" },
+  mbf({ code: "7D", name: "Gói tuần 12GB", priceVnd: 37_500, days: 7, gb: 12 }),
+  mbf({ code: "7CD", name: "Gói tuần 8GB/ngày kèm gọi", priceVnd: 70_000, days: 7, allocation: "daily", gb: 8,
+    perk: "Gọi nội mạng 10 phút/cuộc, 5 phút ngoại mạng/ngày" }),
+  mbf({ code: "MoMo4", name: "Gói tháng 1GB/ngày", priceVnd: 80_000, days: 30, allocation: "daily", gb: 1, perk: "Miễn phí data ứng dụng MoMo" }),
+  mbf({ code: "MoMo5", name: "Gói tháng 1,5GB/ngày", priceVnd: 100_000, days: 30, allocation: "daily", gb: 1.5, perk: "Miễn phí data ứng dụng MoMo" }),
+  mbf({ code: "AD4", name: "Gói tháng 8GB", priceVnd: 105_000, days: 30, gb: 8 }),
+  mbf({ code: "AD5C", name: "Gói tháng 20GB", priceVnd: 150_000, days: 30, gb: 20 }),
+  mbf({ code: "MBGK", name: "Hàn Quốc 10 ngày 20GB", priceVnd: 200_000, days: 10, gb: 20, region: "international",
+    note: "Chuyển vùng tại Hàn Quốc; không dùng trong nước." }),
+  mbf({ code: "MBRAS", name: "Đông Nam Á 15 ngày 5GB", priceVnd: 250_000, days: 15, gb: 5, region: "international",
+    note: "Chuyển vùng các nước ASEAN; không dùng trong nước." }),
+  mbf({ code: "MBGJ", name: "Nhật Bản 10 ngày 10GB", priceVnd: 500_000, days: 10, gb: 10, region: "international",
+    note: "Chuyển vùng tại Nhật Bản; không dùng trong nước." }),
 
   // ---- Viettel
-  vtl({ code: "H3", name: "Gói 3 giờ 1GB", priceVnd: 3_000, days: 0, hours: 3, gb: 1, hot: true }),
-  vtl({ code: "ST5K", name: "Gói ngày 1GB", priceVnd: 5_000, days: 1, gb: 1 }),
-  vtl({ code: "ST10K", name: "Gói ngày 3GB", priceVnd: 10_000, days: 1, gb: 3 }),
-  vtl({ code: "3ST15", name: "Gói 3 ngày 3GB", priceVnd: 15_000, days: 3, gb: 3 }),
-  vtl({ code: "3ST30", name: "Gói 3 ngày 2GB/ngày", priceVnd: 30_000, days: 3, allocation: "daily", gb: 2 }),
-  vtl({ code: "7ST3", name: "Gói tuần 3GB/ngày", priceVnd: 95_000, days: 7, allocation: "daily", gb: 3, hot: true }),
-  vtl({ code: "5G7ST", name: "Gói 5G tuần 4GB/ngày", priceVnd: 99_000, days: 7, allocation: "daily", gb: 4, network: "5g",
-    eligibleTypes: ["postpaid"], note: "Chỉ dành cho thuê bao trả sau." }),
-  vtl({ code: "V120", name: "Gói tháng 1GB/ngày", priceVnd: 120_000, days: 30, allocation: "daily", gb: 1 }),
-  vtl({ code: "DR1", name: "Chuyển vùng quốc tế 1 ngày 1GB", priceVnd: 160_000, days: 1, gb: 1, region: "international",
-    note: "Dùng ở 50 nước; không dùng trong nước." }),
+  vtl({ code: "ST5K", name: "Gói ngày 500MB", priceVnd: 5_000, days: 1, gb: 0.5, hot: true }),
+  vtl({ code: "MI5D", name: "Gói ngày 500MB", priceVnd: 5_000, days: 1, gb: 0.5 }),
+  vtl({ code: "MI5K", name: "Gói ngày 200MB", priceVnd: 5_000, days: 1, gb: 0.2, eligibleTypes: ["prepaid"],
+    note: "Chỉ dành cho thuê bao trả trước." }),
+  vtl({ code: "ST15K", name: "Gói 3 ngày 3GB", priceVnd: 15_000, days: 3, gb: 3, hot: true }),
+  vtl({ code: "5G20", name: "Gói 5G 3 ngày 6GB", priceVnd: 20_000, days: 3, gb: 6, network: "5g",
+    note: "Cần máy hỗ trợ 5G và vùng phủ sóng 5G." }),
+  vtl({ code: "3N", name: "Gói 3 ngày 5GB/ngày kèm gọi", priceVnd: 30_000, days: 3, allocation: "daily", gb: 5,
+    perk: "Xem TV360, gọi nội mạng 10 phút/cuộc" }),
+  vtl({ code: "5G30", name: "Gói 5G 3 ngày 7GB/ngày", priceVnd: 30_000, days: 3, allocation: "daily", gb: 7, network: "5g",
+    note: "Cần máy hỗ trợ 5G và vùng phủ sóng 5G." }),
 
   // ---- VinaPhone
-  vnp({ code: "2H", name: "Gói 2 giờ 1GB", priceVnd: 3_000, days: 0, hours: 2, gb: 1, hot: true }),
-  vnp({ code: "D1", name: "Gói ngày 2GB", priceVnd: 9_000, days: 1, gb: 2 }),
-  vnp({ code: "D2G", name: "Gói ngày 4GB", priceVnd: 12_000, days: 1, gb: 4 }),
-  vnp({ code: "3D6", name: "Gói 3 ngày 6GB", priceVnd: 25_000, days: 3, gb: 6 }),
-  vnp({ code: "W2", name: "Gói tuần 2GB/ngày", priceVnd: 85_000, days: 7, allocation: "daily", gb: 2 }),
-  vnp({ code: "M60", name: "Gói tháng 2GB/ngày", priceVnd: 150_000, days: 30, allocation: "daily", gb: 2 }),
-  vnp({ code: "QT1", name: "Chuyển vùng quốc tế 1 ngày 1GB", priceVnd: 150_000, days: 1, gb: 1, region: "international",
-    note: "Dùng ở 30 nước; không dùng trong nước." }),
-
-  // ---- Vietnamobile
-  vnm({ code: "N1", name: "Gói ngày 3GB", priceVnd: 7_000, days: 1, gb: 3, hot: true }),
-  vnm({ code: "N3", name: "Gói 3 ngày 6GB", priceVnd: 18_000, days: 3, gb: 6 }),
-  vnm({ code: "T7", name: "Gói tuần 2GB/ngày", priceVnd: 70_000, days: 7, allocation: "daily", gb: 2 }),
+  vnp({ code: "VD2", name: "Gói ngày 500MB kèm gọi", priceVnd: 2_000, days: 1, gb: 0.5, perk: "10 phút gọi nội mạng" }),
+  vnp({ code: "TK1", name: "TikTok không giới hạn 1 ngày", priceVnd: 3_000, days: 1, gb: 0, scope: "TikTok" }),
+  vnp({ code: "D5", name: "Gói ngày 1GB", priceVnd: 5_000, days: 1, gb: 1 }),
+  vnp({ code: "D7", name: "Gói ngày 1,2GB", priceVnd: 7_000, days: 1, gb: 1.2 }),
+  vnp({ code: "D2", name: "Gói ngày 2GB", priceVnd: 10_000, days: 1, gb: 2, hot: true }),
+  vnp({ code: "VOCUC", name: "Gói ngày 5GB kèm gọi", priceVnd: 10_000, days: 1, gb: 5, perk: "Gọi nội mạng 20 phút/cuộc, tài khoản ON Plus" }),
+  vnp({ code: "FIM10", name: "Gói ngày 1GB kèm Galaxy Play", priceVnd: 10_000, days: 1, gb: 1, perk: "Miễn phí data Galaxy Play" }),
+  vnp({ code: "D15", name: "Gói ngày 5GB", priceVnd: 15_000, days: 1, gb: 5 }),
+  vnp({ code: "D3", name: "Gói 3 ngày 3GB", priceVnd: 15_000, days: 3, gb: 3 }),
+  vnp({ code: "DT20", name: "Gói tuần 1GB", priceVnd: 20_000, days: 7, gb: 1, eligibleTypes: ["prepaid"], note: "Chỉ dành cho thuê bao trả trước." }),
+  vnp({ code: "DT30", name: "Gói tuần 1GB/ngày", priceVnd: 30_000, days: 7, allocation: "daily", gb: 1 }),
+  vnp({ code: "VD100", name: "Gói tuần 3GB/ngày kèm gọi", priceVnd: 100_000, days: 7, allocation: "daily", gb: 3,
+    eligibleTypes: ["prepaid"], perk: "20 phút gọi, 100 SMS nội mạng", note: "Chỉ dành cho thuê bao trả trước." }),
+  vnp({ code: "DT70", name: "Gói tháng 10GB", priceVnd: 70_000, days: 30, gb: 10 }),
+  vnp({ code: "DT90", name: "Gói tháng 15GB", priceVnd: 90_000, days: 30, gb: 15 }),
+  vnp({ code: "VD90", name: "Gói tháng 1GB/ngày kèm gọi", priceVnd: 90_000, days: 30, allocation: "daily", gb: 1, perk: "Gọi nội mạng 10 phút/cuộc" }),
+  vnp({ code: "BIG90", name: "Gói tháng 1GB/ngày kèm MyTV", priceVnd: 90_000, days: 30, allocation: "daily", gb: 1, perk: "Miễn phí data MyTV" }),
+  vnp({ code: "DT120", name: "Gói tháng 20GB", priceVnd: 120_000, days: 30, gb: 20 }),
+  vnp({ code: "VD150", name: "Gói tháng 2GB/ngày kèm gọi", priceVnd: 150_000, days: 30, allocation: "daily", gb: 2, perk: "Gọi nội mạng 10 phút/cuộc" }),
 ];
 
 /** Danh bạ thuê bao của phiên thử nghiệm. "Mẹ" có hai số (ca DATA-05). Số mô phỏng, đuôi 000xxx. */
@@ -129,9 +148,9 @@ export const contacts: Contact[] = [
 ];
 
 export const subscribers: Subscriber[] = [
-  // Mẹ: số MobiFone chỉ 4G, số Viettel trả trước có 5G (nhưng gói 5G của Viettel chỉ cho trả sau)
+  // Mẹ: hai số đều chỉ 4G (ca DATA-06: gói 5G Viettel đưa vào đơn của số Viettel của mẹ)
   { id: "sub_me_mbf", contactId: "contact_me", carrierId: "mobifone", msisdn: "0900000101", type: "prepaid", supports5g: false },
-  { id: "sub_me_vtl", contactId: "contact_me", carrierId: "viettel", msisdn: "0960000102", type: "prepaid", supports5g: true },
+  { id: "sub_me_vtl", contactId: "contact_me", carrierId: "viettel", msisdn: "0960000102", type: "prepaid", supports5g: false },
   // Bố: cùng nhà mạng MobiFone với số của mẹ (ca DATA-03 đổi số nhận dù cùng nhà mạng)
   { id: "sub_bo_mbf", contactId: "contact_bo", carrierId: "mobifone", msisdn: "0900000201", type: "postpaid", supports5g: true },
   { id: "sub_toi_vtl", contactId: "contact_toi", carrierId: "viettel", msisdn: "0970000301", type: "postpaid", supports5g: true },
@@ -183,20 +202,22 @@ export const formatGb = (gb: number) => (gb < 1 ? `${Math.round(gb * 1000)} MB` 
 export const formatDuration = (p: Pick<DataPackage, "days" | "hours">) => (p.hours ? `${p.hours} giờ` : `${p.days} ngày`);
 
 /** Mô tả quyền lợi để hiển thị: "2 GB/ngày trong 7 ngày" / "Tổng 7 GB trong 7 ngày" / "Tổng 500 MB trong 2 giờ". */
-export function describeQuota(p: Pick<DataPackage, "allocation" | "gb" | "days"> & { hours?: number }): string {
+export function describeQuota(p: Pick<DataPackage, "allocation" | "gb" | "days"> & { hours?: number; scope?: string | null }): string {
+  if (p.gb === 0 && p.scope) return `Không giới hạn ${p.scope} trong ${formatDuration(p)}`;
   return p.allocation === "daily" ? `${formatGb(p.gb)}/ngày trong ${formatDuration(p)}` : `Tổng ${formatGb(p.gb)} trong ${formatDuration(p)}`;
 }
 
 /** Nhóm hiển thị như màn nạp data: gói theo giờ, 1 ngày, 3 ngày, tuần, tháng. */
-export type PackageGroup = "hour" | "day1" | "day3" | "week" | "month";
+export type PackageGroup = "hour" | "day1" | "day3" | "week" | "long" | "month";
 export const GROUP_LABEL: Record<PackageGroup, string> = {
-  hour: "Gói theo giờ", day1: "Gói 1 ngày", day3: "Gói 3 ngày", week: "Gói 7 ngày", month: "Gói tháng",
+  hour: "Gói theo giờ", day1: "Gói 1 ngày", day3: "Gói 3 ngày", week: "Gói 7 ngày", long: "Gói 10–15 ngày", month: "Gói 30 ngày",
 };
 export function groupOf(p: Pick<DataPackage, "days" | "hours">): PackageGroup {
   if (p.hours) return "hour";
   if (p.days <= 1) return "day1";
   if (p.days <= 3) return "day3";
   if (p.days <= 7) return "week";
+  if (p.days < 30) return "long";
   return "month";
 }
 
