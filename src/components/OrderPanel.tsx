@@ -28,8 +28,11 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
     setChecking(true);
     const r = await api<VerifyResponse>("/api/verify", { sessionId, orderId: o.id });
     setChecking(false);
-    if ("error" in r) setError(r.error); else { setCheck(r); setError(null); }
-  }, [sessionId]);
+    if ("error" in r) { setError(r.error); return; }
+    setCheck(r);
+    setError(null);
+    if (r.logged) onWalletChange(); // vừa ghi nhật ký chặn: làm mới cột ví để thấy ngay
+  }, [sessionId, onWalletChange]);
 
   const started = useRef(false);
   useEffect(() => {
