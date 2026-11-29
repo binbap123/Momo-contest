@@ -1,9 +1,10 @@
 "use client";
 // Thẻ ủy quyền (đặc tả mục 7.2): điều kiện đã hiểu, trường thiếu (đỏ), trường code tự hiểu (vàng), câu hỏi làm rõ, nút xác nhận.
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { Catalog, Choice, Conditions, Confirmed, MandateDraft, Service } from "./types";
 import { FIELD_LABEL, SERVICE_ICON, SERVICE_LABEL, dateTime, dayLabel, escalateLabel, vnd } from "./format";
 import { Badge, Button, Notice } from "./ui";
+import { api } from "./api";
 
 /** Câu hỏi làm rõ cho từng trường còn thiếu. */
 const QUESTION: Record<string, string> = {
@@ -11,7 +12,7 @@ const QUESTION: Record<string, string> = {
   budget: "Bạn cho phép chi tối đa bao nhiêu?",
   origin: "Bạn đi từ đâu?", destination: "Bạn muốn đến đâu?", date: "Ngày nào? Câu lệnh chưa rõ ngày cụ thể.",
   quantity: "Bạn cần mấy vé?", movieId: "Bạn muốn xem phim nào?", cinemaIds: "Tìm ở rạp nào, hay mọi rạp trong danh mục?",
-  placeId: "Trả cho địa điểm nào trong danh bạ?", period: "Kỳ hóa đơn tháng mấy?",
+  placeId: "Trả cho địa điểm nào trong danh bạ?", billCodes: "Bạn muốn trả những hóa đơn nào?",
   contactId: "Mua data cho ai trong danh bạ?", subscriberId: "Người này có nhiều số. Bạn muốn nạp cho số nào?",
   gb: "Bạn cần bao nhiêu GB?", days: "Bạn cần dùng trong bao nhiêu ngày?",
   allocation: "Bạn cần dung lượng đó mỗi ngày hay cho cả kỳ?",
@@ -21,8 +22,8 @@ const QUESTION: Record<string, string> = {
 const DEFAULTS: Record<Service, Conditions> = {
   bus: { service: "bus", escalateIf: [], quantity: 1, seatsAdjacent: false, deck: "any", operatorIds: null, departFrom: "00:00", departTo: "23:59" },
   movie: { service: "movie", escalateIf: [], quantity: 1, cinemaIds: null, language: "any", seatsAdjacent: false, noCombo: false, timeFrom: "00:00", timeTo: "23:59" },
-  electricity: { service: "electricity", escalateIf: [] },
-  water: { service: "water", escalateIf: [] },
+  electricity: { service: "electricity", escalateIf: [], period: null },
+  water: { service: "water", escalateIf: [], period: null },
   mobile_data: { service: "mobile_data", escalateIf: [], network: "any", autoRenew: false, scope: null },
 };
 
@@ -38,8 +39,8 @@ function stable(v: unknown): string {
   return JSON.stringify(v);
 }
 
-export function MandateCard({ draft, confirmed, catalog, busy, error, onConfirm }: {
-  draft: MandateDraft; confirmed: Confirmed | null; catalog: Catalog; busy: boolean; error: string | null;
+export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error, onConfirm }: {
+  draft: MandateDraft; confirmed: Confirmed | null; catalog: Catalog; sessionId: string | null; busy: boolean; error: string | null;
   onConfirm: (conditions: Conditions) => void;
 }) {
   const [c, setC] = useState<Conditions>(() => ({ ...draft.conditions }));
@@ -145,9 +146,22 @@ export function MandateCard({ draft, confirmed, catalog, busy, error, onConfirm 
       }
       case "electricity":
       case "water": return [
-        row("placeId", select("placeId", choicesFor("placeId", catalog.places)), "Mã khách lấy từ danh bạ địa điểm, AI không tự suy ra.", true),
-        row("period", <input className="field" type="month" value={str("period")} onChange={(e) => set("period", e.target.value || undefined)} />,
-          "Kỳ ghi trên công nợ, có thể khác tháng đến hạn."),
+        row("placeId", (
+          <select className="field" value={str("placeId")} onChange={(e) => {
+            // Đổi địa điểm thì danh sách hóa đơn đổi theo: bỏ các hóa đơn đã chọn của địa điểm cũ
+            setC((p) => ({ ...p, placeId: e.target.value || undefined, billCodes: undefined, period: null }));
+            setTouched((t) => new Set(t).add("placeId").add("billCodes"));
+          }}>
+            <option value="">Chọn…</option>
+            {choicesFor("placeId", catalog.places).map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+          </select>
+        ), "Mã khách lấy từ danh bạ địa điểm, AI không tự suy ra.", true),
+        <Field key="billCodes" wide label={FIELD_LABEL.billCodes} tone={tone("billCodes")}
+          hint="Tick từng hóa đơn muốn trả. Ví chỉ trả đúng các hóa đơn này, đúng số tiền ghi trong công nợ.">
+          <BillPicker sessionId={sessionId} service={s} placeId={str("placeId")}
+            picked={Array.isArray(c.billCodes) ? (c.billCodes as string[]) : []}
+            onChange={(codes) => set("billCodes", codes.length ? codes : undefined)} />
+        </Field>,
       ];
       case "mobile_data": {
         const subs = draft.choices.subscriberId?.length ? draft.choices.subscriberId
@@ -201,7 +215,8 @@ export function MandateCard({ draft, confirmed, catalog, busy, error, onConfirm 
         <select className="field" value={service ?? ""} onChange={(e) => {
           const s = e.target.value as Service;
           if (!s) return;
-          setC({ ...DEFAULTS[s], ...(budget ? { budget } : {}) });
+          const bill = s === "electricity" || s === "water"; // hóa đơn không cần ngân sách
+          setC({ ...DEFAULTS[s], ...(budget && !bill ? { budget } : {}) });
           setTouched(new Set(["service"]));
         }}>
           <option value="">Chọn dịch vụ…</option>
@@ -211,6 +226,7 @@ export function MandateCard({ draft, confirmed, catalog, busy, error, onConfirm 
 
       {service && (
         <>
+          {service === "electricity" || service === "water" ? null : (
           <Field label="Ngân sách" tone={tone("budget")}
             hint={<>“Tối đa 500k” cho phép đúng 500.000đ; “dưới 500k” phải nhỏ hơn hẳn 500.000đ.{budget?.amountVnd ? ` Hiện: ${budget.op === "lt" ? "dưới" : "tối đa"} ${vnd(budget.amountVnd)}.` : ""}</>}>
             <div className="grid grid-cols-[8.5rem_minmax(0,1fr)] gap-2">
@@ -222,7 +238,9 @@ export function MandateCard({ draft, confirmed, catalog, busy, error, onConfirm 
                 onChange={(e) => setBudget({ amountVnd: e.target.value === "" ? undefined : Number(e.target.value) })} />
             </div>
           </Field>
+          )}
           <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">{fieldsFor(service)}</div>
+          {(service === "electricity" || service === "water") && <OptionalCap budget={budget} onChange={(b) => set("budget", b)} />}
           {escalate.filter((e) => !e.startsWith("after:")).length > 0 && (
             <div className="flex flex-wrap gap-1.5 text-xs">
               <span className="text-zinc-500">Dặn phải hỏi:</span>
@@ -245,6 +263,100 @@ export function MandateCard({ draft, confirmed, catalog, busy, error, onConfirm 
           {confirmed ? (dirty ? `Xác nhận lại (phiên bản ${confirmed.version + 1})` : "Đã xác nhận") : "Xác nhận ủy quyền"}
         </Button>
       </div>
+    </div>
+  );
+}
+
+type Bill = { billCode: string; period: string; amountVnd: number; dueDate: string };
+
+const fmtPeriod = (p: string) => `${p.slice(5)}/${p.slice(0, 4)}`;
+const fmtDate = (d: string) => d.split("-").reverse().join("/");
+
+/** Danh sách hóa đơn còn nợ của địa điểm (kỳ, số tiền, hạn) để tick chọn, như màn thanh toán hóa đơn của MoMo. */
+function BillPicker({ sessionId, service, placeId, picked, onChange }: {
+  sessionId: string | null; service: "electricity" | "water"; placeId: string; picked: string[]; onChange: (codes: string[]) => void;
+}) {
+  const key = sessionId && placeId ? `${sessionId}|${service}|${placeId}` : null;
+  const [loaded, setLoaded] = useState<{ key: string; bills: Bill[] | null; error: string | null } | null>(null);
+  useEffect(() => {
+    if (!key) return;
+    let alive = true;
+    api<{ bills: Bill[] }>("/api/utility/bills", { sessionId, service, placeId }).then((r) => {
+      if (alive) setLoaded("error" in r ? { key, bills: null, error: r.error } : { key, bills: r.bills, error: null });
+    });
+    return () => { alive = false; };
+  }, [key, sessionId, service, placeId]);
+
+  if (!placeId) return <p className="py-1.5 text-sm text-zinc-500">Chọn địa điểm để xem các hóa đơn còn nợ.</p>;
+  const current = loaded?.key === key ? loaded : null;
+  if (!current) return <div className="h-16 animate-pulse rounded-lg bg-zinc-100" />;
+  if (current.error) return <p className="py-1.5 text-sm text-red-700">{current.error}</p>;
+  const bills = current.bills ?? [];
+  // Hóa đơn đã chọn nhưng không còn trong danh sách (vd vừa được trả ở kênh khác)
+  const stale = picked.filter((c) => !bills.some((b) => b.billCode === c));
+  if (bills.length === 0) {
+    return <p className="py-1.5 text-sm text-zinc-600">Địa điểm này không còn hóa đơn nào cần trả.{stale.length ? ` Hóa đơn ${stale.join(", ")} đã được thanh toán.` : ""}</p>;
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  const total = bills.filter((b) => picked.includes(b.billCode)).reduce((s, b) => s + b.amountVnd, 0);
+  const all = bills.every((b) => picked.includes(b.billCode));
+  const toggle = (code: string, on: boolean) =>
+    onChange(bills.map((b) => b.billCode).filter((c) => (c === code ? on : picked.includes(c))));
+  return (
+    <div className="space-y-1.5">
+      <label className="flex items-center gap-2 py-1 text-xs font-medium text-zinc-600">
+        <input type="checkbox" className="size-4 accent-brand-600" checked={all}
+          onChange={(e) => onChange(e.target.checked ? bills.map((b) => b.billCode) : [])} />
+        Chọn tất cả ({bills.length} hóa đơn)
+      </label>
+      <ul className="space-y-1.5">
+        {bills.map((b) => {
+          const on = picked.includes(b.billCode);
+          const overdue = b.dueDate < today;
+          return (
+            <li key={b.billCode}>
+              <label className={`flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 text-sm transition ${on ? "border-brand-500 bg-brand-50/50" : "border-zinc-200 bg-white hover:border-zinc-300"}`}>
+                <input type="checkbox" className="size-4 shrink-0 accent-brand-600" checked={on} onChange={(e) => toggle(b.billCode, e.target.checked)} />
+                <div className="min-w-0 flex-1">
+                  <div className="font-medium">Kỳ {fmtPeriod(b.period)}</div>
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-500">
+                    <span>Hạn {fmtDate(b.dueDate)}</span>
+                    {overdue && <Badge tone="red">Quá hạn</Badge>}
+                    <span className="font-mono">{b.billCode}</span>
+                  </div>
+                </div>
+                <div className="shrink-0 font-semibold tabular-nums">{vnd(b.amountVnd)}</div>
+              </label>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="flex items-center justify-between border-t border-zinc-100 pt-2 text-sm">
+        <span className="text-zinc-600">Đã chọn {picked.filter((c) => bills.some((b) => b.billCode === c)).length} hóa đơn</span>
+        <span className="font-semibold tabular-nums">Tổng {vnd(total)}</span>
+      </div>
+      {stale.length > 0 && <p className="text-xs text-amber-700">Hóa đơn {stale.join(", ")} không còn nợ. Hãy chọn lại rồi xác nhận.</p>}
+    </div>
+  );
+}
+
+/** Hạn mức tổng cho hóa đơn: không bắt buộc, vì số phải trả đã là tổng các hóa đơn được chọn. */
+function OptionalCap({ budget, onChange }: {
+  budget: { op?: "lte" | "lt"; amountVnd?: number } | undefined; onChange: (b: { op: "lte" | "lt"; amountVnd?: number } | undefined) => void;
+}) {
+  const on = budget !== undefined;
+  return (
+    <div className="rounded-xl border border-transparent p-2">
+      <label className="flex items-center gap-2 text-xs font-medium text-zinc-600">
+        <input type="checkbox" className="size-4 accent-brand-600" checked={on}
+          onChange={(e) => onChange(e.target.checked ? { op: "lte", amountVnd: undefined } : undefined)} />
+        Đặt thêm hạn mức tổng (không bắt buộc)
+      </label>
+      {on && (
+        <input className="field mt-1.5" type="number" min={1000} step={1000} placeholder="Tối đa (đồng)" value={budget?.amountVnd ?? ""}
+          onChange={(e) => onChange({ op: budget?.op ?? "lte", amountVnd: e.target.value === "" ? undefined : Number(e.target.value) })} />
+      )}
+      <p className="mt-1 text-xs text-zinc-500">Số tiền trả bằng tổng các hóa đơn bạn chọn bên dưới, đối chiếu đúng sổ công nợ.</p>
     </div>
   );
 }

@@ -147,12 +147,29 @@ function renderOption(service: Service, o: SearchOption): { title: ReactNode; su
         price: vnd(Number(d.totalVnd)),
       };
     case "electricity":
-    case "water":
-      return {
-        title: <span className="font-medium">{s("placeName")} · kỳ {s("period").split("-").reverse().join("/")}</span>,
-        sub: <>{s("providerName")} · Mã khách {s("customerCode")} · Hóa đơn {s("billCode")} · {s("address")}</>,
-        price: vnd(Number(d.amountVnd)),
-      };
+    case "water": {
+        const bills = (Array.isArray(d.bills) ? d.bills : []) as { billCode: string; period: string; amountVnd: number; dueDate: string; status: string }[];
+        return {
+          title: <span className="font-medium">{s("placeName")} · {bills.length} hóa đơn</span>,
+          sub: (
+            <>
+              {s("providerName")} · Mã khách {s("customerCode")} · {s("address")}
+              <ul className="mt-1.5 divide-y divide-zinc-100 rounded-lg border border-zinc-200 bg-white">
+                {bills.map((b) => (
+                  <li key={b.billCode} className="flex items-center gap-2 px-2.5 py-1.5">
+                    <span className="font-medium text-zinc-800">Kỳ {b.period.split("-").reverse().join("/")}</span>
+                    <span className="text-zinc-500">hạn {b.dueDate.split("-").reverse().join("/")}</span>
+                    <span className="font-mono text-zinc-400">{b.billCode}</span>
+                    {b.status === "paid" && <Badge tone="amber">Đã thanh toán</Badge>}
+                    <span className="ml-auto font-semibold tabular-nums text-zinc-800">{vnd(b.amountVnd)}</span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ),
+          price: vnd(Number(d.totalVnd)),
+        };
+      }
     case "mobile_data":
       return {
         title: <span className="font-medium">{s("name")} <span className="text-zinc-400">({s("id")})</span></span>,

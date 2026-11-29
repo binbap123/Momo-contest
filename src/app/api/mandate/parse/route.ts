@@ -7,6 +7,7 @@ import { normalizeParsed, type ParsedRaw } from "@/core/normalize";
 import { generateJson, LlmUnavailableError, ParseSchema, PARSE_SYSTEM_PROMPT, takeLlmQuota } from "@/core/llm";
 import { jsonError, readBody } from "@/core/http";
 import { cachedParse } from "@/core/samples";
+import { outstandingBills, preselect } from "@/services/utility/lookup";
 
 const Body = z.object({ sessionId: z.uuid(), text: z.string().trim().min(1).max(500) });
 
@@ -29,7 +30,15 @@ export async function POST(req: Request) {
     }
   }
 
-  const draft = normalizeParsed(raw, { now: new Date() }); // TODO (Bước 6): tra alias trong danh bạ phiên
+  const draft = normalizeParsed(raw, { now: new Date() });
+  // Điện/nước: tra công nợ của địa điểm và chọn sẵn hóa đơn (kỳ người dùng nói, hoặc mọi hóa đơn còn nợ).
+  // Tô vàng để người dùng kiểm tra lại trên thẻ trước khi xác nhận.
+  const dc = draft.conditions;
+  if ((dc.service === "electricity" || dc.service === "water") && typeof dc.placeId === "string") {
+    const list = await db.transaction((tx) => outstandingBills(tx, sessionId, dc.service as "electricity" | "water", dc.placeId as string));
+    const picked = list ? preselect(list, dc.period as string | null) : [];
+    if (picked.length) { dc.billCodes = picked; draft.assumptions.push("billCodes"); }
+  }
   const check = Conditions.safeParse(draft.conditions);
   const missing = [...new Set([...draft.missing, ...(check.success ? [] : check.error.issues.map((i) => i.path.join(".")))])];
 

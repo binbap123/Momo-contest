@@ -19,9 +19,9 @@ describe.skipIf(!TEST_DB)("điện/nước trên database thật", async () => {
   afterAll(async () => { await db.$client.end(); });
 
   const elec = (over: Partial<Extract<Conditions, { service: "electricity" }>> = {}): Conditions =>
-    ({ service: "electricity", budget: { op: "lte", amountVnd: 600_000 }, escalateIf: [], placeId: "place_nha_me", period: "2026-10", ...over });
+    ({ service: "electricity", escalateIf: [], placeId: "place_nha_me", period: null, billCodes: ["HDD-2610-004417"], ...over });
   const water = (over: Partial<Extract<Conditions, { service: "water" }>> = {}): Conditions =>
-    ({ service: "water", budget: { op: "lte", amountVnd: 200_000 }, escalateIf: [], placeId: "place_can_ho", period: "2026-10", ...over });
+    ({ service: "water", escalateIf: [], placeId: "place_can_ho", period: null, billCodes: ["HDN-2610-581274"], ...over });
 
   async function newMandate(sessionId: string, conditions: Conditions) {
     const [m] = await db.insert(mandates).values({ sessionId, service: conditions.service, rawText: "lệnh thử (hư cấu)",
@@ -98,9 +98,9 @@ describe.skipIf(!TEST_DB)("điện/nước trên database thật", async () => {
     expect(await db.select().from(blockLog).where(eq(blockLog.orderId, o.id))).toHaveLength(1);
   });
 
-  it("DI-02: công nợ 420.000đ, yêu cầu thu 450.000đ, trần 600.000đ thì CHẶN do sai số phải thu", async () => {
+  it("DI-02: công nợ 420.000đ, yêu cầu thu 450.000đ, hạn mức 600.000đ thì CHẶN do sai số phải thu", async () => {
     const s = await createSession();
-    const { o } = await orderFor(s, elec());
+    const { o } = await orderFor(s, elec({ budget: { op: "lte", amountVnd: 600_000 } }));
     const after = await preset(o, "overcharge");
     expect(after.totalVnd).toBe(450_000);
     const vs = await check(after);
@@ -110,7 +110,7 @@ describe.skipIf(!TEST_DB)("điện/nước trên database thật", async () => {
     expect(await balance(s)).toBe(INITIAL_BALANCE_VND);
   });
 
-  it("NU-01: hóa đơn nước đúng mã khách nhưng sai kỳ thì CHẶN", async () => {
+  it("NU-01: hóa đơn nước đúng mã khách nhưng kỳ khác người dùng không chọn thì CHẶN", async () => {
     const s = await createSession();
     const { o } = await orderFor(s, water());
     const after = await preset(o, "wrong_period");
@@ -120,7 +120,7 @@ describe.skipIf(!TEST_DB)("điện/nước trên database thật", async () => {
 
   it("NU-02: hóa đơn được trả ở phiên khác giữa lúc tra và duyệt thì đọc lại trạng thái, không ghi nợ", async () => {
     const s = await createSession();
-    const { o } = await orderFor(s, water({ placeId: "place_nha_me" }));
+    const { o } = await orderFor(s, water({ placeId: "place_nha_me", billCodes: ["HDN-2610-203561"] }));
     expect(await check(o)).toEqual([]);
     await db.transaction((tx) => markBillPaidElsewhere(tx, s, o.id));
     const r = await pay(s, o.id, 1); // đơn không đổi, phiên bản vẫn 1
@@ -154,20 +154,53 @@ describe.skipIf(!TEST_DB)("điện/nước trên database thật", async () => {
     expect(await balance(s2)).toBe(INITIAL_BALANCE_VND);
   });
 
-  it("tra cứu: đã trả thì dừng, hai hóa đơn cùng kỳ thì hỏi chọn, không có kỳ thì báo kết quả", async () => {
+  it("chọn nhiều hóa đơn: trả một lần cho cả ba kỳ nước căn hộ, đánh dấu từng hóa đơn đã trả", async () => {
     const s = await createSession();
-    const paid = await search(await newMandate(s, elec({ period: "2026-09" })));
+    const codes = ["HDN-2608-581274", "HDN-2609-581274", "HDN-2610-581274"];
+    const { o } = await orderFor(s, water({ billCodes: codes }));
+    expect(o.totalVnd).toBe(95_000 + 118_000 + 132_000);
+    expect(o.lines.map((l) => l.code)).toEqual(codes);
+    expect(await check(o)).toEqual([]);
+    expect((await pay(s, o.id, 1)).status).toBe("PAID");
+    expect(await balance(s)).toBe(INITIAL_BALANCE_VND - 345_000);
+    for (const c of codes) expect((await bill(s, c)).status).toBe("paid");
+    expect((await bill(s, "HDN-2608-581274-DC")).status).toBe("unpaid"); // hóa đơn không chọn thì không đụng tới
+    expect(await db.select().from(billPayments).where(eq(billPayments.sessionId, s))).toHaveLength(3);
+  });
+
+  it("chọn nhiều hóa đơn: một hóa đơn bị tăng tiền thì CHẶN cả đơn, không trả hóa đơn nào", async () => {
+    const s = await createSession();
+    const { o } = await orderFor(s, water({ billCodes: ["HDN-2609-581274", "HDN-2610-581274"] }));
+    const after = await preset(o, "overcharge");
+    expect((await check(after)).map((v) => v.rule)).toEqual(["L3"]);
+    expect((await pay(s, o.id, 2)).status).toBe("BLOCKED");
+    expect((await bill(s, "HDN-2610-581274")).status).toBe("unpaid");
+    expect(await balance(s)).toBe(INITIAL_BALANCE_VND);
+  });
+
+  it("danh sách hóa đơn còn nợ: chỉ hóa đơn chưa trả của đúng địa điểm, kỳ cũ trước, có hạn", async () => {
+    const s = await createSession();
+    const { outstandingBills } = await import("@/services/utility/lookup");
+    const list = await db.transaction((tx) => outstandingBills(tx, s, "electricity", "place_nha_me"));
+    expect(list!.map((b) => b.billCode)).toEqual(["HDD-2610-004417"]); // kỳ 09 đã trả
+    const water4 = await db.transaction((tx) => outstandingBills(tx, s, "water", "place_can_ho"));
+    expect(water4!.map((b) => b.period)).toEqual(["2026-08", "2026-08", "2026-09", "2026-10"]);
+    expect(water4![3]).toMatchObject({ amountVnd: 132_000, dueDate: "2026-12-05" });
+    expect(await db.transaction((tx) => outstandingBills(tx, s, "water", "khong_co"))).toBeNull();
+  });
+
+  it("tra cứu: hóa đơn đã trả thì dừng, mã lạ thì báo không có; hóa đơn của địa điểm khác bị từ chối khi tạo đơn", async () => {
+    const s = await createSession();
+    const paid = await search(await newMandate(s, elec({ billCodes: ["HDD-2609-004417"] })));
     expect(paid.status).toBe("stop");
-    const two = await search(await newMandate(s, water({ period: "2026-08" })));
-    expect(two.status).toBe("choose");
-    expect(two.options).toHaveLength(2);
-    const none = await search(await newMandate(s, water({ period: "2026-07" })));
+    const none = await search(await newMandate(s, water({ billCodes: ["HDN-2607-581274"] })));
     expect(none.status).toBe("none");
-    expect(none.message).toContain("08/2026");
-    // Chọn hóa đơn của địa điểm khác qua optionId giả thì bị từ chối
-    const other = await bill(s, "HDD-2610-009832");
-    const m = await newMandate(s, elec());
-    expect(await db.transaction((tx) => utilityApi.buildOrder(tx, m, other.id))).toHaveProperty("error");
+    expect(none.message).toContain("HDN-2607-581274");
+    const other = await newMandate(s, elec({ billCodes: ["HDD-2610-009832"] })); // hóa đơn của căn hộ, giấy ủy quyền nhà mẹ
+    expect((await search(other)).status).toBe("none");
+    expect(await db.transaction((tx) => utilityApi.buildOrder(tx, other, "selected"))).toHaveProperty("error");
+    const ok = await newMandate(s, elec());
+    expect(await db.transaction((tx) => utilityApi.buildOrder(tx, ok, "khac"))).toHaveProperty("error");
   });
 
   it("đặt lại phiên: công nợ về trạng thái gốc và hóa đơn trả được lại", async () => {
