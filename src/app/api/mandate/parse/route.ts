@@ -30,7 +30,8 @@ export async function POST(req: Request) {
     }
   }
 
-  const draft = normalizeParsed(raw, { now: new Date() });
+  // Câu gốc dùng làm dự phòng khi LLM bỏ mất từ so sánh ngân sách ("dưới" / "tối đa").
+  const draft = normalizeParsed(raw, { now: new Date(), text });
   // Điện/nước: tra công nợ của địa điểm và chọn sẵn hóa đơn (kỳ người dùng nói, hoặc mọi hóa đơn còn nợ).
   // Tô vàng để người dùng kiểm tra lại trên thẻ trước khi xác nhận.
   const dc = draft.conditions;

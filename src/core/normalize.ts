@@ -29,6 +29,19 @@ export function parseBudgetOp(text: string): "lte" | "lt" {
   return /dưới|nhỏ hơn|ít hơn/.test(text.normalize("NFC").toLowerCase()) ? "lt" : "lte";
 }
 
+const OP_WORD = /dưới|nhỏ hơn|ít hơn|tối đa|không quá|nhiều nhất|trong vòng|max/;
+
+/**
+ * Phép so sánh ngân sách. Đọc từ budget_text; nếu LLM bỏ mất từ so sánh ("300 nghìn" thay vì "dưới 300 nghìn")
+ * thì tìm trong câu gốc một từ so sánh đứng ngay trước một con số. Không xét "dưới" lẻ ("tầng dưới") để tránh nhầm.
+ */
+export function budgetOp(budgetText: string | null | undefined, userText?: string): "lte" | "lt" {
+  const b = (budgetText ?? "").normalize("NFC").toLowerCase();
+  if (OP_WORD.test(b) || !userText) return parseBudgetOp(b);
+  const m = userText.normalize("NFC").toLowerCase().match(/(dưới|nhỏ hơn|ít hơn|tối đa|không quá|nhiều nhất)\s*(?:là\s*)?\d/);
+  return m ? parseBudgetOp(m[1]) : "lte";
+}
+
 /** 900000 -> "900.000đ" */
 export function formatVnd(n: number): string {
   return `${new Intl.NumberFormat("vi-VN").format(n)}đ`;
@@ -214,7 +227,7 @@ export type Draft = {
 
 /** Gộp đầu ra thô của LLM thành điều kiện ứng viên. Zod kiểm tra lại ở route.
  * Bí danh (địa điểm, liên hệ, phim, rạp, thành phố) tra trong danh mục của từng dịch vụ qua services/*. */
-export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date }): Draft {
+export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date; text?: string }): Draft {
   const missing: string[] = [];
   const assumptions: string[] = [];
   const choices: NonNullable<Draft["choices"]> = {};
@@ -229,12 +242,17 @@ export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date }): Draft {
   if (amountVnd === null) { if (!isBill) missing.push("budget"); }
   else {
     if (parsed === null) assumptions.push("budget.amountVnd");
-    c.budget = { op: parseBudgetOp(raw.budget_text ?? ""), amountVnd };
+    c.budget = { op: budgetOp(raw.budget_text, ctx.text), amountVnd };
   }
   c.escalateIf = parseEscalate(raw.escalate_text);
 
   const dateAndTime = (fromKey: string, toKey: string) => {
-    const d = resolveDate(raw.date_text, ctx.now);
+    // LLM đôi khi chép "tối thứ Bảy" vào time_text và để date_text null: thử lấy ngày từ time_text.
+    let d = resolveDate(raw.date_text, ctx.now);
+    if (!d.date && !raw.date_text && raw.time_text) {
+      const fromTime = resolveDate(raw.time_text, ctx.now);
+      if (fromTime.date) d = fromTime;
+    }
     if (d.date) c.date = d.date; else missing.push("date");
     const t = parseTimeRange(raw.time_text ?? raw.date_text);
     if (t) { c[fromKey] = t.from; c[toKey] = t.to; if (t.assumed) assumptions.push(fromKey, toKey); }
@@ -325,7 +343,13 @@ export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date }): Draft {
     }
   }
 
-  const rawMissing = isBill ? raw.missing.filter((k) => k !== "budget" && k !== "period") : raw.missing;
-  return { service, conditions: c, missing: [...new Set([...rawMissing, ...missing])], assumptions,
+  // LLM có thể ghi "date"/"date_text" vào missing dù code đã tự tính được ngày: bỏ các mục mà điều kiện đã có giá trị.
+  const resolved = (x: string) => {
+    const key = ({ date_text: "date", budget_text: "budget" } as Record<string, string>)[x] ?? x;
+    return key in c && c[key] !== undefined;
+  };
+  // Hóa đơn: ngân sách và kỳ không bắt buộc, bỏ nếu LLM vẫn ghi vào missing.
+  const llmMissing = raw.missing.filter((x) => !resolved(x) && !(isBill && (x === "budget" || x === "budget_text" || x === "period" || x === "period_text")));
+  return { service, conditions: c, missing: [...new Set([...llmMissing, ...missing])], assumptions,
     ...(Object.keys(choices).length ? { choices } : {}) };
 }
