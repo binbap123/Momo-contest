@@ -5,7 +5,7 @@ import type { BusCond } from "@/core/mandate";
 import { formatVnd } from "@/core/normalize";
 import {
   type Layout, type Seat, type Trip, DECK_LABEL, POSITION_LABEL, ZONE_LABEL, arrivalLabel, cityById, isAdjacentGroup,
-  layoutById, operatorById, positionsOf, resolveCity, resolveOperator, seatLabel, tripLabel, trips, zoneOf,
+  layoutById, operatorById, positionsOf, resolveCity, resolveOperator, SALES_CUTOFF_MIN, salesClosed, salesClosedReason, seatLabel, tripLabel, trips, zoneOf,
 } from "./data";
 
 export type BusConditions = z.infer<typeof BusCond>;
@@ -59,6 +59,12 @@ export function tripMismatches(c: BusConditions, trip: Trip): Mismatch[] {
       actual: operatorById(trip.operatorId)?.name ?? trip.operatorId, reason: "Nhà xe trên đơn không nằm trong danh sách đã cho phép." });
   }
   return out;
+}
+
+/** B16: chuyến đã khởi hành hoặc đã ngừng bán. */
+export function departedMismatch(date: string, departAt: string, now: Date): Mismatch {
+  return { rule: "B16", field: "departAt", expected: `còn bán vé (trước giờ chạy ${SALES_CUTOFF_MIN} phút)`,
+    actual: `${departAt} ngày ${date}`, reason: salesClosedReason(date, departAt, now) };
 }
 
 /** Tầng và quan hệ cạnh nhau của các giường đã chọn. */
@@ -166,11 +172,15 @@ export const optionIdOf = (tripId: string, seats: string[]) => `${tripId}:${seat
  * Lọc danh mục chuyến theo giấy ủy quyền.
  * `booked`: giường đã đặt trong phiên theo từng chuyến (đọc từ seat_bookings ở api.ts).
  */
-export function searchBus(c: BusConditions, booked: Record<string, string[]> = {}): BusSearch {
+export function searchBus(c: BusConditions, booked: Record<string, string[]> = {}, now: Date = new Date()): BusSearch {
   const res: BusSearch = { options: [], escalated: [], excluded: [] };
   for (const trip of trips) {
     const label = tripLabel(trip);
     const reasons = tripMismatches(c, trip);
+    // B16: chuyến đã khởi hành hoặc đã ngừng bán (chuyến lặp hằng ngày nên ngày hôm nay / đã qua phải so với giờ hiện tại)
+    if (!reasons.some((r) => r.rule === "B2") && salesClosed(c.date, trip.departAt, now)) {
+      reasons.push(departedMismatch(c.date, trip.departAt, now));
+    }
     // Khác tuyến thì không liệt kê là "bị loại", chỉ là không liên quan.
     if (reasons.some((r) => r.rule === "B2")) continue;
 

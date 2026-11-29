@@ -181,6 +181,34 @@ export const showById = (id: string) => shows.find((s) => s.id === id);
 export const movieById = (id: string) => movies.find((m) => m.id === id);
 export const cinemaById = (id: string) => cinemas.find((c) => c.id === id);
 
+// ---------------------------------------------------------------- Giờ bán vé
+
+/** Rạp bán vé tới đúng giờ chiếu (phút trước giờ chiếu; 0 = tới đúng giờ). Suất lặp hằng ngày nên phải chặn suất đã chiếu. */
+export const SALES_CUTOFF_MIN = 0;
+
+/** Thời điểm bắt đầu chiếu của một suất trong một ngày, theo giờ Việt Nam (UTC+7). */
+export function showStartTime(date: string, startAt: string): Date {
+  return new Date(`${date}T${startAt}:00+07:00`);
+}
+
+/** Đã qua giờ ngừng bán chưa (giờ chiếu trừ SALES_CUTOFF_MIN). */
+export function salesClosed(date: string, startAt: string, now: Date): boolean {
+  return now.getTime() > showStartTime(date, startAt).getTime() - SALES_CUTOFF_MIN * 60_000;
+}
+
+/** "Suất 19:00 ngày 28/11 đã bắt đầu chiếu (kết thúc khoảng 20:52)." */
+export function salesClosedReason(show: Show, date: string, now: Date): string {
+  const day = `${date.slice(8, 10)}/${date.slice(5, 7)}`;
+  const start = showStartTime(date, show.startAt);
+  const end = new Date(start.getTime() + (movieById(show.movieId)?.durationMin ?? 0) * 60_000);
+  const hhmm = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit" }).format(end);
+  return now.getTime() >= end.getTime()
+    ? `Suất ${show.startAt} ngày ${day} đã chiếu xong.`
+    : now.getTime() >= start.getTime()
+      ? `Suất ${show.startAt} ngày ${day} đã bắt đầu chiếu (kết thúc khoảng ${hhmm}).`
+      : `Suất ${show.startAt} ngày ${day} đã ngừng bán vé.`;
+}
+
 /** Mã dùng trong seat_bookings.show_id: một suất của một ngày. */
 export const bookingShowId = (showId: string, date: string) => `${showId}@${date}`;
 

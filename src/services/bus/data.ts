@@ -182,6 +182,29 @@ export const trips: Trip[] = [
 
 export const tripById = (id: string) => trips.find((t) => t.id === id);
 
+// ---------------------------------------------------------------- Giờ bán vé
+
+/** Nhà xe ngừng bán vé trước giờ chạy (phút). Chuyến lặp hằng ngày nên phải chặn chuyến của ngày đã qua hoặc sắp chạy. */
+export const SALES_CUTOFF_MIN = 30;
+
+/** Thời điểm xe chạy của một chuyến trong một ngày, theo giờ Việt Nam (UTC+7, không đổi giờ theo mùa). */
+export function departureTime(date: string, departAt: string): Date {
+  return new Date(`${date}T${departAt}:00+07:00`);
+}
+
+/** Đã qua giờ ngừng bán chưa (giờ chạy trừ SALES_CUTOFF_MIN). */
+export function salesClosed(date: string, departAt: string, now: Date): boolean {
+  return now.getTime() > departureTime(date, departAt).getTime() - SALES_CUTOFF_MIN * 60_000;
+}
+
+/** Lý do tiếng Việt khi chuyến đã ngừng bán: đã khởi hành, hay sắp chạy (trong vòng SALES_CUTOFF_MIN phút). */
+export function salesClosedReason(date: string, departAt: string, now: Date): string {
+  const day = `${date.slice(8, 10)}/${date.slice(5, 7)}`;
+  return now.getTime() >= departureTime(date, departAt).getTime()
+    ? `Chuyến ${departAt} ngày ${day} đã khởi hành.`
+    : `Chuyến ${departAt} ngày ${day} đã ngừng bán vé (nhà xe đóng bán trước giờ chạy ${SALES_CUTOFF_MIN} phút).`;
+}
+
 /** Mã dùng trong seat_bookings.show_id: một chuyến của một ngày. */
 export const showIdOf = (tripId: string, date: string) => `${tripId}@${date}`;
 

@@ -166,7 +166,7 @@ export const movieApi: ServiceApi = {
   async search(tx, mandate) {
     const c = movieCond(mandate);
     if (!c) return { status: "none", message: "Giấy ủy quyền không phải vé phim.", options: [] };
-    const r = searchMovie(c, await bookedSeats(tx, mandate.sessionId, c.date, shows.map((s) => s.id)));
+    const r = searchMovie(c, await bookedSeats(tx, mandate.sessionId, c.date, shows.map((s) => s.id)), new Date());
     const res: MovieSearchResponse = {
       ...message(c, r),
       options: r.options.map(toSearchOption),
@@ -180,7 +180,7 @@ export const movieApi: ServiceApi = {
     const c = movieCond(mandate);
     if (!c) return { error: "Giấy ủy quyền không phải vé phim." };
     const booked = await bookedSeats(tx, mandate.sessionId, c.date, shows.map((s) => s.id));
-    const r = searchMovie(c, booked);
+    const r = searchMovie(c, booked, new Date());
     // Chỉ tạo đơn từ suất nằm trong kết quả tìm phía máy chủ, không tin mã client gửi lên.
     const picked = parseOptionId(optionId);
     const opt = picked && r.options.find((o) => o.showId === picked.showId);

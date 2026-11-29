@@ -279,14 +279,19 @@ export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date; text?: string 
   }
   c.escalateIf = parseEscalate(raw.escalate_text);
 
-  const dateAndTime = (fromKey: string, toKey: string) => {
+  const dateAndTime = (fromKey: string, toKey: string, opts: { rejectPast?: boolean } = {}) => {
     // LLM đôi khi chép "tối thứ Bảy" vào time_text và để date_text null: thử lấy ngày từ time_text.
     let d = resolveDate(raw.date_text, ctx.now);
     if (!d.date && !raw.date_text && raw.time_text) {
       const fromTime = resolveDate(raw.time_text, ctx.now);
       if (fromTime.date) d = fromTime;
     }
-    if (d.date) c.date = d.date; else missing.push("date");
+    // Ngày đã qua (vd "25/11/2026" khi hôm nay là 30/11): không nhận, hỏi lại ngày thay vì để bước tìm bán vé ngày cũ.
+    if (d.date && opts.rejectPast && d.date < todayVN(ctx.now)) {
+      missing.push("date");
+      choices.date = [{ id: todayVN(ctx.now), label: `Hôm nay (${todayVN(ctx.now).split("-").reverse().join("/")})` }];
+    } else if (d.date) c.date = d.date;
+    else missing.push("date");
     const t = parseTimeRange(raw.time_text ?? raw.date_text);
     if (t) { c[fromKey] = t.from; c[toKey] = t.to; if (t.assumed) assumptions.push(fromKey, toKey); }
     else { c[fromKey] = "00:00"; c[toKey] = "23:59"; assumptions.push(fromKey, toKey); }
@@ -307,7 +312,7 @@ export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date; text?: string 
           choices[key] = cities.map((x) => ({ id: x.name, label: x.name }));
         }
       }
-      dateAndTime("departFrom", "departTo");
+      dateAndTime("departFrom", "departTo", { rejectPast: true });
       if (raw.quantity) c.quantity = raw.quantity; else missing.push("quantity");
       c.seatsAdjacent = /cạnh nhau|liền nhau|kề nhau|sát nhau/.test(seatText);
       c.deck = /tầng dưới/.test(seatText) ? "lower" : /tầng trên/.test(seatText) ? "upper" : "any";
@@ -334,7 +339,7 @@ export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date; text?: string 
       if (cinema) c.cinemaIds = [cinema.id];
       else if (meansAnyCinema(raw.cinema_text)) c.cinemaIds = null;
       else { missing.push("cinemaIds"); choices.cinemaIds = cinemas.map((x) => ({ id: x.id, label: x.name })); }
-      dateAndTime("timeFrom", "timeTo");
+      dateAndTime("timeFrom", "timeTo", { rejectPast: true });
       if (raw.quantity) c.quantity = raw.quantity; else missing.push("quantity");
       const lang = (raw.language_text ?? "").toLowerCase();
       c.language = /phụ đề|vietsub/.test(lang) ? "subtitled" : /lồng tiếng|thuyết minh/.test(lang) ? "dubbed" : "any";

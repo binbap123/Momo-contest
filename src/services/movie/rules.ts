@@ -7,11 +7,11 @@ import { seatBookings, type OrderRow } from "@/db/schema";
 import type { LiveHooks, Rule, Violation } from "@/core/verify";
 import { formatVnd } from "@/core/normalize";
 import {
-  type Room, type Seat, type Show, LANGUAGE_LABEL, bookingShowId, cinemaById, cinemas, comboById, roomById, seatLabel,
+  type Room, type Seat, type Show, LANGUAGE_LABEL, salesClosed, bookingShowId, cinemaById, cinemas, comboById, roomById, seatLabel,
   seatOf, showById,
 } from "./data";
 import {
-  type Mismatch, type MovieConditions, escalateHits, seatMismatches, showMismatches, unknownEscalates,
+  type Mismatch, type MovieConditions, escalateHits, seatMismatches, showMismatches, startedMismatch, unknownEscalates,
 } from "./search";
 
 /** Phần details của đơn phim (do buildOrder dựng; bảng nhà cung cấp có thể sửa). */
@@ -87,6 +87,12 @@ export const movieRules: Rule[] = [
   // M2 phim, M3 phạm vi rạp, M5 giờ chiếu, M6 phiên bản ngôn ngữ (PH-01): dùng chung phép so với bước tìm
   showRule("M2"),
   showRule("M3"),
+  // M17: suất đã bắt đầu chiếu (so với lúc kiểm tra; pay() chạy lại ngay trước khi trừ tiền)
+  (ctx) => {
+    const s = scope(ctx);
+    if (!s || !salesClosed(s.d.date!, s.show.startAt, ctx.now)) return null;
+    return block(startedMismatch(s.show, s.d.date!, ctx.now));
+  },
   // M4: đúng ngày chiếu
   (ctx) => {
     const s = scope(ctx);

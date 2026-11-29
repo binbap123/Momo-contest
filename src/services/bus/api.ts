@@ -166,7 +166,7 @@ export const busApi: ServiceApi = {
   async search(tx, mandate) {
     const c = busCond(mandate);
     if (!c) return { status: "none", message: "Giấy ủy quyền không phải vé xe.", options: [] };
-    const r = searchBus(c, await bookedSeats(tx, mandate.sessionId, c.date, trips.map((t) => t.id)));
+    const r = searchBus(c, await bookedSeats(tx, mandate.sessionId, c.date, trips.map((t) => t.id)), new Date());
     const res: BusSearchResponse = {
       ...message(c, r),
       options: r.options.map(toSearchOption),
@@ -179,7 +179,7 @@ export const busApi: ServiceApi = {
   async buildOrder(tx, mandate, optionId) {
     const c = busCond(mandate);
     if (!c) return { error: "Giấy ủy quyền không phải vé xe." };
-    const r = searchBus(c, await bookedSeats(tx, mandate.sessionId, c.date, trips.map((t) => t.id)));
+    const r = searchBus(c, await bookedSeats(tx, mandate.sessionId, c.date, trips.map((t) => t.id)), new Date());
     // Chỉ tạo đơn từ lựa chọn nằm trong kết quả tìm phía máy chủ, không tin mã client gửi lên.
     const opt = r.options.find((o) => o.id === optionId);
     if (!opt) {

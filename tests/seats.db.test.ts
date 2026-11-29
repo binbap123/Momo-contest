@@ -4,7 +4,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
 import type { Conditions } from "@/core/mandate";
 import type { ServiceApi } from "@/core/service-api";
-import { busConditions } from "./fixtures";
+import { BUS_DATE, busConditions } from "./fixtures";
 
 const TEST_DB = process.env.TEST_DATABASE_URL;
 
@@ -20,7 +20,7 @@ describe.skipIf(!TEST_DB)("vé xe, vé phim: pay() trên database thật", async
 
   const movieConditions: Conditions = {
     service: "movie", budget: { op: "lte", amountVnd: 250_000 }, escalateIf: [],
-    movieId: "mua_he", cinemaIds: ["anh_sao"], date: "2026-11-28", timeFrom: "18:00", timeTo: "23:59", quantity: 2,
+    movieId: "mua_he", cinemaIds: ["anh_sao"], date: BUS_DATE, timeFrom: "18:00", timeTo: "23:59", quantity: 2,
     language: "subtitled", seatsAdjacent: true, noCombo: true,
   };
 
@@ -57,7 +57,7 @@ describe.skipIf(!TEST_DB)("vé xe, vé phim: pay() trên database thật", async
     expect(results.map((r) => r.status).sort()).toEqual(["ALREADY_PAID", "PAID"]);
     expect(await balance(s)).toBe(160_000);
     expect(await db.select().from(transactions).where(eq(transactions.orderId, order.id))).toHaveLength(1);
-    expect(await seatsOf(s)).toEqual(["gcn_1930@2026-11-27:A04", "gcn_1930@2026-11-27:A05"]);
+    expect(await seatsOf(s)).toEqual([`gcn_1930@${BUS_DATE}:A04`, `gcn_1930@${BUS_DATE}:A05`]);
   });
 
   it("OK-02: trả đúng đơn phim, ghi nợ 220.000đ, đặt ghế A1–A2", async () => {
@@ -65,7 +65,7 @@ describe.skipIf(!TEST_DB)("vé xe, vé phim: pay() trên database thật", async
     const { order } = await orderIn(s, movieApi, movieConditions);
     expect((await pay(s, order.id, 1)).status).toBe("PAID");
     expect(await balance(s)).toBe(780_000);
-    expect(await seatsOf(s)).toEqual(["as_mh_1900_sub@2026-11-28:A1", "as_mh_1900_sub@2026-11-28:A2"]);
+    expect(await seatsOf(s)).toEqual([`as_mh_1900_sub@${BUS_DATE}:A1`, `as_mh_1900_sub@${BUS_DATE}:A2`]);
   });
 
   it("giường đã bán thì tìm lại đề xuất cặp khác; đơn cũ còn giữ giường đó bị CHẶN (ghế hết), giữ số dư", async () => {

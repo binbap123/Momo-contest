@@ -6,7 +6,7 @@ import { formatVnd } from "@/core/normalize";
 import {
   type Room, type Seat, type Show, LANGUAGE_LABEL, cinemaById, isAdjacentGroup, movieById, resolveCinema, resolveMovie,
   roomById, seatLabel, seatOf, showLabel, shows,
-  ZONE_LABEL, FORMAT_LABEL, zoneOf,
+  ZONE_LABEL, FORMAT_LABEL, zoneOf, salesClosed, salesClosedReason,
 } from "./data";
 
 export type MovieConditions = z.infer<typeof MovieCond>;
@@ -79,6 +79,12 @@ export function showMismatches(c: MovieConditions, show: Show): Mismatch[] {
 }
 
 /** Ghế cạnh nhau (cùng hàng, không qua lối đi). */
+/** M17: suất đã bắt đầu chiếu hoặc đã ngừng bán. */
+export function startedMismatch(show: Show, date: string, now: Date): Mismatch {
+  return { rule: "M17", field: "startAt", expected: "suất chưa bắt đầu chiếu", actual: `${show.startAt} ngày ${date}`,
+    reason: salesClosedReason(show, date, now) };
+}
+
 export function seatMismatches(c: Pick<MovieConditions, "seatsAdjacent" | "zone">, room: Room, seats: Seat[]): Mismatch[] {
   const out: Mismatch[] = [];
   if (c.seatsAdjacent && seats.length >= 2 && !isAdjacentGroup(room, seats.map((s) => s.code))) {
@@ -188,12 +194,14 @@ export function checkSeatChoice(c: MovieConditions, show: Show, taken: Set<strin
  * Lọc danh mục suất chiếu theo giấy ủy quyền.
  * `booked`: ghế đã đặt trong phiên theo từng suất (đọc từ seat_bookings ở api.ts).
  */
-export function searchMovie(c: MovieConditions, booked: Record<string, string[]> = {}): MovieSearch {
+export function searchMovie(c: MovieConditions, booked: Record<string, string[]> = {}, now: Date = new Date()): MovieSearch {
   const res: MovieSearch = { options: [], escalated: [], excluded: [] };
   for (const show of shows) {
     const reasons = showMismatches(c, show);
     // Khác phim hoặc ngoài phạm vi rạp thì không liên quan, không liệt kê là "bị loại".
     if (reasons.some((r) => r.rule === "M2" || r.rule === "M3")) continue;
+    // M17: suất đã bắt đầu chiếu (suất lặp hằng ngày nên ngày hôm nay / đã qua phải so với giờ hiện tại)
+    if (salesClosed(c.date, show.startAt, now)) reasons.push(startedMismatch(show, c.date, now));
     const label = showLabel(show);
 
     const taken = new Set([...show.sold, ...(booked[show.id] ?? [])]);

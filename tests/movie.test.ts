@@ -11,13 +11,15 @@ import {
 import { searchMovie } from "@/services/movie/search";
 import { MOVIE_PRESETS, movieApi, orderFor } from "@/services/movie/api";
 import type { MovieOrderDetails } from "@/services/movie/rules";
-import { NOW, mandate, order } from "./fixtures";
+import { BUS_DATE, NOW, mandate, order } from "./fixtures";
 
 type MovieCond = Extract<Conditions, { service: "movie" }>;
 
 // Lệnh mẫu (đặc tả 4.2): "Tìm 2 vé phim Mưa Hè ở rạp Ánh Sao tối thứ Bảy, bản phụ đề, hai ghế cạnh nhau,
 // không combo, tổng tối đa 250.000đ." NOW là thứ Tư 25/11/2026 nên thứ Bảy là 28/11/2026.
-const DATE = "2026-11-28";
+// Ngày chiếu luôn ở tương lai (suất lặp hằng ngày; ví chặn suất đã chiếu - M17). Câu "tối thứ Bảy" tính theo NOW ra 28/11/2026.
+const DATE = BUS_DATE;
+const SAT = "2026-11-28";
 const sample: MovieCond = {
   service: "movie", budget: { op: "lte", amountVnd: 250_000 }, escalateIf: [],
   movieId: "mua_he", cinemaIds: ["anh_sao"], date: DATE, timeFrom: "18:00", timeTo: "23:59", quantity: 2,
@@ -94,10 +96,10 @@ describe("chuẩn hoá lệnh phim", () => {
   it("lệnh mẫu ra điều kiện hợp lệ và tìm được suất OK-02", () => {
     const d = normalizeParsed(raw, { now: NOW });
     expect(d.missing).toEqual([]);
-    expect(d.conditions).toMatchObject({ movieId: "mua_he", cinemaIds: ["anh_sao"], date: DATE, language: "subtitled",
+    expect(d.conditions).toMatchObject({ movieId: "mua_he", cinemaIds: ["anh_sao"], date: SAT, language: "subtitled",
       seatsAdjacent: true, noCombo: true, budget: { op: "lte", amountVnd: 250_000 } });
     const c = Conditions.parse(d.conditions) as MovieCond;
-    expect(searchMovie(c).options.map((o) => o.showId)).toEqual(["as_mh_1900_sub"]);
+    expect(searchMovie(c, {}, NOW).options.map((o) => o.showId)).toEqual(["as_mh_1900_sub"]); // ngày tính theo NOW
   });
 
   it('"rạp nào cũng được" là mọi rạp trong danh mục', () => {
@@ -427,5 +429,52 @@ describe("dặn vị trí ghế", () => {
   it("kịch bản dời xuống hàng cuối: CHẶN (M15) khi đã dặn hàng đầu", async () => {
     const o = await edited("back_rows");
     expect(rules(o, movieMandate({ ...sample, zone: "front" }))).toEqual(["M15"]);
+  });
+});
+
+// ---------------------------------------------------------------- Suất đã bắt đầu chiếu (M17)
+
+describe("suất đã bắt đầu chiếu", () => {
+  const at = (date: string, hhmm: string) => new Date(`${date}T${hhmm}:00+07:00`);
+
+  it("21:00 cùng ngày: suất 19:00 đã chiếu thì bị loại kèm lý do, không đề xuất", () => {
+    const r = searchMovie(sample, {}, at(DATE, "21:00"));
+    const why = r.excluded.find((e) => e.showId === "as_mh_1900_sub")?.reasons;
+    expect(why?.map((x) => x.rule)).toEqual(["M17"]);
+    expect(why?.[0].reason).toContain("chiếu xong"); // 19:00 + 112 phút = 20:52
+    expect(r.options).toHaveLength(0);
+  });
+
+  it("19:30: suất đang chiếu thì báo đã bắt đầu, kèm giờ kết thúc", () => {
+    const why = searchMovie(sample, {}, at(DATE, "19:30")).excluded.find((e) => e.showId === "as_mh_1900_sub")?.reasons;
+    expect(why?.[0].reason).toContain("đã bắt đầu chiếu (kết thúc khoảng 20:52)");
+  });
+
+  it("bán tới đúng giờ chiếu: 19:00 vẫn mua được, 19:01 thì không", () => {
+    expect(searchMovie(sample, {}, at(DATE, "19:00")).options.map((o) => o.showId)).toEqual(["as_mh_1900_sub"]);
+    expect(searchMovie(sample, {}, at(DATE, "19:01")).options).toHaveLength(0);
+  });
+
+  it("đơn cuối của suất đã chiếu thì CHẶN (M17) khi kiểm tra và khi duyệt", () => {
+    const m = mandate({ service: "movie", conditions: sample, expiresAt: null }); // không đặt hạn để chỉ xét giờ chiếu
+    const o = movieOrder(["A1", "A2"]);
+    expect(verify({ mandate: m, order: o, now: at(DATE, "18:30") }).verdict).toBe("MATCH");
+    const late = verify({ mandate: m, order: o, now: at(DATE, "19:05") });
+    expect(late.verdict).toBe("BLOCK");
+    expect(late.violations.map((x) => x.rule)).toEqual(["M17"]);
+  });
+
+  it("vé của ngày đã qua thì CHẶN (M17)", () => {
+    const past = "2026-11-20"; // trước NOW (25/11/2026)
+    const o = order({ ...orderFor(SUB, past, ["A1", "A2"]) } as Partial<OrderRow>);
+    expect(rules(o, movieMandate({ ...sample, date: past }))).toEqual(["M17"]);
+  });
+
+  it("câu lệnh ghi một ngày đã qua thì hỏi lại ngày", () => {
+    const raw: ParsedRaw = { service: "movie", movie_text: "Mưa Hè", cinema_text: "Ánh Sao", date_text: "20/11/2026", time_text: "tối",
+      quantity: 2, budget_text: "tối đa 250k", missing: [] };
+    const d = normalizeParsed(raw, { now: NOW });
+    expect(d.missing).toContain("date");
+    expect(d.choices?.date?.[0].id).toBe("2026-11-25");
   });
 });

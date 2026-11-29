@@ -6,9 +6,11 @@ import { seatBookings, type OrderRow } from "@/db/schema";
 import type { LiveHooks, Rule, Violation } from "@/core/verify";
 import { formatVnd } from "@/core/normalize";
 import {
-  type Layout, type Seat, type Trip, layoutById, operatorById, operators, seatLabel, seatOf, showIdOf, tripById,
+  type Layout, type Seat, type Trip, layoutById, salesClosed, operatorById, operators, seatLabel, seatOf, showIdOf, tripById,
 } from "./data";
-import { type BusConditions, type Mismatch, escalateHits, seatMismatches, tripMismatches, unknownEscalates } from "./search";
+import {
+  type BusConditions, type Mismatch, departedMismatch, escalateHits, seatMismatches, tripMismatches, unknownEscalates,
+} from "./search";
 
 /** Phần details của đơn xe (do buildOrder dựng; bảng nhà cung cấp có thể sửa). */
 export type BusOrderDetails = {
@@ -95,6 +97,12 @@ export const busRules: Rule[] = [
     if (!s || s.d.date === s.c.date) return null;
     return block({ rule: "B3", field: "date", expected: s.c.date, actual: s.d.date!,
       reason: `Vé trên đơn đi ngày ${s.d.date}, giấy ủy quyền là ngày ${s.c.date}.` });
+  },
+  // B16: chuyến đã khởi hành hoặc đã ngừng bán (so với lúc kiểm tra; pay() chạy lại ngay trước khi trừ tiền)
+  (ctx) => {
+    const s = scope(ctx);
+    if (!s || !salesClosed(s.d.date!, s.trip.departAt, ctx.now)) return null;
+    return block(departedMismatch(s.d.date!, s.trip.departAt, ctx.now));
   },
   // B6: đúng số vé
   (ctx) => {
