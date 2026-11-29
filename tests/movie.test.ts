@@ -294,6 +294,28 @@ describe("movieApi (transaction giả, không cần database)", () => {
     expect(await movieApi.buildOrder(fakeTx(), movieMandate(), "as_mh_1915_dub:A1+A2")).toHaveProperty("error");
     expect(await movieApi.buildOrder(fakeTx(booked("as_mh_1900_sub", ["A2"])), movieMandate(), "as_mh_1900_sub:A1+A2")).toHaveProperty("error");
   });
+
+  it("buildOrder: người dùng tự chọn ghế khác trên sơ đồ, máy chủ kiểm lại từng ghế", async () => {
+    const o = await movieApi.buildOrder(fakeTx(), movieMandate(), "as_mh_1900_sub:D3+D4");
+    expect(o).toMatchObject({ totalVnd: 220_000, details: { seats: ["D3", "D4"] } });
+    const err = async (id: string, tx = fakeTx()) => {
+      const r = await movieApi.buildOrder(tx, movieMandate(), id);
+      return "error" in r ? r.error : "";
+    };
+    expect(await err("as_mh_1900_sub:E1+E2")).toMatch(/đã có người đặt/);           // ghế bán sẵn
+    expect(await err("as_mh_1900_sub:C5+C6")).toMatch(/cạnh nhau/);                 // cách lối đi (M9)
+    expect(await err("as_mh_1900_sub:A1")).toMatch(/2 vé/);                         // thiếu ghế
+    expect(await err("as_mh_1900_sub:A1+A1")).toMatch(/hai lần/);
+    expect(await err("as_mh_1900_sub:Z1+Z2")).toMatch(/không có/);
+    expect(await err("as_mh_1900_sub:B1+B2", fakeTx(booked("as_mh_1900_sub", ["B2"])))).toMatch(/đã có người đặt/);
+  });
+
+  it("kết quả tìm kèm sơ đồ phòng và ghế đã bán để giao diện cho chọn", () => {
+    const [opt] = searchMovie(sample).options;
+    expect(opt.layout).toHaveLength(60);
+    expect(opt.taken).toEqual(["E1", "E2", "E3", "E4", "E5"]);
+    expect(opt).toMatchObject({ quantity: 2, seatsAdjacent: true });
+  });
 });
 
 describe("kịch bản sửa đơn của bảng nhà cung cấp", () => {

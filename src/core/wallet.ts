@@ -34,13 +34,52 @@ export type PayResult =
   | { status: "INSUFFICIENT_FUNDS"; balanceVnd: number; totalVnd: number }
   | { status: "NO_WALLET" };
 
+/** Nguồn tiền. "wallet": ví thử nghiệm trong app. "momo": MoMo sandbox đã thu tiền, ví chỉ ghi biên nhận, không trừ số dư. */
+export type PaySource =
+  | { method: "wallet" }
+  | { method: "momo"; momoOrderId: string; transId: string; amountVnd: number; payType?: string };
+
+/** Thông tin thanh toán MoMo lưu vào orders.details.payment để biên nhận hiện ra. */
+export type MomoPaymentInfo = { method: "momo"; momoOrderId: string; transId: string; payType?: string; paidAt: string };
+
 /** Mã lỗi Postgres. Sửa so với code mẫu: drizzle-orm >= 0.44 bọc lỗi trong DrizzleQueryError, mã nằm ở e.cause.code. */
 function pgCode(e: unknown): string | undefined {
   const err = e as { code?: string; cause?: { code?: string } } | null;
   return err?.code ?? err?.cause?.code;
 }
 
-export async function pay(sessionId: string, orderId: string, orderVersion: number): Promise<PayResult> {
+export type PrecheckResult =
+  | { status: "OK"; order: OrderRow; service: Service }
+  | Exclude<PayResult, { status: "PAID" } | { status: "INSUFFICIENT_FUNDS" }>;
+
+/**
+ * Kiểm tra trước khi mở cổng MoMo: cùng các bước như pay() nhưng không ghi nợ.
+ * Chỉ đơn KHỚP mới được tạo giao dịch MoMo; đơn bị chặn được ghi nhật ký như khi duyệt bằng ví.
+ */
+export async function precheck(sessionId: string, orderId: string, orderVersion: number): Promise<PrecheckResult> {
+  return db.transaction(async (tx): Promise<PrecheckResult> => {
+    const [wallet] = await tx.select().from(wallets).where(eq(wallets.sessionId, sessionId));
+    if (!wallet) return { status: "NO_WALLET" };
+    const [done] = await tx.select().from(transactions).where(eq(transactions.idempotencyKey, `${orderId}:${orderVersion}`));
+    if (done) return { status: "ALREADY_PAID", transaction: done };
+    const [order] = await tx.select().from(orders).where(and(eq(orders.id, orderId), eq(orders.sessionId, sessionId)));
+    if (!order || order.status !== "open") return { status: "ORDER_NOT_OPEN" };
+    if (order.version !== orderVersion) return { status: "ORDER_CHANGED", currentVersion: order.version };
+    const [mandate] = await tx.select().from(mandates).where(eq(mandates.id, order.mandateId));
+    const service = mandate.conditions.service;
+    const result = verify({ mandate, order, now: new Date() });
+    const live = await recheckLiveState(tx, service, order);
+    if (result.verdict !== "MATCH" || !live.ok) {
+      await tx.insert(blockLog).values({ sessionId, orderId, orderVersion,
+        verdict: live.ok ? result.verdict : "BLOCK", violations: [...result.violations, ...live.violations] });
+      return { status: "BLOCKED", result, live };
+    }
+    return { status: "OK", order, service };
+  });
+}
+
+export async function pay(sessionId: string, orderId: string, orderVersion: number,
+  source: PaySource = { method: "wallet" }): Promise<PayResult> {
   const idempotencyKey = `${orderId}:${orderVersion}`;
   try {
     return await db.transaction(async (tx): Promise<PayResult> => {
@@ -69,8 +108,16 @@ export async function pay(sessionId: string, orderId: string, orderVersion: numb
         return { status: "BLOCKED", result, live };
       }
 
+      // MoMo đã thu đúng bao nhiêu thì đơn phải đúng bấy nhiêu: lệch là chặn (người gọi sẽ hoàn tiền MoMo).
+      if (source.method === "momo" && source.amountVnd !== order.totalVnd) {
+        const v: Violation = { rule: "M1", level: "BLOCK", field: "totalVnd", expected: formatVnd(order.totalVnd),
+          actual: formatVnd(source.amountVnd), reason: "Số tiền MoMo đã thu không khớp tổng đơn cuối." };
+        await tx.insert(blockLog).values({ sessionId, orderId, orderVersion, verdict: "BLOCK", violations: [v] });
+        return { status: "BLOCKED", result: { verdict: "BLOCK", violations: [v] }, live };
+      }
+
       // Bổ sung theo đặc tả mục 6: thiếu số dư khi duyệt là CHẶN -> ghi nhật ký chặn, giữ nguyên số dư.
-      if (wallet.balanceVnd < order.totalVnd) {
+      if (source.method === "wallet" && wallet.balanceVnd < order.totalVnd) {
         const v: Violation = { rule: "W1", level: "BLOCK", field: "balance", expected: `≥ ${formatVnd(order.totalVnd)}`,
           actual: formatVnd(wallet.balanceVnd), reason: "Số dư ví không đủ để thanh toán đơn này." };
         await tx.insert(blockLog).values({ sessionId, orderId, orderVersion, verdict: "BLOCK", violations: [v] });
@@ -80,8 +127,14 @@ export async function pay(sessionId: string, orderId: string, orderVersion: numb
       // 5. Ghi nợ và cập nhật kết quả dịch vụ trong cùng transaction
       const [t] = await tx.insert(transactions)
         .values({ sessionId, orderId, orderVersion, amountVnd: order.totalVnd, idempotencyKey }).returning();
-      await tx.update(wallets).set({ balanceVnd: wallet.balanceVnd - order.totalVnd }).where(eq(wallets.sessionId, sessionId));
-      await tx.update(orders).set({ status: "paid" }).where(eq(orders.id, orderId));
+      if (source.method === "wallet") {
+        await tx.update(wallets).set({ balanceVnd: wallet.balanceVnd - order.totalVnd }).where(eq(wallets.sessionId, sessionId));
+        await tx.update(orders).set({ status: "paid" }).where(eq(orders.id, orderId));
+      } else {
+        const payment: MomoPaymentInfo = { method: "momo", momoOrderId: source.momoOrderId, transId: source.transId,
+          payType: source.payType, paidAt: new Date().toISOString() };
+        await tx.update(orders).set({ status: "paid", details: { ...order.details, payment } }).where(eq(orders.id, orderId));
+      }
       await tx.update(mandates).set({ status: "used" }).where(eq(mandates.id, mandate.id));
       await fulfil(tx, service, order, t.id);
       return { status: "PAID", transaction: t };

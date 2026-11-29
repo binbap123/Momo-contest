@@ -8,7 +8,9 @@ import {
   type Show, LANGUAGE_LABEL, bookingShowId, cinemaById, combos, isAdjacentGroup, movieById, roomById, seatLabel, seatOf,
   showById, shows,
 } from "./data";
-import { type MovieConditions, type MovieSearch, type ShowOption, searchMovie, seatGroups } from "./search";
+import {
+  type MovieConditions, type MovieSearch, type ShowOption, checkSeatChoice, parseOptionId, searchMovie, seatGroups,
+} from "./search";
 import type { MovieOrderDetails } from "./rules";
 
 /** Kết quả tìm suất: thêm suất phải hỏi và suất bị loại kèm lý do (vd bản lồng tiếng ở PH-01) để giao diện cho xem. */
@@ -164,15 +166,21 @@ export const movieApi: ServiceApi = {
   async buildOrder(tx, mandate, optionId) {
     const c = movieCond(mandate);
     if (!c) return { error: "Giấy ủy quyền không phải vé phim." };
-    const r = searchMovie(c, await bookedSeats(tx, mandate.sessionId, c.date, shows.map((s) => s.id)));
-    // Chỉ tạo đơn từ lựa chọn nằm trong kết quả tìm phía máy chủ, không tin mã client gửi lên.
-    const opt = r.options.find((o) => o.id === optionId);
-    if (!opt) {
-      return { error: r.escalated.some((o) => o.id === optionId)
+    const booked = await bookedSeats(tx, mandate.sessionId, c.date, shows.map((s) => s.id));
+    const r = searchMovie(c, booked);
+    // Chỉ tạo đơn từ suất nằm trong kết quả tìm phía máy chủ, không tin mã client gửi lên.
+    const picked = parseOptionId(optionId);
+    const opt = picked && r.options.find((o) => o.showId === picked.showId);
+    if (!picked || !opt) {
+      return { error: picked && r.escalated.some((o) => o.showId === picked.showId)
         ? "Suất này chạm điều kiện bạn dặn phải hỏi. Hãy sửa và xác nhận lại giấy ủy quyền trước."
         : "Lựa chọn này không nằm trong kết quả phù hợp (ghế có thể vừa được đặt). Hãy tìm lại." };
     }
-    return orderFor(showById(opt.showId)!, c.date, opt.seats);
+    const show = showById(opt.showId)!;
+    // Người dùng có thể đổi ghế AI gợi ý trên sơ đồ: kiểm lại từng ghế theo giấy ủy quyền.
+    const check = checkSeatChoice(c, show, new Set([...show.sold, ...(booked[show.id] ?? [])]), picked.seats);
+    if ("error" in check) return check;
+    return orderFor(show, c.date, check.seats.map((s) => s.code));
   },
 
   applyPreset,

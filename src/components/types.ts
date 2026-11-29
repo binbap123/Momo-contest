@@ -37,7 +37,8 @@ export type Order = {
 export type VerifyResponse = { orderId: string; orderVersion: number; verdict: Verdict; violations: Violation[] };
 
 export type TransactionRow = { id: string; orderId: string; orderVersion: number; amountVnd: number; idempotencyKey: string; createdAt: string };
-export type PayResponse =
+export type MomoMeta = { momo?: { transId: string; momoOrderId: string }; refund?: { ok: boolean; message: string } };
+type PayBase =
   | { status: "PAID"; transaction: TransactionRow }
   | { status: "ALREADY_PAID"; transaction: TransactionRow | null }
   | { status: "ORDER_NOT_OPEN" }
@@ -45,6 +46,19 @@ export type PayResponse =
   | { status: "BLOCKED"; result: { verdict: Verdict; violations: Violation[] }; live: { ok: boolean; violations: Violation[] } }
   | { status: "INSUFFICIENT_FUNDS"; balanceVnd: number; totalVnd: number }
   | { status: "NO_WALLET" };
+/** Kết quả duyệt chi. Khi trả qua MoMo có thêm mã giao dịch MoMo và, nếu ví chặn sau khi MoMo đã thu, kết quả hoàn tiền. */
+export type PayResponse = PayBase & MomoMeta;
+
+/** /api/pay/momo: mở trang MoMo, hoặc trả status như /api/pay khi đơn không qua kiểm tra. */
+export type MomoStartResponse =
+  | { status: "REDIRECT"; payUrl: string; momoOrderId: string }
+  | { status: "MOMO_UNAVAILABLE"; message: string }
+  | Exclude<PayResponse, { status: "PAID" } | { status: "INSUFFICIENT_FUNDS" }>;
+/** /api/pay/momo/status: đang chờ, thất bại, hoặc kết quả ghi biên nhận (kèm hoàn tiền nếu ví chặn). */
+export type MomoStatusResponse =
+  | { status: "PENDING"; message: string }
+  | { status: "FAILED"; resultCode: number; message: string }
+  | PayResponse;
 
 export type Receipt = TransactionRow & {
   service: Service | null; rawText: string | null; payeeId: string | null; lines: OrderLine[]; details: Record<string, unknown>;

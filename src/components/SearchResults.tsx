@@ -4,6 +4,11 @@ import type { ReactNode } from "react";
 import type { SearchOption, SearchResult, Service } from "./types";
 import { vnd } from "./format";
 import { Badge, Button, Notice } from "./ui";
+import { SeatPicker, seatProblem, type SeatPickData } from "./SeatPicker";
+
+/** Vé phim: mã lựa chọn "<suất>:<ghế>+<ghế>"; người dùng đổi ghế thì mã đổi theo. */
+const showOf = (id: string | null) => (id ? id.split(":")[0] : null);
+const seatsOf = (id: string | null) => (id?.split(":")[1] ? id.split(":")[1].split("+") : []);
 
 const STATUS_TONE = { found: "green", choose: "blue", none: "zinc", stop: "amber" } as const;
 
@@ -12,6 +17,10 @@ export function SearchResults({ service, result, selected, onSelect, onCreate, b
   onCreate: () => void; busy: boolean; ordered: boolean;
 }) {
   const selectable = result.status === "found" || result.status === "choose";
+  const isSelected = (o: SearchOption) => (service === "movie" ? showOf(selected) === String(o.data.showId) : selected === o.id);
+  const selectedOpt = result.options.find(isSelected);
+  const seatError = service === "movie" && selectedOpt && selectedOpt.data.layout
+    ? seatProblem(selectedOpt.data as unknown as SeatPickData, seatsOf(selected)) : null;
   return (
     <div className="space-y-4">
       <Notice tone={STATUS_TONE[result.status]}>{result.message}</Notice>
@@ -20,7 +29,13 @@ export function SearchResults({ service, result, selected, onSelect, onCreate, b
         <ul className="space-y-2">
           {result.options.map((o) => (
             <OptionCard key={o.id} service={service} option={o} recommended={result.recommendedId === o.id}
-              selectable={selectable && !ordered} selected={selected === o.id} onSelect={() => onSelect(o.id)} />
+              selectable={selectable && !ordered} selected={isSelected(o)}
+              onSelect={() => { if (!isSelected(o)) onSelect(o.id); }}
+              extra={service === "movie" && isSelected(o) && Array.isArray(o.data.layout) ? (
+                <SeatPicker data={o.data as unknown as SeatPickData} picked={seatsOf(selected)} disabled={ordered || !selectable}
+                  onChange={(seats) => onSelect(`${String(o.data.showId)}:${seats.join("+")}`)} />
+              ) : null}
+              pickedSeats={service === "movie" && isSelected(o) ? seatsOf(selected) : null} />
           ))}
         </ul>
       )}
@@ -60,19 +75,24 @@ export function SearchResults({ service, result, selected, onSelect, onCreate, b
 
       {selectable && !ordered && (
         <div className="flex items-center justify-end gap-3 border-t border-zinc-100 pt-4">
-          <span className="text-xs text-zinc-500">Nhà cung cấp sẽ gửi đơn cuối cho lựa chọn này để ví đối chiếu.</span>
-          <Button busy={busy} disabled={!selected} onClick={onCreate}>Tạo đơn cuối</Button>
+          <span className="text-xs text-zinc-500">{seatError ?? "Nhà cung cấp sẽ gửi đơn cuối cho lựa chọn này để ví đối chiếu."}</span>
+          <Button busy={busy} disabled={!selected || !!seatError} onClick={onCreate}>Tạo đơn cuối</Button>
         </div>
       )}
     </div>
   );
 }
 
-function OptionCard({ service, option, selectable, selected, onSelect, recommended, badge }: {
+function OptionCard({ service, option, selectable, selected, onSelect, recommended, badge, extra, pickedSeats }: {
   service: Service; option: SearchOption; selectable: boolean; selected: boolean; onSelect: () => void; recommended?: boolean; badge?: ReactNode;
+  extra?: ReactNode; pickedSeats?: string[] | null;
 }) {
   const d = option.data;
-  const body = renderOption(service, option);
+  // Vé phim: hiện ghế người dùng đang chọn thay cho ghế AI gợi ý.
+  const shown = pickedSeats
+    ? { ...option, data: { ...d, seats: pickedSeats, seatLabels: null, totalVnd: pickedSeats.length * Number(d.priceVnd) } }
+    : option;
+  const body = renderOption(service, shown);
   const cls = selected ? "border-brand-500 ring-2 ring-brand-100 bg-brand-50/40" : "border-zinc-200 bg-white";
   const inner = (
     <div className="flex items-start gap-3">
@@ -99,6 +119,7 @@ function OptionCard({ service, option, selectable, selected, onSelect, recommend
       {selectable
         ? <button type="button" onClick={onSelect} className={`w-full rounded-xl border px-3.5 py-3 text-left transition hover:border-brand-500 ${cls}`}>{inner}</button>
         : <div className={`rounded-xl border px-3.5 py-3 ${cls}`}>{inner}</div>}
+      {extra}
     </li>
   );
 }
@@ -122,7 +143,7 @@ function renderOption(service: Service, o: SearchOption): { title: ReactNode; su
             <Badge tone={d.language === "dubbed" ? "amber" : "blue"}>{s("languageLabel")} {s("format")}</Badge>
           </span>
         ),
-        sub: <>{s("cinemaName")} · {s("roomName")} · Ghế {(d.seats as string[]).join(", ")} ({(d.seatLabels as string[]).join("; ")}) · {vnd(Number(d.priceVnd))}/ghế</>,
+        sub: <>{s("cinemaName")} · {s("roomName")} · Ghế {(d.seats as string[]).join(", ") || "chưa chọn"}{Array.isArray(d.seatLabels) ? ` (${(d.seatLabels as string[]).join("; ")})` : ""} · {vnd(Number(d.priceVnd))}/ghế</>,
         price: vnd(Number(d.totalVnd)),
       };
     case "electricity":

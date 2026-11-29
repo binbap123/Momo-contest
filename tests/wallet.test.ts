@@ -10,7 +10,7 @@ describe.skipIf(!TEST_DB)("pay() trên database thật", async () => {
   process.env.DATABASE_URL = TEST_DB;
   const { getDb } = await import("@/db");
   const { sessions, wallets, mandates, orders, transactions, blockLog } = await import("@/db/schema");
-  const { pay } = await import("@/core/wallet");
+  const { pay, precheck } = await import("@/core/wallet");
   const db = getDb();
 
   async function setup(opts: { balanceVnd?: number; totalVnd?: number; payeeId?: string } = {}) {
@@ -71,5 +71,37 @@ describe.skipIf(!TEST_DB)("pay() trên database thật", async () => {
     expect((await pay(sessionId, orderId, 1)).status).toBe("INSUFFICIENT_FUNDS");
     expect(await balance(sessionId)).toBe(100_000);
     expect(await db.select().from(blockLog).where(eq(blockLog.orderId, orderId))).toHaveLength(1);
+  });
+
+  // ---- Thanh toán qua MoMo sandbox: ví chỉ ghi biên nhận, không trừ số dư thử nghiệm
+  const momo = (amountVnd: number) => ({ method: "momo" as const, momoOrderId: "VUQ_test", transId: "4100000001", amountVnd });
+
+  it("precheck: đơn KHỚP thì OK, không ghi nợ; đơn vi phạm thì BLOCKED và ghi nhật ký", async () => {
+    const ok = await setup();
+    expect((await precheck(ok.sessionId, ok.orderId, 1)).status).toBe("OK");
+    expect(await balance(ok.sessionId)).toBe(1_000_000);
+    expect(await db.select().from(transactions).where(eq(transactions.orderId, ok.orderId))).toHaveLength(0);
+    const bad = await setup({ payeeId: "tk_la_9999" });
+    expect((await precheck(bad.sessionId, bad.orderId, 1)).status).toBe("BLOCKED");
+    expect(await db.select().from(blockLog).where(eq(blockLog.orderId, bad.orderId))).toHaveLength(1);
+  });
+
+  it("MoMo đã thu đúng tổng đơn: PAID, số dư giữ nguyên, mã giao dịch MoMo nằm trong đơn", async () => {
+    const { sessionId, orderId } = await setup({ balanceVnd: 100_000 }); // số dư ví không đủ vẫn trả được qua MoMo
+    const r = await pay(sessionId, orderId, 1, momo(840_000));
+    expect(r.status).toBe("PAID");
+    expect(await balance(sessionId)).toBe(100_000);
+    const [o] = await db.select().from(orders).where(eq(orders.id, orderId));
+    expect(o.status).toBe("paid");
+    expect(o.details.payment).toMatchObject({ method: "momo", transId: "4100000001" });
+    expect((await pay(sessionId, orderId, 1, momo(840_000))).status).toBe("ALREADY_PAID");
+  });
+
+  it("MoMo thu lệch tổng đơn thì BLOCKED (M1), không ghi biên nhận", async () => {
+    const { sessionId, orderId } = await setup();
+    const r = await pay(sessionId, orderId, 1, momo(10_000));
+    expect(r.status).toBe("BLOCKED");
+    if (r.status === "BLOCKED") expect(r.result.violations[0].rule).toBe("M1");
+    expect(await db.select().from(transactions).where(eq(transactions.orderId, orderId))).toHaveLength(0);
   });
 });

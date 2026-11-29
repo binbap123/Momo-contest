@@ -1,7 +1,7 @@
 "use client";
 // Đơn cuối, kiểm tra trước duyệt, duyệt chi (đặc tả mục 7.4, 7.5) và bảng nhà cung cấp mô phỏng để giám khảo sửa đơn.
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Catalog, Order, PayResponse, Service, VerifyResponse, Violation } from "./types";
+import type { Catalog, MomoStartResponse, MomoStatusResponse, Order, PayResponse, Service, VerifyResponse, Violation } from "./types";
 import { DETAIL_LABEL, detailValue, vnd } from "./format";
 import { api } from "./api";
 import { Badge, Button, Notice, VerdictBanner, ViolationList } from "./ui";
@@ -18,6 +18,10 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
   const [pay, setPay] = useState<PayResponse | null>(null);
   const [walletCompare, setWalletCompare] = useState<Compare | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Thanh toán MoMo sandbox: đang chờ trên trang MoMo (tab riêng), hoặc thông báo MoMo không dùng được / thất bại.
+  const [momoWait, setMomoWait] = useState<{ momoOrderId: string; payUrl: string; message: string } | null>(null);
+  const [momoNote, setMomoNote] = useState<{ tone: "amber" | "red"; text: string } | null>(null);
+  const momoTab = useRef<Window | null>(null);
   const paid = pay?.status === "PAID" || pay?.status === "ALREADY_PAID";
 
   const verify = useCallback(async (o: Order) => {
@@ -47,16 +51,71 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
   async function approve() {
     if (!check) return;
     setPaying(true);
+    setMomoNote(null);
     const r = await api<PayResponse>("/api/pay", { sessionId, orderId: order.id, orderVersion: check.orderVersion });
     setPaying(false);
     if ("error" in r) { setError(r.error); return; }
+    await settle(r, check.orderVersion);
+  }
+
+  /** Nhận kết quả duyệt chi (ví hoặc MoMo): hiện kết quả, cập nhật số dư/biên nhận, đơn đổi thì tải lại. */
+  async function settle(r: PayResponse, checkedVersion: number) {
     setPay(r);
     onWalletChange();
     if (r.status === "ORDER_CHANGED") {
-      await reload(`Ví phát hiện đơn đã đổi từ phiên bản ${check.orderVersion} sang ${r.currentVersion} sau khi bạn xem. Hãy xem lại rồi duyệt lại.`);
+      await reload(`Ví phát hiện đơn đã đổi từ phiên bản ${checkedVersion} sang ${r.currentVersion} sau khi bạn xem. Hãy xem lại rồi duyệt lại.`);
       setPay(r);
     }
   }
+
+  async function approveMomo() {
+    if (!check) return;
+    // Mở tab ngay trong lúc bấm để trình duyệt không chặn cửa sổ bật lên; có payUrl thì chuyển tab sang trang MoMo.
+    const tab = window.open("", "_blank");
+    if (tab) tab.document.title = "Đang mở MoMo…";
+    momoTab.current = tab;
+    setMomoNote(null);
+    setPaying(true);
+    const r = await api<MomoStartResponse>("/api/pay/momo", { sessionId, orderId: order.id, orderVersion: check.orderVersion });
+    setPaying(false);
+    if ("error" in r || r.status !== "REDIRECT") tab?.close();
+    if ("error" in r) { setError(r.error); return; }
+    if (r.status === "MOMO_UNAVAILABLE") { setMomoNote({ tone: "amber", text: r.message }); return; }
+    if (r.status !== "REDIRECT") { await settle(r, check.orderVersion); return; }
+    if (tab) tab.location.href = r.payUrl;
+    setMomoWait({ momoOrderId: r.momoOrderId, payUrl: r.payUrl,
+      message: tab ? "Đã mở trang MoMo ở tab mới. Thanh toán xong, ví tự cập nhật ở đây." : "Trình duyệt chặn tab mới. Bấm \"Mở trang MoMo\" để thanh toán." });
+  }
+
+  // Hỏi trạng thái MoMo mỗi 3 giây trong lúc chờ (tối đa 15 phút).
+  const momoOrderId = momoWait?.momoOrderId;
+  const checkedVersion = check?.orderVersion ?? order.version;
+  const settleRef = useRef(settle);
+  useEffect(() => { settleRef.current = settle; });
+  useEffect(() => {
+    if (!momoOrderId) return;
+    let stop = false;
+    const started = Date.now();
+    async function poll() {
+      if (stop) return;
+      const r = await api<MomoStatusResponse>("/api/pay/momo/status", { sessionId, momoOrderId });
+      if (stop) return;
+      if (!("error" in r) && r.status !== "PENDING") {
+        setMomoWait(null);
+        if (r.status === "FAILED") setMomoNote({ tone: "red", text: `MoMo báo giao dịch không thành công: ${r.message} Ví không ghi nợ khoản nào.` });
+        else await settleRef.current(r, checkedVersion);
+        return;
+      }
+      if (Date.now() - started > 15 * 60_000) {
+        setMomoWait(null);
+        setMomoNote({ tone: "amber", text: "Quá 15 phút chưa thấy kết quả MoMo nên ví thôi chờ. Đơn chưa bị trừ tiền." });
+        return;
+      }
+      setTimeout(poll, 3000);
+    }
+    const t = setTimeout(poll, 3000);
+    return () => { stop = true; clearTimeout(t); };
+  }, [momoOrderId, sessionId, checkedVersion]);
 
   const verdict = check?.verdict;
   const stale = check !== null && check.orderVersion !== order.version;
@@ -83,7 +142,7 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
 
           {verdict && !stale && (
             <VerdictBanner verdict={verdict}>
-              {verdict === "MATCH" && "Đơn khớp giấy ủy quyền. Bấm duyệt để ví ghi nợ."}
+              {verdict === "MATCH" && "Đơn khớp giấy ủy quyền. Bấm duyệt để thanh toán qua MoMo sandbox hoặc ví thử nghiệm."}
               {verdict === "CLARIFY" && "Đơn thiếu dữ kiện hoặc chạm điều kiện phải hỏi. Ví dừng lại, không trả tiền."}
               {verdict === "BLOCK" && "Đơn vi phạm giấy ủy quyền. Ví giữ nguyên số dư."}
             </VerdictBanner>
@@ -92,16 +151,32 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
           {error && <Notice tone="red">{error}</Notice>}
 
           <PayOutcome pay={pay} />
+          {momoNote && <Notice tone={momoNote.tone}>{momoNote.text}</Notice>}
+          {momoWait && (
+            <Notice tone="blue">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="size-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden />
+                <span className="mr-auto">{momoWait.message}</span>
+                <a href={momoWait.payUrl} target="_blank" rel="opener" className="font-medium underline">Mở trang MoMo</a>
+                <button type="button" className="underline" onClick={() => { setMomoWait(null); momoTab.current?.close(); }}>Thôi chờ</button>
+              </div>
+              <div className="mt-1 text-xs">Trang MoMo thử nghiệm: chọn thẻ ATM nội địa và nhập thẻ test của MoMo, hoặc quét QR bằng app MoMo bản test.</div>
+            </Notice>
+          )}
 
-          {!paid && (
+          {!paid && !momoWait && (
             <div className="flex flex-wrap items-center justify-end gap-3 rounded-xl bg-zinc-50 px-3.5 py-3">
               <div className="mr-auto text-sm">
                 <div className="text-zinc-500">Số tiền</div>
                 <div className="text-xl font-bold text-brand-700">{vnd(order.totalVnd)}</div>
               </div>
-              <Button busy={paying} disabled={verdict !== "MATCH" || checking} onClick={approve}
-                title={verdict !== "MATCH" ? "Chỉ duyệt được khi kết quả kiểm tra là KHỚP" : undefined}>
-                Duyệt và thanh toán
+              <Button variant="secondary" busy={paying} disabled={verdict !== "MATCH" || checking} onClick={approve}
+                title={verdict !== "MATCH" ? "Chỉ duyệt được khi kết quả kiểm tra là KHỚP" : "Trừ vào số dư thử nghiệm trong ví"}>
+                Trả bằng ví thử nghiệm
+              </Button>
+              <Button busy={paying} disabled={verdict !== "MATCH" || checking} onClick={approveMomo}
+                title={verdict !== "MATCH" ? "Chỉ duyệt được khi kết quả kiểm tra là KHỚP" : "Mở cổng thanh toán MoMo môi trường thử nghiệm"}>
+                Duyệt, trả qua MoMo
               </Button>
             </div>
           )}
@@ -121,7 +196,9 @@ function PayOutcome({ pay }: { pay: PayResponse | null }) {
     case "ALREADY_PAID":
       return (
         <Notice tone="green">
-          <div className="font-semibold">{pay.status === "PAID" ? "Đã thanh toán" : "Đơn này đã được thanh toán trước đó, đây là biên nhận cũ"}</div>
+          <div className="font-semibold">{pay.status === "PAID" ? (pay.momo ? "Đã thanh toán qua MoMo sandbox" : "Đã thanh toán") : "Đơn này đã được thanh toán trước đó, đây là biên nhận cũ"}</div>
+          {pay.momo && !pay.refund && <div className="mt-1 text-xs">Mã giao dịch MoMo {pay.momo.transId}. Ví kiểm tra lại đơn lần cuối rồi mới ghi biên nhận; số dư thử nghiệm không bị trừ.</div>}
+          {pay.refund && <div className="mt-1 text-xs">{pay.refund.message}</div>}
           {pay.transaction && (
             <div className="mt-1 text-xs">Biên nhận {pay.transaction.id.slice(0, 8)} · {vnd(pay.transaction.amountVnd)} · phiên bản đơn {pay.transaction.orderVersion}. Xem trong lịch sử bên phải.</div>
           )}
@@ -132,16 +209,17 @@ function PayOutcome({ pay }: { pay: PayResponse | null }) {
       return (
         <div className="space-y-2">
           <VerdictBanner verdict="BLOCK">Ví chạy lại bộ kiểm tra ngay trước khi trừ tiền và đã chặn. Số dư giữ nguyên, lần chặn được ghi vào nhật ký.</VerdictBanner>
+          {pay.refund && <Notice tone={pay.refund.ok ? "amber" : "red"}>{pay.refund.message}</Notice>}
           <ViolationList violations={all} />
         </div>
       );
     }
     case "ORDER_CHANGED":
-      return null; // đã hiện trước/sau ở trên
+      return pay.refund ? <Notice tone={pay.refund.ok ? "amber" : "red"}>{pay.refund.message}</Notice> : null; // trước/sau đã hiện ở trên
     case "INSUFFICIENT_FUNDS":
       return <Notice tone="red">Số dư {vnd(pay.balanceVnd)} không đủ trả {vnd(pay.totalVnd)}. Ví đã chặn và ghi nhật ký. Bạn có thể đặt lại phiên để nạp lại số dư thử nghiệm.</Notice>;
     case "ORDER_NOT_OPEN":
-      return <Notice tone="red">Đơn đã đóng, không duyệt được nữa.</Notice>;
+      return <Notice tone="red">Đơn đã đóng, không duyệt được nữa.{pay.refund && ` ${pay.refund.message}`}</Notice>;
     case "NO_WALLET":
       return <Notice tone="red">Không tìm thấy ví của phiên. Hãy tạo phiên mới.</Notice>;
   }

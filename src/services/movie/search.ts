@@ -5,7 +5,7 @@ import type { MovieCond } from "@/core/mandate";
 import { formatVnd } from "@/core/normalize";
 import {
   type Room, type Seat, type Show, LANGUAGE_LABEL, cinemaById, isAdjacentGroup, movieById, resolveCinema, resolveMovie,
-  roomById, seatLabel, showLabel, shows,
+  roomById, seatLabel, seatOf, showLabel, shows,
 } from "./data";
 
 export type MovieConditions = z.infer<typeof MovieCond>;
@@ -118,6 +118,12 @@ export type ShowOption = {
   priceVnd: number;      // giá một ghế
   totalVnd: number;
   escalate: string[];    // mốc "phải hỏi" mà suất chạm (rỗng = không cần hỏi)
+  // Sơ đồ phòng để người dùng tự chọn ghế (AI chỉ gợi ý `seats`).
+  quantity: number;
+  seatsAdjacent: boolean;
+  budget: { op: "lte" | "lt"; amountVnd: number };
+  layout: { code: string; row: string; number: number; block: number }[];
+  taken: string[];       // ghế đã bán hoặc đã đặt trong phiên
 };
 
 export type MovieSearch = {
@@ -127,6 +133,38 @@ export type MovieSearch = {
 };
 
 export const optionIdOf = (showId: string, seats: string[]) => `${showId}:${seats.join("+")}`;
+
+/** "<showId>:A1+A2" -> { showId, seats }; mã sai dạng thì null. */
+export function parseOptionId(id: string): { showId: string; seats: string[] } | null {
+  const m = id.match(/^([a-z0-9_]+):([A-Za-z0-9+]*)$/);
+  if (!m) return null;
+  return { showId: m[1], seats: m[2] ? m[2].split("+").map((x) => x.toUpperCase()) : [] };
+}
+
+/**
+ * Kiểm tra ghế người dùng tự chọn trên sơ đồ: đủ số vé, ghế có trong phòng, còn trống, không trùng,
+ * cạnh nhau nếu đã dặn (M9) và tổng không vượt ngân sách (C2). Trả lỗi tiếng Việt hoặc danh sách ghế.
+ */
+export function checkSeatChoice(c: MovieConditions, show: Show, taken: Set<string>, codes: string[]): { error: string } | { seats: Seat[] } {
+  const room = roomById(show.roomId)!;
+  if (codes.length !== c.quantity) return { error: `Giấy ủy quyền là ${c.quantity} vé, bạn đang chọn ${codes.length} ghế.` };
+  if (new Set(codes).size !== codes.length) return { error: "Một ghế bị chọn hai lần." };
+  const seats: Seat[] = [];
+  for (const code of codes) {
+    const s = seatOf(room, code);
+    if (!s) return { error: `Ghế ${code} không có trong ${room.name}.` };
+    if (taken.has(s.code)) return { error: `Ghế ${s.code} đã có người đặt. Hãy chọn ghế khác.` };
+    seats.push(s);
+  }
+  const bad = seatMismatches(c, room, seats);
+  if (bad.length) return { error: `${bad[0].reason} Bạn đã dặn ghế phải cạnh nhau.` };
+  const total = seats.length * show.priceVnd;
+  const b = c.budget;
+  if (!(b.op === "lte" ? total <= b.amountVnd : total < b.amountVnd)) {
+    return { error: `${seats.length} ghế hết ${formatVnd(total)}, vượt ngân sách ${b.op === "lte" ? "≤" : "<"} ${formatVnd(b.amountVnd)}.` };
+  }
+  return { seats };
+}
 
 /**
  * Lọc danh mục suất chiếu theo giấy ủy quyền.
@@ -140,7 +178,8 @@ export function searchMovie(c: MovieConditions, booked: Record<string, string[]>
     if (reasons.some((r) => r.rule === "M2" || r.rule === "M3")) continue;
     const label = showLabel(show);
 
-    const [best] = seatGroups(c, show, new Set([...show.sold, ...(booked[show.id] ?? [])]));
+    const taken = new Set([...show.sold, ...(booked[show.id] ?? [])]);
+    const [best] = seatGroups(c, show, taken);
     if (!best) {
       reasons.push({ rule: "M8", field: "seats", expected: `${c.quantity} ghế${c.seatsAdjacent ? " cạnh nhau" : ""} còn trống`,
         actual: "không còn", reason: `Suất ${show.startAt} không còn đủ ghế trống theo yêu cầu.` });
@@ -160,6 +199,9 @@ export function searchMovie(c: MovieConditions, booked: Record<string, string[]>
       roomName: roomById(show.roomId)!.name, startAt: show.startAt, language: show.language,
       languageLabel: LANGUAGE_LABEL[show.language], format: show.format, seats, seatLabels: best.map(seatLabel),
       priceVnd: show.priceVnd, totalVnd: total, escalate: escalateHits(c, show),
+      quantity: c.quantity, seatsAdjacent: c.seatsAdjacent, budget: c.budget,
+      layout: roomById(show.roomId)!.seats.map(({ code, row, number, block }) => ({ code, row, number, block })),
+      taken: [...taken].sort(),
     };
     (opt.escalate.length ? res.escalated : res.options).push(opt);
   }

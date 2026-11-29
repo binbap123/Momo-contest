@@ -24,6 +24,7 @@ export function HistoryPanel({ state, catalog }: { state: SessionState | null; c
                   <div className="min-w-0 flex-1">
                     <div className="font-medium">{r.service ? SERVICE_LABEL[r.service] : "Khoản chi"}</div>
                     <div className="text-xs text-zinc-500">{r.payeeId ? catalog.payees[r.payeeId] ?? r.payeeId : ""}</div>
+                    {momoOf(r.details) && <div className="mt-0.5"><Badge tone="brand">qua MoMo sandbox</Badge></div>}
                   </div>
                   <div className="text-right">
                     <div className="font-semibold tabular-nums text-brand-700">−{vnd(r.amountVnd)}</div>
@@ -35,6 +36,7 @@ export function HistoryPanel({ state, catalog }: { state: SessionState | null; c
                   <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
                     <dt className="text-zinc-500">Mã biên nhận</dt><dd className="break-all font-mono">{r.id.slice(0, 8)}</dd>
                     <dt className="text-zinc-500">Phiên bản đơn</dt><dd>{r.orderVersion}</dd>
+                    <dt className="text-zinc-500">Nguồn tiền</dt><dd>{momoOf(r.details) ? `MoMo sandbox · mã GD ${momoOf(r.details)!.transId}` : "Ví thử nghiệm"}</dd>
                     {RECEIPT_KEYS.filter((k) => r.details[k] !== undefined).map((k) => (
                       <div key={k} className="contents"><dt className="text-zinc-500">{DETAIL_LABEL[k]}</dt><dd>{detailValue(k, r.details[k])}</dd></div>
                     ))}
@@ -74,4 +76,10 @@ export function HistoryPanel({ state, catalog }: { state: SessionState | null; c
       </section>
     </div>
   );
+}
+
+/** Biên nhận trả qua MoMo sandbox lưu mã giao dịch trong details.payment (xem core/wallet.ts). */
+function momoOf(details: Record<string, unknown>): { transId: string } | null {
+  const p = details.payment as { method?: string; transId?: string } | undefined;
+  return p?.method === "momo" && p.transId ? { transId: p.transId } : null;
 }
