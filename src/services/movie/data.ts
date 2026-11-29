@@ -125,6 +125,18 @@ export function isAdjacentGroup(room: Room, codes: string[]): boolean {
   return sorted.every((s, i) => i === 0 || arePairAdjacent(room.id, sorted[i - 1].code, s.code));
 }
 
+export type Zone = "front" | "middle" | "back";
+export const ZONE_LABEL: Record<Zone | "any", string> = {
+  front: "hàng đầu (gần màn hình)", middle: "hàng giữa", back: "hàng cuối", any: "chỗ nào cũng được",
+};
+
+/** Hàng A–B gần màn hình, C–D giữa, E–F cuối phòng. */
+export function zoneOf(seat: Seat): Zone {
+  return seat.row <= "B" ? "front" : seat.row <= "D" ? "middle" : "back";
+}
+
+export const FORMAT_LABEL: Record<"2D" | "3D" | "any", string> = { "2D": "2D", "3D": "3D", any: "định dạng nào cũng được" };
+
 export function seatLabel(seat: Seat): string {
   return `${seat.code} (hàng ${seat.row}, khối ${seat.block})`;
 }

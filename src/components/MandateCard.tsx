@@ -73,6 +73,24 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
     </select>
   );
   const enumSelect = (k: string, options: [string, string][]) => select(k, options.map(([id, label]) => ({ id, label })));
+  /** Ô tùy chọn: bỏ trống nghĩa là "sao cũng được" (không tô đỏ). Chọn "any" thì xoá điều kiện. */
+  const optionalSelect = (k: string, label: string, options: [string, string][], hint?: ReactNode) => (
+    <Field key={k} label={label} tone={assumed.has(k) ? "assumed" : "ok"} hint={hint}>
+      <select className="field" value={str(k) || "any"} onChange={(e) => set(k, e.target.value === "any" ? undefined : e.target.value)}>
+        {options.map(([id, text]) => <option key={id} value={id}>{text}</option>)}
+      </select>
+    </Field>
+  );
+  /** Lời dặn vị trí máy chưa kiểm được: hiện rõ để người dùng xoá hoặc sửa, nếu giữ thì ví dừng lại hỏi. */
+  const seatNoteField = () => typeof c.seatNote === "string" && c.seatNote ? (
+    <Field key="seatNote" wide label={FIELD_LABEL.seatNote} tone="assumed"
+      hint="Ví chưa tự kiểm được yêu cầu này nên sẽ dừng lại hỏi (CẦN LÀM RÕ). Xoá nếu không bắt buộc.">
+      <div className="flex gap-2">
+        <input className="field" value={str("seatNote")} onChange={(e) => set("seatNote", e.target.value || undefined)} />
+        <Button size="sm" variant="secondary" onClick={() => set("seatNote", undefined)}>Bỏ yêu cầu</Button>
+      </div>
+    </Field>
+  ) : null;
   const numberInput = (k: string, step = 1, min = 1) => (
     <input className="field" type="number" min={min} step={step} value={num(k)}
       onChange={(e) => set(k, e.target.value === "" ? undefined : Number(e.target.value))} />
@@ -94,6 +112,34 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
   const escalate = Array.isArray(c.escalateIf) ? (c.escalateIf as string[]) : [];
   const afterTime = escalate.find((e) => e.startsWith("after:"))?.slice(6) ?? "";
 
+  /** Nhà xe đã dặn (đặc tả 4.1): một hoặc vài nhà xe, hoặc mọi nhà xe (null). Sai nhà xe thì ví chặn (B5). */
+  function operatorField(): ReactNode {
+    const picked = Array.isArray(c.operatorIds) ? (c.operatorIds as string[]) : [];
+    const anyOp = !Array.isArray(c.operatorIds) || picked.length === 0;
+    const toggle = (id: string, on: boolean) => {
+      const next = on ? [...picked.filter((x) => x !== id), id] : picked.filter((x) => x !== id);
+      set("operatorIds", next.length ? next : null);
+    };
+    return (
+      <Field key="operatorIds" wide label={FIELD_LABEL.operatorIds} tone={missing.has("operatorIds") ? "missing" : assumed.has("operatorIds") ? "assumed" : "ok"}
+        hint="Không chọn nhà xe nào = đi xe nào cũng được. Đã chọn thì đơn của nhà xe khác sẽ bị chặn.">
+        <div className="flex flex-wrap gap-x-4">
+          {choicesFor("operatorIds", catalog.operators).map((x) => (
+            <label key={x.id} className="flex items-center gap-2 py-1.5 text-sm">
+              <input type="checkbox" className="size-4 accent-brand-600" checked={picked.includes(x.id)}
+                onChange={(e) => toggle(x.id, e.target.checked)} />
+              {x.label}
+            </label>
+          ))}
+          <label className="flex items-center gap-2 py-1.5 text-sm text-zinc-500">
+            <input type="checkbox" className="size-4 accent-brand-600" checked={anyOp} onChange={() => set("operatorIds", null)} />
+            Nhà xe nào cũng được
+          </label>
+        </div>
+      </Field>
+    );
+  }
+
   function fieldsFor(s: Service): ReactNode[] {
     switch (s) {
       case "bus": return [
@@ -104,6 +150,11 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
         row("quantity", numberInput("quantity")),
         row("deck", enumSelect("deck", [["any", "Tầng nào cũng được"], ["lower", "Tầng dưới"], ["upper", "Tầng trên"]])),
         <Field key="adj" label="Vị trí" tone="ok">{check("seatsAdjacent", "Các giường phải cạnh nhau")}</Field>,
+        optionalSelect("zone", FIELD_LABEL.zone, [["any", "Chỗ nào cũng được"], ["front", "Đầu xe (hàng 1–2)"], ["middle", "Giữa xe (hàng 3–4)"], ["back", "Cuối xe (hàng 5–6)"]]),
+        optionalSelect("position", FIELD_LABEL.position, [["any", "Sao cũng được"], ["window", "Cạnh cửa sổ"], ["aisle", "Cạnh lối đi"]],
+          (c.quantity as number) > 1 ? "Đặt nhiều giường: ít nhất một giường đạt yêu cầu này." : undefined),
+        operatorField(),
+        seatNoteField(),
         <Field key="esc" label="Dặn phải hỏi" tone={assumed.has("escalateIf") ? "assumed" : "ok"}
           hint="Chuyến khởi hành sau giờ này sẽ không tự chọn, AI phải hỏi bạn trước.">
           <input className="field" type="time" value={afterTime}
@@ -141,6 +192,9 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
         <TimeRange key="t" label="Khung giờ suất chiếu" from={time("timeFrom")} to={time("timeTo")} tone={tone("timeFrom") === "ok" ? tone("timeTo") : tone("timeFrom")} />,
         row("quantity", numberInput("quantity")),
         row("language", enumSelect("language", [["any", "Bản nào cũng được"], ["subtitled", "Phụ đề"], ["dubbed", "Lồng tiếng"]])),
+        optionalSelect("format", FIELD_LABEL.format, [["any", "2D hay 3D đều được"], ["2D", "2D"], ["3D", "3D"]]),
+        optionalSelect("zone", FIELD_LABEL.zone, [["any", "Chỗ nào cũng được"], ["front", "Hàng đầu (A–B, gần màn hình)"], ["middle", "Hàng giữa (C–D)"], ["back", "Hàng cuối (E–F)"]]),
+        seatNoteField(),
         <Field key="opt" label="Yêu cầu khác" tone="ok">
           {check("seatsAdjacent", "Ghế cạnh nhau")}
           {check("noCombo", "Không mua combo")}

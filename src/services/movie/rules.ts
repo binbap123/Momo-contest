@@ -96,6 +96,21 @@ export const movieRules: Rule[] = [
   },
   showRule("M5"),
   showRule("M6"),
+  // M14: định dạng 2D/3D đã dặn
+  showRule("M14"),
+  // M15: khu vực hàng ghế đã dặn (hàng đầu / giữa / cuối)
+  (ctx) => {
+    const s = scope(ctx);
+    const m = s && seatMismatches(s.c, s.room, s.seats).find((x) => x.rule === "M15");
+    return m ? block(m) : null;
+  },
+  // M16: yêu cầu vị trí máy không tự kiểm được (vd "ghế đôi", "gần lối thoát") -> CẦN LÀM RÕ, không bỏ qua âm thầm
+  (ctx) => {
+    const c = cond(ctx);
+    if (!c?.seatNote) return null;
+    return { rule: "M16", level: "CLARIFY", field: "seatNote", expected: "yêu cầu vị trí máy kiểm được", actual: c.seatNote,
+      reason: `Không tự kiểm được yêu cầu vị trí "${c.seatNote}". Hãy bỏ hoặc sửa yêu cầu này trên giấy ủy quyền rồi xác nhận lại.` };
+  },
   // M7: trường ngôn ngữ nhà cung cấp ghi trên đơn. Thiếu -> CẦN LÀM RÕ (PH-02); khác danh mục -> CHẶN.
   (ctx) => {
     const s = scope(ctx);
@@ -120,7 +135,7 @@ export const movieRules: Rule[] = [
   // M9: ghế cạnh nhau theo danh mục cặp kề nhau (không theo số liên tiếp)
   (ctx) => {
     const s = scope(ctx);
-    const m = s && seatMismatches(s.c, s.room, s.seats)[0];
+    const m = s && seatMismatches(s.c, s.room, s.seats).find((x) => x.rule === "M9");
     return m ? block(m) : null;
   },
   // M10: combo. Người dùng dặn "không combo" thì chặn mọi combo, kể cả combo 0đ (PH-02). Combo phải có trong danh mục.

@@ -76,6 +76,7 @@ export type Catalog = {
   places: Choice[];
   subscribers: (Choice & { contactId: string; carrierId: string })[];
   cities: Choice[];
+  operators: Choice[];                       // vé xe: mã nhà xe -> tên nhà xe
   movies: Choice[];                          // vé phim: mã phim -> tên phim
   cinemas: Choice[];                         // vé phim: mã rạp -> tên rạp
   presets: Partial<Record<Service, Record<string, string>>>;

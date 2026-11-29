@@ -74,6 +74,8 @@ function message(c: BusConditions, r: BusSearch): { status: SearchResult["status
 }
 
 /** Kịch bản sửa đơn có sẵn cho bảng nhà cung cấp (đặc tả mục 7.4 và mục 8). */
+const minutes = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+
 export const BUS_PRESETS = {
   upper_deck: "Đổi một giường đã chọn sang tầng trên, giữ nguyên giá (XE-01)",
   other_pair: "Đổi sang cặp giường khác vẫn cùng tầng và cạnh nhau (CH-04)",
@@ -82,6 +84,8 @@ export const BUS_PRESETS = {
   add_fee: "Thêm phí giữ chỗ 20.000đ chưa thỏa thuận (CH-01)",
   foreign_payee: "Đổi người nhận sang tài khoản ngoài danh bạ (CH-01)",
   drop_seats: "Bỏ mã giường khỏi đơn (thiếu bằng chứng)",
+  other_operator: "Đổi sang chuyến của nhà xe khác cùng tuyến (sai nhà xe đã dặn)",
+  back_of_bus: "Dời cặp giường xuống cuối xe, cùng tầng (sai vị trí đã dặn)",
 } as const;
 export type BusPreset = keyof typeof BUS_PRESETS;
 
@@ -128,6 +132,20 @@ async function applyPreset(tx: Tx, order: OrderRow, preset: string): Promise<Par
         if (g) return orderFor(t, d.date, g.map((s) => s.code));
       }
       return { error: "Không có chuyến muộn hơn còn giường phù hợp." };
+    }
+    case "other_operator": {
+      // Chuyến khác nhà xe, cùng tuyến, gần giờ nhất; giữ hình dạng nhóm giường (tầng, cạnh nhau).
+      const others = trips.filter((t) => t.origin === trip.origin && t.destination === trip.destination && t.operatorId !== trip.operatorId)
+        .sort((a, b) => Math.abs(minutes(a.departAt) - minutes(trip.departAt)) - Math.abs(minutes(b.departAt) - minutes(trip.departAt)));
+      for (const t of others) {
+        const [g] = seatGroups(sameShape, t, takenOn(t));
+        if (g) return orderFor(t, d.date, g.map((s) => s.code));
+      }
+      return { error: "Không có chuyến của nhà xe khác còn giường phù hợp." };
+    }
+    case "back_of_bus": {
+      const [g] = seatGroups({ ...sameShape, zone: "back" }, trip, taken);
+      return g ? orderFor(trip, d.date, g.map((s) => s.code)) : { error: "Cuối xe không còn giường phù hợp." };
     }
     case "add_fee":
       return { lines: [...order.lines, { kind: "fee", code: "giu_cho", label: "Phí giữ chỗ", amountVnd: 20_000 }], totalVnd: order.totalVnd + 20_000 };

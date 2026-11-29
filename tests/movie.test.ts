@@ -1,7 +1,7 @@
 // Vé xem phim: các ca nghiệm thu OK-02, PH-01, PH-02, CH-04 và các quy tắc M0–M13 (phần không cần database).
 import { describe, expect, it } from "vitest";
 import { Conditions } from "@/core/mandate";
-import { normalizeParsed, type ParsedRaw } from "@/core/normalize";
+import { normalizeParsed, parseSeatPrefs, type ParsedRaw } from "@/core/normalize";
 import type { OrderRow } from "@/db/schema";
 import type { Tx } from "@/db";
 import { verify } from "@/core/verify";
@@ -321,7 +321,7 @@ describe("movieApi (transaction giả, không cần database)", () => {
 describe("kịch bản sửa đơn của bảng nhà cung cấp", () => {
   it("có đủ các kịch bản đã khai báo", () => {
     expect(Object.keys(MOVIE_PRESETS)).toEqual(["dubbed_show", "drop_language", "add_combo", "add_free_combo", "other_pair",
-      "across_aisle", "add_fee", "foreign_payee", "drop_seats"]);
+      "across_aisle", "add_fee", "foreign_payee", "drop_seats", "switch_3d", "back_rows"]);
   });
 
   it("dubbed_show (PH-01): cùng phim, cùng giá, cùng ghế, chỉ đổi phiên bản thì CHẶN", async () => {
@@ -365,4 +365,67 @@ describe("kịch bản sửa đơn của bảng nhà cung cấp", () => {
 
 it("mọi suất trong danh mục có phòng, phim, rạp hợp lệ", () => {
   for (const s of shows) expect([roomById(s.roomId), resolveMovie(s.movieId), resolveCinema(s.cinemaId)].every(Boolean)).toBe(true);
+});
+
+// ---------------------------------------------------------------- Định dạng 2D/3D và vị trí ghế đã dặn
+
+describe("dặn định dạng 2D/3D", () => {
+  const S3D = showById("as_mh_2130_3d")!;
+  const wide = { ...sample, budget: { op: "lte" as const, amountVnd: 300_000 } };
+
+  it("câu lệnh nói 2D/3D thì ghi vào giấy ủy quyền; không nói thì sao cũng được", () => {
+    const raw: ParsedRaw = { service: "movie", movie_text: "Mưa Hè", cinema_text: "Ánh Sao", date_text: "tối thứ Bảy", quantity: 2,
+      budget_text: "tối đa 300k", missing: [] };
+    expect(normalizeParsed({ ...raw, format_text: "bản 3D" }, { now: NOW }).conditions.format).toBe("3D");
+    expect(normalizeParsed({ ...raw, format_text: "2D" }, { now: NOW }).conditions.format).toBe("2D");
+    expect(normalizeParsed(raw, { now: NOW }).conditions.format).toBeUndefined();
+  });
+
+  it("dặn 3D thì chỉ ra suất 3D; dặn 2D thì suất 3D bị loại (M14)", () => {
+    expect(searchMovie({ ...wide, format: "3D" }).options.map((o) => o.showId)).toEqual(["as_mh_2130_3d"]);
+    const why = searchMovie({ ...wide, format: "2D" }).excluded.find((e) => e.showId === "as_mh_2130_3d");
+    expect(why?.reasons.map((x) => x.rule)).toEqual(["M14"]);
+  });
+
+  it("đơn cuối sai định dạng đã dặn thì CHẶN (M14)", () => {
+    const v = run(movieOrder(["A1", "A2"], S3D), movieMandate({ ...wide, format: "2D" }));
+    expect(v.violations.map((x) => x.rule)).toEqual(["M14"]);
+    expect(v.violations[0]).toMatchObject({ expected: "2D", actual: "3D" });
+  });
+
+  it("kịch bản đổi sang suất 3D: CHẶN khi đã dặn 2D", async () => {
+    const o = await edited("switch_3d");
+    expect((o.details as MovieOrderDetails).showId).toBe("as_mh_2130_3d");
+    expect(rules(o, movieMandate({ ...wide, format: "2D" }))).toEqual(["M14"]);
+  });
+});
+
+describe("dặn vị trí ghế", () => {
+  it("đọc lời dặn hàng ghế; cụm máy không kiểm được thì giữ lại để hỏi", () => {
+    expect(parseSeatPrefs("hai ghế cạnh nhau ở hàng giữa", "movie")).toEqual({ zone: "middle" });
+    expect(parseSeatPrefs("ngồi gần màn hình", "movie")).toEqual({ zone: "front" });
+    expect(parseSeatPrefs("ghế đôi hàng cuối", "movie")).toEqual({ zone: "back", seatNote: "ghế đôi" });
+    expect(parseSeatPrefs("ghế cạnh lối đi", "movie")).toEqual({ seatNote: "cạnh lối đi" }); // rạp chưa kiểm lối đi
+  });
+
+  it("dặn hàng cuối: đề xuất ghế hàng cuối; đơn hàng đầu thì CHẶN (M15)", () => {
+    expect(searchMovie({ ...sample, zone: "back" }).options[0].seats).toEqual(["E6", "E7"]); // E1–E5 đã bán
+    expect(rules(movieOrder(["A1", "A2"]), movieMandate({ ...sample, zone: "back" }))).toEqual(["M15"]);
+  });
+
+  it("tự chọn ghế trên sơ đồ ngoài khu đã dặn thì không tạo được đơn", async () => {
+    const r = await movieApi.buildOrder(fakeTx(), movieMandate({ ...sample, zone: "back" }), "as_mh_1900_sub:A1+A2");
+    expect("error" in r && r.error).toContain("hàng cuối");
+  });
+
+  it("lời dặn máy không kiểm được thì CẦN LÀM RÕ (M16)", () => {
+    const v = run(movieOrder(["A1", "A2"]), movieMandate({ ...sample, seatNote: "ghế đôi" }));
+    expect(v.verdict).toBe("CLARIFY");
+    expect(v.violations.map((x) => x.rule)).toEqual(["M16"]);
+  });
+
+  it("kịch bản dời xuống hàng cuối: CHẶN (M15) khi đã dặn hàng đầu", async () => {
+    const o = await edited("back_rows");
+    expect(rules(o, movieMandate({ ...sample, zone: "front" }))).toEqual(["M15"]);
+  });
 });

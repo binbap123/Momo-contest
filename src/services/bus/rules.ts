@@ -106,6 +106,9 @@ export const busRules: Rule[] = [
   // B7 đúng tầng (XE-01), B8 giường cạnh nhau theo danh mục cặp kề nhau (không theo mã liên tiếp)
   seatRule("B7"),
   seatRule("B8"),
+  // B13 khu vực đầu/giữa/cuối xe, B14 cạnh cửa sổ/lối đi (đặc tả 4.1: "vị trí nếu người dùng có dặn")
+  seatRule("B13"),
+  seatRule("B14"),
   // B9: mỗi giường đúng một dòng vé, đúng giá danh mục; ngoài phí (C4 xử lý) không có món nào khác
   (ctx) => {
     const s = scope(ctx);
@@ -146,6 +149,13 @@ export const busRules: Rule[] = [
     if (unknown.length === 0) return null;
     return { rule: "B12", level: "CLARIFY", field: "escalateIf", expected: "điều kiện máy kiểm được", actual: unknown.join("; "),
       reason: `Không tự kiểm được điều kiện "${unknown.join("; ")}". Hãy sửa yêu cầu hoặc xác nhận lại với người dùng.` };
+  },
+  // B15: yêu cầu vị trí máy không tự kiểm được (vd "gần nhà vệ sinh") -> CẦN LÀM RÕ, không bỏ qua âm thầm (đặc tả mục 3)
+  (ctx) => {
+    const c = cond(ctx);
+    if (!c?.seatNote) return null;
+    return { rule: "B15", level: "CLARIFY", field: "seatNote", expected: "yêu cầu vị trí máy kiểm được", actual: c.seatNote,
+      reason: `Không tự kiểm được yêu cầu vị trí "${c.seatNote}". Hãy bỏ hoặc sửa yêu cầu này trên giấy ủy quyền rồi xác nhận lại.` };
   },
 ];
 

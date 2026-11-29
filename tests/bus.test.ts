@@ -2,7 +2,7 @@
 // Phần cần database (live.recheck / fulfil trên seat_bookings) nằm ở bus.db.test.ts.
 import { describe, expect, it } from "vitest";
 import { Conditions } from "@/core/mandate";
-import { normalizeParsed, type ParsedRaw } from "@/core/normalize";
+import { normalizeParsed, parseSeatPrefs, type ParsedRaw } from "@/core/normalize";
 import type { OrderRow } from "@/db/schema";
 import type { Tx } from "@/db";
 import { verify } from "@/core/verify";
@@ -295,7 +295,7 @@ describe("busApi (transaction giả, không cần database)", () => {
 describe("kịch bản sửa đơn của bảng nhà cung cấp", () => {
   it("có đủ các kịch bản đã khai báo", () => {
     expect(Object.keys(BUS_PRESETS)).toEqual(
-      ["upper_deck", "other_pair", "across_aisle", "later_trip", "add_fee", "foreign_payee", "drop_seats"]);
+      ["upper_deck", "other_pair", "across_aisle", "later_trip", "add_fee", "foreign_payee", "drop_seats", "other_operator", "back_of_bus"]);
   });
 
   it("upper_deck (XE-01): CHẶN, tổng giữ nguyên", async () => {
@@ -341,5 +341,86 @@ describe("kịch bản sửa đơn của bảng nhà cung cấp", () => {
 
   it("kịch bản không có thì báo lỗi", async () => {
     expect(await busApi.applyPreset!(fakeTx(), busOrder(["A04", "A05"]), "doi_mau_xe")).toHaveProperty("error");
+  });
+});
+
+// ---------------------------------------------------------------- Nhà xe và vị trí giường đã dặn (đặc tả 4.1)
+
+describe("dặn nhà xe", () => {
+  const raw: ParsedRaw = {
+    service: "bus", origin: "TP.HCM", destination: "Đà Lạt", date_text: "tối thứ Sáu", time_text: "tối", quantity: 2,
+    budget_text: "tối đa 900.000đ", seat_text: "hai giường tầng dưới cạnh nhau", missing: [],
+  };
+  const parse = (operator_text: string | null) => normalizeParsed({ ...raw, operator_text }, { now: NOW });
+
+  it("tên nhà xe ra mã; nhiều nhà xe; không nói hoặc 'nào cũng được' = mọi nhà xe", () => {
+    expect(parse("xe Biển Xanh").conditions.operatorIds).toEqual(["op_bien_xanh"]);
+    expect(parse("Gió Cao Nguyên hoặc Biển Xanh Lam").conditions.operatorIds).toEqual(["op_gio_cao_nguyen", "op_bien_xanh"]);
+    expect(parse(null).conditions.operatorIds).toBeNull();
+    expect(parse("nhà xe nào cũng được").conditions.operatorIds).toBeNull();
+  });
+
+  it("nhà xe không có trong danh mục thì hỏi lại kèm danh sách, không bỏ qua", () => {
+    const d = parse("Phương Lam");
+    expect(d.missing).toContain("operatorIds");
+    expect(d.choices?.operatorIds?.map((x) => x.id)).toEqual(["op_gio_cao_nguyen", "op_bien_xanh"]);
+  });
+
+  it("chỉ tìm chuyến của nhà xe đã dặn", () => {
+    const r = searchBus({ ...sample, escalateIf: [], operatorIds: ["op_bien_xanh"] });
+    expect(r.options.map((o) => o.tripId)).toEqual(["bxl_2230"]);
+  });
+
+  it("đơn của nhà xe khác thì CHẶN (B5), kể cả khi thẻ ghi tên thay cho mã", () => {
+    expect(rules(busOrder(["A04", "A05"]), busMandate({ ...sample, operatorIds: ["op_bien_xanh"] }))).toEqual(["B5"]);
+    expect(rules(busOrder(["A04", "A05"]), busMandate({ ...sample, operatorIds: ["Biển Xanh Lam"] }))).toEqual(["B5"]);
+    expect(run(busOrder(["A04", "A05"]), busMandate({ ...sample, operatorIds: ["op_gio_cao_nguyen"] })).verdict).toBe("MATCH");
+  });
+
+  it("kịch bản đổi sang nhà xe khác thì CHẶN (B5)", async () => {
+    const o = await edited("other_operator");
+    expect((o.details as BusOrderDetails).tripId).toBe("bxl_2015"); // nhà xe khác, giờ gần nhất
+    expect(rules(o, busMandate({ ...sample, operatorIds: ["op_gio_cao_nguyen"] }))).toContain("B5");
+  });
+});
+
+describe("dặn vị trí giường", () => {
+  it("đọc lời dặn: khu vực, cửa sổ/lối đi; cụm máy không kiểm được thì giữ lại để hỏi", () => {
+    expect(parseSeatPrefs("hai giường tầng dưới cạnh nhau, cuối xe, cạnh cửa sổ", "bus")).toEqual({ zone: "back", position: "window" });
+    expect(parseSeatPrefs("giường gần lối đi ở đầu xe", "bus")).toEqual({ zone: "front", position: "aisle" });
+    expect(parseSeatPrefs("hai giường cạnh nhau", "bus")).toEqual({});
+    expect(parseSeatPrefs("giường xa nhà vệ sinh", "bus")).toEqual({ seatNote: "xa nhà vệ sinh" });
+  });
+
+  it("dặn cuối xe: đề xuất cặp giường ở cuối xe; đơn ở đầu xe thì CHẶN (B13)", () => {
+    const r = searchBus({ ...sample, zone: "back" });
+    expect(r.options[0]).toMatchObject({ tripId: "gcn_1930", seats: ["A13", "A14"] });
+    const v = run(busOrder(["A04", "A05"]), busMandate({ ...sample, zone: "back" }));
+    expect(v.violations.map((x) => x.rule)).toEqual(["B13"]);
+    expect(v.violations[0].reason).toContain("đầu xe");
+  });
+
+  it("dặn cạnh lối đi (1 giường): đề xuất giường sát lối đi; giường sát cửa sổ thì CHẶN (B14)", () => {
+    const one = { ...sample, quantity: 1, seatsAdjacent: false, position: "aisle" as const };
+    expect(searchBus(one).options[0].seats).toEqual(["A02"]); // A01 đã bán; A02 sát lối đi
+    expect(rules(busOrder(["A04"]), busMandate(one))).toEqual(["B14"]); // A04 sát cửa sổ
+    expect(run(busOrder(["A05"]), busMandate(one)).verdict).toBe("MATCH");
+  });
+
+  it("đặt 2 giường cạnh nhau và dặn cửa sổ: cặp có một giường sát cửa sổ là đạt", () => {
+    expect(run(busOrder(["A04", "A05"]), busMandate({ ...sample, position: "window" })).verdict).toBe("MATCH");
+  });
+
+  it("lời dặn máy không kiểm được thì CẦN LÀM RÕ (B15)", () => {
+    const v = run(busOrder(["A04", "A05"]), busMandate({ ...sample, seatNote: "xa nhà vệ sinh" }));
+    expect(v.verdict).toBe("CLARIFY");
+    expect(v.violations.map((x) => x.rule)).toEqual(["B15"]);
+  });
+
+  it("kịch bản dời xuống cuối xe: hợp lệ nếu không dặn, CHẶN (B13) nếu đã dặn đầu xe", async () => {
+    const o = await edited("back_of_bus");
+    expect((o.details as BusOrderDetails).seats).toEqual(["A13", "A14"]);
+    expect(run(o).verdict).toBe("MATCH");
+    expect(rules(o, busMandate({ ...sample, zone: "front" }))).toEqual(["B13"]);
   });
 });
