@@ -4,8 +4,8 @@ import type { z } from "zod";
 import type { DataCond } from "@/core/mandate";
 import { formatVnd } from "@/core/normalize";
 import {
-  packages, findSubscriber, findCarrier, maskMsisdn, describeQuota,
-  type DataPackage, type Subscriber,
+  packages, findSubscriber, findCarrier, maskMsisdn, describeQuota, formatDuration, groupOf, GROUP_LABEL,
+  type DataPackage, type Subscriber, type PackageGroup,
 } from "./data";
 
 export type DataConditions = z.infer<typeof DataCond>;
@@ -22,7 +22,7 @@ export function eligibilityMismatches(pkg: DataPackage, sub: Subscriber): Mismat
   if (pkg.carrierId !== sub.carrierId) {
     out.push({ rule: "D4", field: "package.carrier", expected: findCarrier(sub.carrierId)?.name ?? sub.carrierId,
       actual: findCarrier(pkg.carrierId)?.name ?? pkg.carrierId,
-      reason: `Gói ${pkg.id} thuộc nhà mạng khác với thuê bao ${maskMsisdn(sub.msisdn)}.` });
+      reason: `Gói ${pkg.code} thuộc nhà mạng khác với thuê bao ${maskMsisdn(sub.msisdn)}.` });
   }
   if (pkg.network === "5g" && !sub.supports5g) {
     out.push({ rule: "D4", field: "package.network", expected: "thuê bao hỗ trợ 5G", actual: "thuê bao chỉ dùng 4G",
@@ -31,7 +31,7 @@ export function eligibilityMismatches(pkg: DataPackage, sub: Subscriber): Mismat
   if (!pkg.eligibleTypes.includes(sub.type)) {
     const t = (x: string) => (x === "prepaid" ? "trả trước" : "trả sau");
     out.push({ rule: "D4", field: "package.eligibleTypes", expected: pkg.eligibleTypes.map(t).join(", "), actual: t(sub.type),
-      reason: `Gói ${pkg.id} chỉ dành cho thuê bao ${pkg.eligibleTypes.map(t).join(", ")}.` });
+      reason: `Gói ${pkg.code} chỉ dành cho thuê bao ${pkg.eligibleTypes.map(t).join(", ")}.` });
   }
   return out;
 }
@@ -49,11 +49,11 @@ export function needMismatches(pkg: DataPackage, cond: DataConditions): Mismatch
     : totalGb(pkg) >= cond.gb;
   if (!enough) {
     out.push({ rule: "D5", field: "package.quota", expected: need, actual: describeQuota(pkg),
-      reason: `Gói ${pkg.id} chỉ có ${lowerFirst(describeQuota(pkg))}, không đủ ${lowerFirst(need)}.` });
+      reason: `Gói ${pkg.code} chỉ có ${lowerFirst(describeQuota(pkg))}, không đủ ${lowerFirst(need)}.` });
   }
   if (pkg.days < cond.days) {
-    out.push({ rule: "D6", field: "package.days", expected: `≥ ${cond.days} ngày`, actual: `${pkg.days} ngày`,
-      reason: `Gói ${pkg.id} chỉ dùng được ${pkg.days} ngày, cần ${cond.days} ngày.` });
+    out.push({ rule: "D6", field: "package.days", expected: `≥ ${cond.days} ngày`, actual: formatDuration(pkg),
+      reason: `Gói ${pkg.code} chỉ dùng được ${formatDuration(pkg)}, cần ${cond.days} ngày.` });
   }
   if (cond.network !== "any" && pkg.network !== cond.network) {
     out.push({ rule: "D7", field: "package.network", expected: NET[cond.network], actual: NET[pkg.network],
@@ -61,7 +61,12 @@ export function needMismatches(pkg: DataPackage, cond: DataConditions): Mismatch
   }
   if (pkg.scope !== null && pkg.scope !== cond.scope) {
     out.push({ rule: "D8", field: "package.scope", expected: cond.scope ?? "mọi ứng dụng", actual: `chỉ ${pkg.scope}`,
-      reason: `Gói ${pkg.id} chỉ dùng cho ${pkg.scope}, không khớp mục đích đã xác nhận.` });
+      reason: `Gói ${pkg.code} chỉ dùng cho ${pkg.scope}, không khớp mục đích đã xác nhận.` });
+  }
+  // Lời dặn không nói đi nước ngoài: gói chuyển vùng quốc tế không dùng được trong nước.
+  if (pkg.region === "international") {
+    out.push({ rule: "D8", field: "package.region", expected: "data trong nước", actual: "chuyển vùng quốc tế",
+      reason: `Gói ${pkg.code} là data chuyển vùng quốc tế, không dùng được trong nước.` });
   }
   return out;
 }
@@ -79,20 +84,23 @@ export function renewMismatch(autoRenew: boolean): Mismatch | null {
 }
 
 export type PackageOption = {
-  id: string; name: string; carrierId: string; carrierName: string; termsVersion: string;
-  priceVnd: number; quota: string; days: number; allocation: DataPackage["allocation"]; gb: number;
-  network: DataPackage["network"]; scope: string | null; autoRenew: boolean;
+  id: string; code: string; name: string; carrierId: string; carrierName: string; termsVersion: string;
+  priceVnd: number; quota: string; days: number; hours: number | null; duration: string; allocation: DataPackage["allocation"]; gb: number;
+  network: DataPackage["network"]; scope: string | null; region: DataPackage["region"]; autoRenew: boolean;
+  group: PackageGroup; groupLabel: string; hot: boolean; perk: string | null; note: string | null;
 };
 
 export type DataSearchResult =
-  | { status: "OK"; subscriber: { id: string; carrierId: string; msisdnMasked: string };
+  | { status: "OK"; subscriber: { id: string; carrierId: string; carrierName: string; msisdnMasked: string };
       recommendedId: string | null; options: PackageOption[]; excluded: { option: PackageOption; reasons: Mismatch[] }[] }
   | { status: "SUBSCRIBER_NOT_FOUND"; subscriberId: string };
 
 export function toOption(p: DataPackage): PackageOption {
-  return { id: p.id, name: p.name, carrierId: p.carrierId, carrierName: findCarrier(p.carrierId)?.name ?? p.carrierId,
-    termsVersion: p.termsVersion, priceVnd: p.priceVnd, quota: describeQuota(p), days: p.days, allocation: p.allocation,
-    gb: p.gb, network: p.network, scope: p.scope, autoRenew: p.autoRenew };
+  const group = groupOf(p);
+  return { id: p.id, code: p.code, name: p.name, carrierId: p.carrierId, carrierName: findCarrier(p.carrierId)?.name ?? p.carrierId,
+    termsVersion: p.termsVersion, priceVnd: p.priceVnd, quota: describeQuota(p), days: p.days, hours: p.hours ?? null,
+    duration: formatDuration(p), allocation: p.allocation, gb: p.gb, network: p.network, scope: p.scope, region: p.region,
+    autoRenew: p.autoRenew, group, groupLabel: GROUP_LABEL[group], hot: p.hot ?? false, perk: p.perk ?? null, note: p.note ?? null };
 }
 
 /** Lọc danh mục: chỉ gói của nhà mạng thuê bao, thuê bao đủ điều kiện, đủ nhu cầu, trong ngân sách, mua một lần.
@@ -116,7 +124,8 @@ export function searchDataPackage(cond: DataConditions): DataSearchResult {
   options.sort((a, b) => a.priceVnd - b.priceVnd || a.id.localeCompare(b.id));
   return {
     status: "OK",
-    subscriber: { id: sub.id, carrierId: sub.carrierId, msisdnMasked: maskMsisdn(sub.msisdn) },
+    subscriber: { id: sub.id, carrierId: sub.carrierId, carrierName: findCarrier(sub.carrierId)?.name ?? sub.carrierId,
+      msisdnMasked: maskMsisdn(sub.msisdn) },
     recommendedId: options[0]?.id ?? null,
     options, excluded,
   };

@@ -4,6 +4,8 @@ import { useState, type ReactNode } from "react";
 import type { Catalog, Choice, Conditions, Confirmed, MandateDraft, Service } from "./types";
 import { FIELD_LABEL, SERVICE_ICON, SERVICE_LABEL, dateTime, dayLabel, escalateLabel, vnd } from "./format";
 import { Badge, Button, Notice } from "./ui";
+import { CarrierLogo } from "./DataPackagePicker";
+import { detectCarrier, formatMsisdn, normalizeMsisdn } from "@/services/mobile/carriers";
 
 /** Câu hỏi làm rõ cho từng trường còn thiếu. */
 const QUESTION: Record<string, string> = {
@@ -44,6 +46,7 @@ export function MandateCard({ draft, confirmed, catalog, busy, error, onConfirm 
 }) {
   const [c, setC] = useState<Conditions>(() => ({ ...draft.conditions }));
   const [touched, setTouched] = useState<Set<string>>(() => new Set());
+  const [phone, setPhone] = useState(""); // gói data: số nhập tay
   const service = c.service as Service | undefined;
 
   const set = (key: string, value: unknown) => {
@@ -152,17 +155,44 @@ export function MandateCard({ draft, confirmed, catalog, busy, error, onConfirm 
       case "mobile_data": {
         const subs = draft.choices.subscriberId?.length ? draft.choices.subscriberId
           : catalog.subscribers.filter((x) => !c.contactId || x.contactId === c.contactId);
+        const subId = str("subscriberId");
+        const typed = subId.startsWith("tel:") ? subId.slice(4) : null;
+        const subCarrier = typed ? detectCarrier(typed)?.id : catalog.subscribers.find((x) => x.id === subId)?.carrierId;
+        const phoneCarrier = phone ? detectCarrier(phone) : undefined;
+        const phoneOk = phone ? normalizeMsisdn(phone) : null;
+        const setSub = (id: string | undefined, contactId: string | undefined) => {
+          setC((p) => ({ ...p, subscriberId: id, contactId: contactId ?? p.contactId }));
+          setTouched((t) => new Set(t).add("subscriberId").add("contactId"));
+        };
         return [
           <Field key="sub" wide label={FIELD_LABEL.subscriberId} tone={tone("subscriberId") === "ok" ? tone("contactId") : tone("subscriberId")}
-            hint="Nhà mạng của số này là bên nhận tiền.">
-            <select className="field" value={str("subscriberId")} onChange={(e) => {
-              const sub = catalog.subscribers.find((x) => x.id === e.target.value);
-              setC((p) => ({ ...p, subscriberId: sub?.id, contactId: sub?.contactId ?? p.contactId }));
-              setTouched((t) => new Set(t).add("subscriberId").add("contactId"));
-            }}>
-              <option value="">Chọn số…</option>
-              {subs.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
-            </select>
+            hint="Nhà mạng nhận diện theo đầu số và là bên nhận tiền. Số nhập tay được coi là trả trước, chỉ 4G.">
+            <div className="flex items-center gap-2">
+              <CarrierLogo carrierId={subCarrier} size="sm" />
+              <select className="field" value={subId} onChange={(e) => {
+                const sub = catalog.subscribers.find((x) => x.id === e.target.value);
+                setPhone("");
+                setSub(sub?.id, sub?.contactId);
+              }}>
+                <option value="">Chọn số trong danh bạ…</option>
+                {typed && <option value={subId}>Số nhập tay: {formatMsisdn(typed)}</option>}
+                {subs.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+              </select>
+            </div>
+            <div className="mt-2 flex items-center gap-2">
+              <input className="field" inputMode="tel" placeholder="Hoặc nhập số điện thoại, vd 0912 345 678" value={phone}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setPhone(v);
+                  const n = normalizeMsisdn(v);
+                  if (n && detectCarrier(n)) setSub(`tel:${n}`, `tel:${n}`);
+                }} />
+              {phone && (
+                <span className={`shrink-0 text-xs ${phoneCarrier && phoneOk ? "text-emerald-700" : "text-red-600"}`}>
+                  {!phoneOk ? "Chưa đủ 10 số" : phoneCarrier ? phoneCarrier.name : "Đầu số lạ"}
+                </span>
+              )}
+            </div>
           </Field>,
           row("gb", numberInput("gb", 0.5, 0.5)),
           row("allocation", enumSelect("allocation", [["daily", "Mỗi ngày"], ["total", "Tổng cả kỳ"]])),

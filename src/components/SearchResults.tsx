@@ -5,6 +5,7 @@ import type { SearchOption, SearchResult, Service } from "./types";
 import { vnd } from "./format";
 import { Badge, Button, Notice } from "./ui";
 import { SeatPicker, seatProblem, type SeatPickData } from "./SeatPicker";
+import { DataPackagePicker } from "./DataPackagePicker";
 
 /** Vé phim: mã lựa chọn "<suất>:<ghế>+<ghế>"; người dùng đổi ghế thì mã đổi theo. */
 const showOf = (id: string | null) => (id ? id.split(":")[0] : null);
@@ -16,6 +17,9 @@ export function SearchResults({ service, result, selected, onSelect, onCreate, b
   service: Service; result: SearchResult; selected: string | null; onSelect: (id: string) => void;
   onCreate: () => void; busy: boolean; ordered: boolean;
 }) {
+  if (service === "mobile_data") {
+    return <DataPackagePicker result={result} selected={selected} onSelect={onSelect} onCreate={onCreate} busy={busy} ordered={ordered} />;
+  }
   const selectable = result.status === "found" || result.status === "choose";
   const isSelected = (o: SearchOption) => (service === "movie" ? showOf(selected) === String(o.data.showId) : selected === o.id);
   const selectedOpt = result.options.find(isSelected);

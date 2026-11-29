@@ -25,7 +25,8 @@ export type SearchResult = {
   options: SearchOption[];
   recommendedId?: string | null;                                     // gói data
   escalated?: SearchOption[];                                         // vé xe/phim: chuyến, suất phải hỏi (XE-02)
-  excluded?: { id?: string; tripId?: string; showId?: string; label: string; reasons: Mismatch[] }[];
+  excluded?: { id?: string; tripId?: string; showId?: string; label: string; reasons: Mismatch[]; data?: Record<string, unknown> }[];
+  subscriber?: { id: string; carrierId: string; carrierName: string; msisdnMasked: string }; // gói data: số nhận và nhà mạng
 };
 
 export type OrderLine = { kind: "ticket" | "bill" | "package" | "addon" | "fee"; code?: string; label: string; amountVnd: number };
@@ -73,7 +74,7 @@ export type Catalog = {
   payees: Record<string, string>;            // payeeId -> tên người nhận đã xác minh
   names: Record<string, string>;             // mã đơn vị thu, nhà mạng, liên hệ -> tên hiển thị
   places: Choice[];
-  subscribers: (Choice & { contactId: string })[];
+  subscribers: (Choice & { contactId: string; carrierId: string })[];
   cities: Choice[];
   movies: Choice[];                          // vé phim: mã phim -> tên phim
   cinemas: Choice[];                         // vé phim: mã rạp -> tên rạp

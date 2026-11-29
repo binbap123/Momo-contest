@@ -84,6 +84,7 @@ Quy tắc:
 - Chép nguyên cụm từ người dùng nói vào trường *_text, không tự đổi ngày hay tính tiền.
 - Không đoán thông tin không có trong câu; để null.
 - Liệt kê vào missing các thông tin bắt buộc còn thiếu hoặc mơ hồ (vd "cuối tuần" không rõ ngày).
+- Gói data: contact_alias là người nhận trong danh bạ ("mẹ", "bố") hoặc chép nguyên số điện thoại nếu người dùng đọc số.
 - budget_vnd_guess là số tiền VND nếu người dùng nói bằng chữ.
 - Nếu lệnh yêu cầu nhiều dịch vụ cùng lúc, chọn dịch vụ đầu tiên và ghi "multiple_services" vào missing.`;
 
