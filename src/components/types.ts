@@ -35,7 +35,7 @@ export type Order = {
   lines: OrderLine[]; totalVnd: number; details: Record<string, unknown>; status: string; createdAt: string;
 };
 
-/** logged: lần kiểm tra này vừa ghi một dòng nhật ký chặn (phiên bản đơn bị CHẶN / CẦN LÀM RÕ lần đầu). */
+/** logged: lần kiểm tra này vừa ghi một dòng nhật ký chặn (phiên bản đơn bị CHẶN lần đầu). */
 export type VerifyResponse = { orderId: string; orderVersion: number; verdict: Verdict; violations: Violation[]; logged?: boolean };
 
 export type TransactionRow = { id: string; orderId: string; orderVersion: number; amountVnd: number; idempotencyKey: string; createdAt: string };

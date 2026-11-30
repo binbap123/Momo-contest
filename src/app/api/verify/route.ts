@@ -1,5 +1,6 @@
 // Chạy bộ kiểm tra cho đơn cuối hiện tại (không trừ tiền). Cùng bộ quy tắc với pay().
-// Kết quả CHẶN / CẦN LÀM RÕ được ghi vào nhật ký chặn, mỗi phiên bản đơn một lần (core/block-log.ts).
+// Kết quả CHẶN được ghi vào nhật ký chặn, mỗi phiên bản đơn một lần (core/block-log.ts).
+// CẦN LÀM RÕ (thiếu thông tin, ví chỉ hỏi lại người dùng) không ghi.
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
@@ -24,8 +25,8 @@ export async function POST(req: Request) {
     const live = await recheckLiveState(tx, mandate.conditions.service, order);
     const violations = [...result.violations, ...live.violations];
     const verdict = decide(violations);
-    // Ví không cho duyệt phiên bản này: ghi nhật ký chặn một lần cho (đơn, phiên bản). Đơn đã trả thì không ghi.
-    const logged = verdict !== "MATCH" && order.status === "open"
+    // Ví chặn phiên bản này: ghi nhật ký chặn một lần cho (đơn, phiên bản). CẦN LÀM RÕ và đơn đã trả thì không ghi.
+    const logged = verdict === "BLOCK" && order.status === "open"
       ? await logBlockOnce(tx, { sessionId, orderId, orderVersion: order.version, verdict, violations })
       : false;
     // Client gửi lại orderVersion này khi bấm duyệt; lệch với database thì pay() trả ORDER_CHANGED.

@@ -68,7 +68,7 @@ describe.skipIf(!TEST_DB)("nhật ký chặn khi tráo đơn (database thật)",
     expect(await logsOf(orderId)).toHaveLength(1);
   });
 
-  it("mỗi phiên bản bị chặn một dòng; CẦN LÀM RÕ cũng được ghi", async () => {
+  it("mỗi phiên bản bị chặn một dòng", async () => {
     const { sessionId, orderId } = await setup();
     await tamper(orderId, "add_fee");
     expect(await check(sessionId, orderId)).toMatchObject({ verdict: "BLOCK", orderVersion: 2, logged: true });
@@ -78,11 +78,11 @@ describe.skipIf(!TEST_DB)("nhật ký chặn khi tráo đơn (database thật)",
     expect(logs.map((l) => l.orderVersion).sort()).toEqual([2, 3]);
   });
 
-  it("chỉ thiếu bằng chứng thì ghi CẦN LÀM RÕ", async () => {
+  it("chỉ thiếu bằng chứng (CẦN LÀM RÕ) thì không ghi nhật ký chặn", async () => {
     const { sessionId, orderId } = await setup();
     await tamper(orderId, "drop_seats");
-    expect(await check(sessionId, orderId)).toMatchObject({ verdict: "CLARIFY", logged: true });
-    expect((await logsOf(orderId))[0].verdict).toBe("CLARIFY");
+    expect(await check(sessionId, orderId)).toMatchObject({ verdict: "CLARIFY", logged: false });
+    expect(await logsOf(orderId)).toHaveLength(0);
   });
 
   it("pay() đã ghi khi chặn lúc trừ tiền thì kiểm tra lại cùng phiên bản không ghi thêm", async () => {
