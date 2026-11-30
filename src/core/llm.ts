@@ -75,10 +75,12 @@ export const ParseSchema: Schema = {
     seat_text: { ...str, description: "Mọi lời dặn về ghế/giường: tầng, cạnh nhau, vị trí (\"cạnh cửa sổ\", \"cuối xe\", \"hàng giữa\", \"gần nhà vệ sinh\"...)." },
     operator_text: { ...str, description: "Nhà xe người dùng chọn hoặc cho phép, chép nguyên: \"xe Gió Cao Nguyên\", \"Biển Xanh hoặc Gió Cao Nguyên\"." },
     format_text: { ...str, description: "Định dạng suất chiếu người dùng dặn: \"2D\", \"3D\"." },
-    movie_text: str, cinema_text: str, language_text: str, combo_text: str,
+    movie_text: str,
+    cinema_text: { ...str, description: "Rạp người dùng chọn, chép nguyên; nói \"rạp nào cũng được\" thì chép đúng cụm đó." },
+    language_text: str, combo_text: str,
     place_alias: str, period_text: str,
     contact_alias: str, data_text: str, renew_text: str,
-    escalate_text: str,
+    escalate_text: { ...str, description: "Điều người dùng dặn phải hỏi lại trước khi chọn, chép nguyên: \"Sau 21 giờ thì hỏi tôi\", \"quá 22h thì báo mình\"." },
     missing: { type: Type.ARRAY, items: { type: Type.STRING } },
   },
   required: ["service", "missing"],
@@ -88,6 +90,8 @@ export const PARSE_SYSTEM_PROMPT = `Bạn tách lệnh tiếng Việt thành JSO
 tiền điện (electricity), tiền nước (water), gói data 4G/5G (mobile_data).
 Quy tắc:
 - Chép nguyên cụm từ người dùng nói vào trường *_text, không tự đổi ngày hay tính tiền.
+  Câu gõ không dấu thì chép đúng như vậy, KHÔNG tự thêm dấu hay sửa chữ ("mua he" giữ là "mua he").
+- Lời dặn kiểu "sau 21 giờ thì hỏi tôi" là escalate_text, không phải khung giờ; đừng bỏ sót.
 - budget_text phải giữ cả từ so sánh đứng trước số tiền: "dưới 300 nghìn" (KHÔNG chỉ "300 nghìn"), "tối đa 900k", "không quá 1 triệu".
   "dưới" và "tối đa" khác nghĩa nên bỏ mất chữ này là sai.
 - Ngày và giờ tách riêng: thứ trong tuần hoặc ngày ("thứ Bảy", "mai", "25/12") vào date_text; buổi hoặc giờ ("tối", "sau 19h") vào time_text.

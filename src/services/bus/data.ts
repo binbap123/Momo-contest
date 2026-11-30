@@ -2,6 +2,7 @@
 // Chuyến chạy mỗi ngày nên "ngày vé mẫu dịch chuyển theo ngày mở phiên" (đặc tả mục 8): ngày nào giám khảo thử cũng có chuyến.
 // Tên nhà xe, giá và sơ đồ đều tự đặt, không trùng dữ liệu thật.
 import type { VerifiedPayee } from "@/core/verify";
+import { deaccent, foldName as foldText } from "@/core/text";
 
 // ---------------------------------------------------------------- Thành phố
 
@@ -13,13 +14,14 @@ export const cities: City[] = [
   { id: "dalat", name: "Đà Lạt", aliases: ["đàlạt", "dalat"] },
 ];
 
-const foldCity = (s: string) => s.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+// So tên không phân biệt dấu: "Sai Gon", "da lat" vẫn ra đúng thành phố.
+const foldCity = (s: string) => foldText(s);
 
 /** "TP.HCM", "Sài Gòn", "tp hcm" -> "hcm"; không nhận ra thì undefined. */
 export function resolveCity(text: string | null | undefined): City | undefined {
   if (!text) return undefined;
   const f = foldCity(text);
-  return cities.find((c) => c.id === f || foldCity(c.name) === f || c.aliases.includes(f));
+  return cities.find((c) => c.id === f || foldCity(c.name) === f || c.aliases.some((a) => foldCity(a) === f));
 }
 
 export const cityById = (id: string) => cities.find((c) => c.id === id);
@@ -43,12 +45,12 @@ const foldName = (s: string) => foldCity(s.replace(/\(hư cấu\)/g, "").replace
 export function resolveOperator(text: string | null | undefined): Operator | undefined {
   if (!text) return undefined;
   const f = foldName(text);
-  return operators.find((o) => o.id === text.trim() || foldName(o.name) === f || o.aliases.includes(f));
+  return operators.find((o) => o.id === text.trim() || foldName(o.name) === f || o.aliases.some((a) => foldCity(a) === f));
 }
 
 /** "nhà xe nào cũng được", "xe nào cũng được" -> mọi nhà xe (operatorIds = null). */
 export function meansAnyOperator(text: string | null | undefined): boolean {
-  return !!text && /(nhà xe|xe) nào cũng|mọi nhà xe|bất kỳ nhà xe/.test(text.normalize("NFC").toLowerCase());
+  return !!text && /(nha xe|xe) nao cung|moi nha xe|bat ky nha xe/.test(deaccent(text));
 }
 
 /**

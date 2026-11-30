@@ -9,7 +9,9 @@
     "lint": "eslint",
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
-    "db:seed": "tsx --env-file=.env.local src/db/seed.ts"
+    "db:seed": "tsx --env-file=.env.local src/db/seed.ts",
+    "eval:parse": "tsx --env-file=.env.local eval/run-parse.ts",
+    "eval:verify": "tsx eval/run-verify.ts"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",

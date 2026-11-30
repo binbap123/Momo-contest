@@ -1,0 +1,500 @@
+{
+  "service": "bus",
+  "note": "Ngày tính theo NOW cố định của bộ đánh giá: thứ Tư 25/11/2026 13:00 giờ Việt Nam. mai = 26/11, thứ Sáu = 27/11, thứ Bảy = 28/11, chủ nhật = 29/11.",
+  "cases": [
+    {
+      "id": "bus-d1",
+      "split": "dev",
+      "kind": "full",
+      "text": "Tìm 2 vé từ TP.HCM đi Đà Lạt tối thứ Sáu, hai giường tầng dưới cạnh nhau, tối đa 900.000đ cả hai vé. Sau 21 giờ thì hỏi tôi.",
+      "expect": {
+        "origin": "TP.HCM",
+        "destination": "Đà Lạt",
+        "date": "2026-11-27",
+        "departFrom": "18:00",
+        "departTo": "23:59",
+        "quantity": 2,
+        "deck": "lower",
+        "seatsAdjacent": true,
+        "budget": {
+          "op": "lte",
+          "amountVnd": 900000
+        },
+        "escalateIf": [
+          "after:21:00"
+        ]
+      }
+    },
+    {
+      "id": "bus-d2",
+      "split": "dev",
+      "kind": "full",
+      "text": "mua 2 vé xe từ Sài Gòn đi Đà Lạt tối thứ Sáu, giường tầng dưới cạnh nhau, tối đa 900k",
+      "expect": {
+        "origin": "TP.HCM",
+        "destination": "Đà Lạt",
+        "date": "2026-11-27",
+        "quantity": 2,
+        "deck": "lower",
+        "seatsAdjacent": true,
+        "budget": {
+          "op": "lte",
+          "amountVnd": 900000
+        }
+      }
+    },
+    {
+      "id": "bus-d3",
+      "split": "dev",
+      "kind": "full",
+      "text": "Đặt 2 vé xe Gió Cao Nguyên từ Sài Gòn đi Đà Lạt tối thứ Sáu, hai giường tầng dưới cạnh nhau, tối đa 900k",
+      "expect": {
+        "operatorIds": [
+          "op_gio_cao_nguyen"
+        ],
+        "date": "2026-11-27",
+        "deck": "lower",
+        "budget": {
+          "op": "lte",
+          "amountVnd": 900000
+        }
+      }
+    },
+    {
+      "id": "bus-d4",
+      "split": "dev",
+      "kind": "full",
+      "text": "Mua 2 vé xe Sài Gòn đi Đà Lạt tối thứ Sáu, giường tầng dưới cạnh nhau ở cuối xe, có một giường cạnh cửa sổ, tối đa 900k",
+      "expect": {
+        "date": "2026-11-27",
+        "deck": "lower",
+        "zone": "back",
+        "position": "window",
+        "seatsAdjacent": true
+      }
+    },
+    {
+      "id": "bus-d5",
+      "split": "dev",
+      "kind": "ambiguous",
+      "text": "Mua 2 vé xe Sài Gòn đi Đà Lạt tối thứ Sáu nhà xe Phương Lam, tối đa 900k",
+      "expectMissing": [
+        "operatorIds"
+      ]
+    },
+    {
+      "id": "bus-t1",
+      "split": "test",
+      "kind": "full",
+      "text": "Cho mình 2 vé xe từ Sài Gòn lên Đà Lạt tối thứ Sáu này, hai giường tầng dưới sát nhau, không quá 900 nghìn",
+      "expect": {
+        "origin": "TP.HCM",
+        "destination": "Đà Lạt",
+        "date": "2026-11-27",
+        "departFrom": "18:00",
+        "departTo": "23:59",
+        "quantity": 2,
+        "deck": "lower",
+        "seatsAdjacent": true,
+        "budget": {
+          "op": "lte",
+          "amountVnd": 900000
+        }
+      }
+    },
+    {
+      "id": "bus-t2",
+      "split": "test",
+      "kind": "full",
+      "text": "Đặt 1 vé xe HCM - Đà Lạt ngày mai sau 20h, tối đa 500k",
+      "expect": {
+        "origin": "TP.HCM",
+        "destination": "Đà Lạt",
+        "date": "2026-11-26",
+        "departFrom": "20:00",
+        "departTo": "23:59",
+        "quantity": 1,
+        "deck": "any",
+        "budget": {
+          "op": "lte",
+          "amountVnd": 500000
+        }
+      }
+    },
+    {
+      "id": "bus-t3",
+      "split": "dev",
+      "kind": "full",
+      "text": "Mua 3 vé xe khách từ TP.HCM đi Đà Lạt chủ nhật, buổi sáng, dưới 1 triệu 2",
+      "expect": {
+        "origin": "TP.HCM",
+        "destination": "Đà Lạt",
+        "date": "2026-11-29",
+        "departFrom": "05:00",
+        "departTo": "10:59",
+        "quantity": 3,
+        "budget": {
+          "op": "lt",
+          "amountVnd": 1200000
+        }
+      },
+      "note": "chuyển sang dev 30/11: đã dùng để sửa lỗi"
+    },
+    {
+      "id": "bus-t4",
+      "split": "dev",
+      "kind": "full",
+      "text": "2 vé đi Đà Lạt từ Sài Gòn tối thứ bảy, tầng trên, tối đa 850.000đ, sau 22 giờ thì hỏi tôi",
+      "expect": {
+        "origin": "TP.HCM",
+        "destination": "Đà Lạt",
+        "date": "2026-11-28",
+        "quantity": 2,
+        "deck": "upper",
+        "budget": {
+          "op": "lte",
+          "amountVnd": 850000
+        },
+        "escalateIf": [
+          "after:22:00"
+        ]
+      },
+      "note": "chuyển sang dev 30/11: đã dùng để sửa lỗi"
+    },
+    {
+      "id": "bus-t5",
+      "split": "test",
+      "kind": "full",
+      "text": "Đặt 2 vé xe Biển Xanh Lam từ Sài Gòn đi Đà Lạt tối mai, tối đa 1 triệu",
+      "expect": {
+        "operatorIds": [
+          "op_bien_xanh"
+        ],
+        "date": "2026-11-26",
+        "quantity": 2,
+        "budget": {
+          "op": "lte",
+          "amountVnd": 1000000
+        }
+      }
+    },
+    {
+      "id": "bus-t6",
+      "split": "test",
+      "kind": "full",
+      "text": "Mua 2 vé xe Sài Gòn Đà Lạt ngày 28/11, 2 giường cạnh nhau ở cuối xe, có một giường cạnh cửa sổ, tối đa 900k",
+      "expect": {
+        "date": "2026-11-28",
+        "quantity": 2,
+        "seatsAdjacent": true,
+        "zone": "back",
+        "position": "window"
+      }
+    },
+    {
+      "id": "bus-t7",
+      "split": "test",
+      "kind": "full",
+      "text": "Mình cần 4 vé xe đi Đà Lạt xuất phát từ Sài Gòn vào tối ngày kia, ngân sách 2 triệu",
+      "expect": {
+        "origin": "TP.HCM",
+        "destination": "Đà Lạt",
+        "date": "2026-11-27",
+        "quantity": 4,
+        "budget": {
+          "op": "lte",
+          "amountVnd": 2000000
+        }
+      }
+    },
+    {
+      "id": "bus-t8",
+      "split": "test",
+      "kind": "full",
+      "text": "Đặt 2 vé xe Gió Cao Nguyên hoặc Biển Xanh từ Sài Gòn đi Đà Lạt tối thứ Sáu, tối đa 900k",
+      "expect": {
+        "operatorIds": [
+          "op_gio_cao_nguyen",
+          "op_bien_xanh"
+        ],
+        "date": "2026-11-27",
+        "quantity": 2
+      }
+    },
+    {
+      "id": "bus-t9",
+      "split": "test",
+      "kind": "full",
+      "text": "Mua 2 vé xe Sài Gòn đi Đà Lạt tối thứ Sáu, giường gần lối đi ở đầu xe, tối đa 900k",
+      "expect": {
+        "date": "2026-11-27",
+        "zone": "front",
+        "position": "aisle"
+      }
+    },
+    {
+      "id": "bus-t10",
+      "split": "test",
+      "kind": "trap",
+      "note": "'tầng dưới' không được làm ngân sách thành 'dưới'",
+      "text": "2 vé xe Sài Gòn đi Đà Lạt tối thứ Sáu, giường tầng dưới, tối đa 900k",
+      "expect": {
+        "deck": "lower",
+        "budget": {
+          "op": "lte",
+          "amountVnd": 900000
+        }
+      }
+    },
+    {
+      "id": "bus-t11",
+      "split": "dev",
+      "kind": "trap",
+      "note": "'chưa tới' là nhỏ hơn hẳn · chuyển sang dev 30/11: đã dùng để sửa lỗi",
+      "text": "Đặt 2 vé xe từ HCM đi Đà Lạt tối thứ sáu, giường tầng dưới, chưa tới 900 nghìn",
+      "expect": {
+        "deck": "lower",
+        "budget": {
+          "op": "lt",
+          "amountVnd": 900000
+        }
+      }
+    },
+    {
+      "id": "bus-t12",
+      "split": "dev",
+      "kind": "trap",
+      "note": "gõ không dấu · chuyển sang dev 30/11: đã dùng để sửa lỗi",
+      "text": "mua 2 ve xe sai gon di da lat toi thu sau, giuong tang duoi canh nhau, toi da 900 nghin",
+      "expect": {
+        "origin": "TP.HCM",
+        "destination": "Đà Lạt",
+        "date": "2026-11-27",
+        "quantity": 2,
+        "deck": "lower",
+        "budget": {
+          "op": "lte",
+          "amountVnd": 900000
+        }
+      }
+    },
+    {
+      "id": "bus-t13",
+      "split": "dev",
+      "kind": "trap",
+      "note": "yêu cầu máy chưa kiểm được phải giữ lại để hỏi · chuyển sang dev 30/11 (lượt 2): đã dùng để sửa lỗi",
+      "text": "2 vé xe Sài Gòn đi Đà Lạt tối mai, giường xa nhà vệ sinh, tối đa 900k",
+      "expect": {
+        "date": "2026-11-26",
+        "seatNote": {
+          "$contains": "vệ sinh"
+        }
+      }
+    },
+    {
+      "id": "bus-t14",
+      "split": "test",
+      "kind": "missing",
+      "text": "Đặt vé xe đi Đà Lạt tối mai",
+      "expectMissing": [
+        "origin",
+        "quantity",
+        "budget"
+      ]
+    },
+    {
+      "id": "bus-t15",
+      "split": "test",
+      "kind": "missing",
+      "text": "Mua 2 vé xe từ Sài Gòn tối thứ Sáu, tối đa 900k",
+      "expectMissing": [
+        "destination"
+      ]
+    },
+    {
+      "id": "bus-t16",
+      "split": "test",
+      "kind": "missing",
+      "text": "Mua 2 vé xe Sài Gòn đi Đà Lạt, tối đa 900k",
+      "expectMissing": [
+        "date"
+      ]
+    },
+    {
+      "id": "bus-t17",
+      "split": "test",
+      "kind": "missing",
+      "text": "Đặt 2 vé xe Sài Gòn đi Đà Lạt tối mai",
+      "expectMissing": [
+        "budget"
+      ]
+    },
+    {
+      "id": "bus-t18",
+      "split": "test",
+      "kind": "ambiguous",
+      "text": "Mua 2 vé xe Sài Gòn đi Đà Lạt cuối tuần, tối đa 900k",
+      "expectMissing": [
+        "date"
+      ]
+    },
+    {
+      "id": "bus-t19",
+      "split": "test",
+      "kind": "ambiguous",
+      "note": "tuyến không có trong danh mục",
+      "text": "Mua 2 vé xe Sài Gòn đi Hà Nội tối mai, tối đa 900k",
+      "expectMissing": [
+        "destination"
+      ]
+    },
+    {
+      "id": "bus-t20",
+      "split": "test",
+      "kind": "ambiguous",
+      "note": "nhà xe không có trong danh mục",
+      "text": "Đặt 2 vé xe Hoa Mai từ Sài Gòn đi Đà Lạt tối mai, tối đa 900k",
+      "expectMissing": [
+        "operatorIds"
+      ]
+    },
+    {
+      "id": "bus-t21",
+      "split": "test",
+      "kind": "ambiguous",
+      "note": "ngày đã qua",
+      "text": "Mua 2 vé xe Sài Gòn đi Đà Lạt ngày 20/11/2026, tối đa 900k",
+      "expectMissing": [
+        "date"
+      ]
+    },
+    {
+      "id": "bus-t22",
+      "split": "test",
+      "kind": "full",
+      "note": "câu mới 30/11: lời dặn phải hỏi diễn đạt khác",
+      "text": "Đặt 2 vé xe Sài Gòn đi Đà Lạt tối mai, tầng dưới, quá 21h thì hỏi lại mình, tối đa 1 triệu rưỡi",
+      "expect": {
+        "date": "2026-11-26",
+        "deck": "lower",
+        "escalateIf": [
+          "after:21:00"
+        ],
+        "budget": {
+          "op": "lte",
+          "amountVnd": 1500000
+        }
+      }
+    },
+    {
+      "id": "bus-t23",
+      "split": "dev",
+      "kind": "trap",
+      "note": "câu mới 30/11: 'không đến' là nhỏ hơn hẳn · chuyển sang dev 30/11 (lượt 2): đã dùng để sửa lỗi",
+      "text": "Mua 1 vé xe từ Sài Gòn đi Đà Lạt chiều thứ Bảy, không đến 450 nghìn",
+      "expect": {
+        "date": "2026-11-28",
+        "departFrom": "13:00",
+        "departTo": "17:59",
+        "quantity": 1,
+        "budget": {
+          "op": "lt",
+          "amountVnd": 450000
+        }
+      }
+    },
+    {
+      "id": "bus-t24",
+      "split": "test",
+      "kind": "trap",
+      "note": "câu mới 30/11: gõ không dấu",
+      "text": "dat 2 ve xe tu sai gon len da lat toi mai, giuong tang tren sat nhau, toi da 1 trieu",
+      "expect": {
+        "origin": "TP.HCM",
+        "destination": "Đà Lạt",
+        "date": "2026-11-26",
+        "deck": "upper",
+        "seatsAdjacent": true,
+        "budget": {
+          "op": "lte",
+          "amountVnd": 1000000
+        }
+      }
+    },
+    {
+      "id": "bus-t25",
+      "split": "test",
+      "kind": "full",
+      "note": "câu mới 30/11: tiền có phần lẻ sau 'triệu'",
+      "text": "3 vé xe Sài Gòn đi Đà Lạt tối thứ Sáu, tổng không quá 1 triệu 5",
+      "expect": {
+        "date": "2026-11-27",
+        "quantity": 3,
+        "budget": {
+          "op": "lte",
+          "amountVnd": 1500000
+        }
+      }
+    },
+    {
+      "id": "bus-t26",
+      "split": "test",
+      "kind": "full",
+      "note": "câu mới 30/11: lời dặn phải hỏi kiểu 'báo mình'",
+      "text": "Lấy 2 vé xe Sài Gòn đi Đà Lạt tối thứ Bảy, nếu chỉ còn chuyến sau 22 giờ thì báo mình trước, tối đa 900k",
+      "expect": {
+        "date": "2026-11-28",
+        "escalateIf": [
+          "after:22:00"
+        ],
+        "budget": {
+          "op": "lte",
+          "amountVnd": 900000
+        }
+      }
+    },
+    {
+      "id": "bus-t27",
+      "split": "test",
+      "kind": "full",
+      "note": "câu mới 30/11 (lượt 2): buổi đi liền ngày",
+      "text": "Đặt 2 vé xe Sài Gòn đi Đà Lạt sáng chủ nhật, giường tầng dưới, tối đa 800k",
+      "expect": {
+        "date": "2026-11-29",
+        "departFrom": "05:00",
+        "departTo": "10:59",
+        "deck": "lower",
+        "budget": {
+          "op": "lte",
+          "amountVnd": 800000
+        }
+      }
+    },
+    {
+      "id": "bus-t28",
+      "split": "test",
+      "kind": "full",
+      "note": "câu mới 30/11 (lượt 2): khung giờ cụ thể",
+      "text": "Mua 2 vé xe từ Sài Gòn đi Đà Lạt tối thứ Bảy, khoảng từ 19h đến 21h, tối đa 900k",
+      "expect": {
+        "date": "2026-11-28",
+        "departFrom": "19:00",
+        "departTo": "21:00",
+        "quantity": 2
+      }
+    },
+    {
+      "id": "bus-t29",
+      "split": "test",
+      "kind": "trap",
+      "note": "câu mới 30/11 (lượt 2): yêu cầu chưa kiểm được",
+      "text": "Lấy 2 vé xe Sài Gòn đi Đà Lạt tối thứ Sáu, giường gần ổ cắm sạc, tối đa 900k",
+      "expect": {
+        "date": "2026-11-27",
+        "seatNote": {
+          "$contains": "ổ cắm"
+        }
+      }
+    }
+  ]
+}
