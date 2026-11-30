@@ -6,6 +6,7 @@ import { formatVnd } from "@/core/normalize";
 import {
   type Room, type Seat, type Show, LANGUAGE_LABEL, cinemaById, isAdjacentGroup, movieById, resolveCinema, resolveMovie,
   roomById, seatLabel, seatOf, showLabel, shows,
+  ZONE_LABEL, FORMAT_LABEL, zoneOf, salesClosed, salesClosedReason,
 } from "./data";
 
 export type MovieConditions = z.infer<typeof MovieCond>;
@@ -69,22 +70,45 @@ export function showMismatches(c: MovieConditions, show: Show): Mismatch[] {
       reason: `Suất ${show.startAt} là bản ${LANGUAGE_LABEL[show.language].toLowerCase()}, giấy ủy quyền yêu cầu bản `
         + `${LANGUAGE_LABEL[c.language].toLowerCase()}.` });
   }
+  const format = c.format ?? "any";
+  if (format !== "any" && show.format !== format) {
+    out.push({ rule: "M14", field: "format", expected: FORMAT_LABEL[format], actual: FORMAT_LABEL[show.format],
+      reason: `Suất ${show.startAt} là bản ${show.format}, giấy ủy quyền yêu cầu bản ${format}.` });
+  }
   return out;
 }
 
 /** Ghế cạnh nhau (cùng hàng, không qua lối đi). */
-export function seatMismatches(c: MovieConditions, room: Room, seats: Seat[]): Mismatch[] {
-  if (!c.seatsAdjacent || seats.length < 2 || isAdjacentGroup(room, seats.map((s) => s.code))) return [];
-  return [{ rule: "M9", field: "seats.adjacent", expected: "các ghế cạnh nhau (cùng hàng, không cách lối đi)",
-    actual: seats.map(seatLabel).join(", "), reason: `Ghế ${seats.map((s) => s.code).join(", ")} không nằm cạnh nhau trong phòng chiếu.` }];
+/** M17: suất đã bắt đầu chiếu hoặc đã ngừng bán. */
+export function startedMismatch(show: Show, date: string, now: Date): Mismatch {
+  return { rule: "M17", field: "startAt", expected: "suất chưa bắt đầu chiếu", actual: `${show.startAt} ngày ${date}`,
+    reason: salesClosedReason(show, date, now) };
+}
+
+export function seatMismatches(c: Pick<MovieConditions, "seatsAdjacent" | "zone">, room: Room, seats: Seat[]): Mismatch[] {
+  const out: Mismatch[] = [];
+  if (c.seatsAdjacent && seats.length >= 2 && !isAdjacentGroup(room, seats.map((s) => s.code))) {
+    out.push({ rule: "M9", field: "seats.adjacent", expected: "các ghế cạnh nhau (cùng hàng, không cách lối đi)",
+      actual: seats.map(seatLabel).join(", "), reason: `Ghế ${seats.map((s) => s.code).join(", ")} không nằm cạnh nhau trong phòng chiếu.` });
+  }
+  // M15: khu vực trong phòng chiếu (hàng đầu / giữa / cuối) áp cho mọi ghế
+  const zone = c.zone ?? "any";
+  const wrong = zone === "any" ? [] : seats.filter((s) => zoneOf(s) !== zone);
+  if (wrong.length) {
+    out.push({ rule: "M15", field: "seats.zone", expected: `mọi ghế ở ${ZONE_LABEL[zone]}`,
+      actual: seats.map((s) => `${s.code} (${ZONE_LABEL[zoneOf(s)]})`).join(", "),
+      reason: `Ghế ${wrong.map((s) => s.code).join(", ")} ở ${ZONE_LABEL[zoneOf(wrong[0])]}, giấy ủy quyền yêu cầu ${ZONE_LABEL[zone]}.` });
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- Chọn ghế
 
 /** Các nhóm `quantity` ghế còn trống, ưu tiên cạnh nhau nếu được yêu cầu; theo hàng rồi số ghế. */
-export function seatGroups(c: Pick<MovieConditions, "quantity" | "seatsAdjacent">, show: Show, taken: Set<string>): Seat[][] {
+export function seatGroups(c: Pick<MovieConditions, "quantity" | "seatsAdjacent" | "zone">, show: Show, taken: Set<string>): Seat[][] {
   const room = roomById(show.roomId)!;
-  const free = room.seats.filter((s) => !taken.has(s.code));
+  const zone = c.zone ?? "any";
+  const free = room.seats.filter((s) => !taken.has(s.code) && (zone === "any" || zoneOf(s) === zone));
   const order = (a: Seat, b: Seat) => a.row.localeCompare(b.row) || a.number - b.number;
   if (!c.seatsAdjacent || c.quantity < 2) return free.length >= c.quantity ? [free.slice().sort(order).slice(0, c.quantity)] : [];
   const lanes = new Map<string, Seat[]>();
@@ -157,7 +181,7 @@ export function checkSeatChoice(c: MovieConditions, show: Show, taken: Set<strin
     seats.push(s);
   }
   const bad = seatMismatches(c, room, seats);
-  if (bad.length) return { error: `${bad[0].reason} Bạn đã dặn ghế phải cạnh nhau.` };
+  if (bad.length) return { error: `${bad[0].reason}${bad[0].rule === "M9" ? " Bạn đã dặn ghế phải cạnh nhau." : ""}` };
   const total = seats.length * show.priceVnd;
   const b = c.budget;
   if (!(b.op === "lte" ? total <= b.amountVnd : total < b.amountVnd)) {
@@ -170,12 +194,14 @@ export function checkSeatChoice(c: MovieConditions, show: Show, taken: Set<strin
  * Lọc danh mục suất chiếu theo giấy ủy quyền.
  * `booked`: ghế đã đặt trong phiên theo từng suất (đọc từ seat_bookings ở api.ts).
  */
-export function searchMovie(c: MovieConditions, booked: Record<string, string[]> = {}): MovieSearch {
+export function searchMovie(c: MovieConditions, booked: Record<string, string[]> = {}, now: Date = new Date()): MovieSearch {
   const res: MovieSearch = { options: [], escalated: [], excluded: [] };
   for (const show of shows) {
     const reasons = showMismatches(c, show);
     // Khác phim hoặc ngoài phạm vi rạp thì không liên quan, không liệt kê là "bị loại".
     if (reasons.some((r) => r.rule === "M2" || r.rule === "M3")) continue;
+    // M17: suất đã bắt đầu chiếu (suất lặp hằng ngày nên ngày hôm nay / đã qua phải so với giờ hiện tại)
+    if (salesClosed(c.date, show.startAt, now)) reasons.push(startedMismatch(show, c.date, now));
     const label = showLabel(show);
 
     const taken = new Set([...show.sold, ...(booked[show.id] ?? [])]);

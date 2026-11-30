@@ -26,14 +26,46 @@ export const cityById = (id: string) => cities.find((c) => c.id === id);
 
 // ---------------------------------------------------------------- Nhà xe
 
-export type Operator = { id: string; name: string; payeeId: string };
+export type Operator = { id: string; name: string; aliases: string[]; payeeId: string };
 
 export const operators: Operator[] = [
-  { id: "op_gio_cao_nguyen", name: "Nhà xe Gió Cao Nguyên (hư cấu)", payeeId: "payee_bus_gio_cao_nguyen" },
-  { id: "op_bien_xanh", name: "Nhà xe Biển Xanh Lam (hư cấu)", payeeId: "payee_bus_bien_xanh" },
+  { id: "op_gio_cao_nguyen", name: "Nhà xe Gió Cao Nguyên (hư cấu)", aliases: ["giócaonguyên", "giocaonguyen", "caonguyên"],
+    payeeId: "payee_bus_gio_cao_nguyen" },
+  { id: "op_bien_xanh", name: "Nhà xe Biển Xanh Lam (hư cấu)", aliases: ["biểnxanhlam", "biểnxanh", "bienxanhlam", "bienxanh"],
+    payeeId: "payee_bus_bien_xanh" },
 ];
 
 export const operatorById = (id: string) => operators.find((o) => o.id === id);
+
+const foldName = (s: string) => foldCity(s.replace(/\(hư cấu\)/g, "").replace(/^\s*(nhà xe|xe)\s+/i, ""));
+
+/** "xe Gió Cao Nguyên", "Biển Xanh", "op_bien_xanh" -> nhà xe; không nhận ra thì undefined. */
+export function resolveOperator(text: string | null | undefined): Operator | undefined {
+  if (!text) return undefined;
+  const f = foldName(text);
+  return operators.find((o) => o.id === text.trim() || foldName(o.name) === f || o.aliases.includes(f));
+}
+
+/** "nhà xe nào cũng được", "xe nào cũng được" -> mọi nhà xe (operatorIds = null). */
+export function meansAnyOperator(text: string | null | undefined): boolean {
+  return !!text && /(nhà xe|xe) nào cũng|mọi nhà xe|bất kỳ nhà xe/.test(text.normalize("NFC").toLowerCase());
+}
+
+/**
+ * Tách cụm nhà xe người dùng nói thành danh sách nhà xe. "Gió Cao Nguyên hoặc Biển Xanh" -> hai nhà xe.
+ * unknown: các cụm không có trong danh mục (phải hỏi lại, không bỏ qua).
+ */
+export function resolveOperators(text: string): { ids: string[]; unknown: string[] } {
+  // Không dùng \b: \b của JS chỉ hiểu chữ ASCII nên hỏng với "và", "hoặc".
+  const parts = text.split(/\s*[,;/]\s*|\s+(?:hoặc|hay|và)\s+/u).map((x) => x.trim()).filter(Boolean);
+  const ids: string[] = [];
+  const unknown: string[] = [];
+  for (const p of parts) {
+    const op = resolveOperator(p);
+    if (op) { if (!ids.includes(op.id)) ids.push(op.id); } else unknown.push(p);
+  }
+  return { ids, unknown };
+}
 
 /** Danh bạ người nhận đã xác minh (hư cấu), suy ra từ danh sách nhà xe. */
 export const verifiedPayees: VerifiedPayee[] = operators.map((o) => ({ id: o.payeeId, name: o.name, services: ["bus"] }));
@@ -150,6 +182,29 @@ export const trips: Trip[] = [
 
 export const tripById = (id: string) => trips.find((t) => t.id === id);
 
+// ---------------------------------------------------------------- Giờ bán vé
+
+/** Nhà xe ngừng bán vé trước giờ chạy (phút). Chuyến lặp hằng ngày nên phải chặn chuyến của ngày đã qua hoặc sắp chạy. */
+export const SALES_CUTOFF_MIN = 30;
+
+/** Thời điểm xe chạy của một chuyến trong một ngày, theo giờ Việt Nam (UTC+7, không đổi giờ theo mùa). */
+export function departureTime(date: string, departAt: string): Date {
+  return new Date(`${date}T${departAt}:00+07:00`);
+}
+
+/** Đã qua giờ ngừng bán chưa (giờ chạy trừ SALES_CUTOFF_MIN). */
+export function salesClosed(date: string, departAt: string, now: Date): boolean {
+  return now.getTime() > departureTime(date, departAt).getTime() - SALES_CUTOFF_MIN * 60_000;
+}
+
+/** Lý do tiếng Việt khi chuyến đã ngừng bán: đã khởi hành, hay sắp chạy (trong vòng SALES_CUTOFF_MIN phút). */
+export function salesClosedReason(date: string, departAt: string, now: Date): string {
+  const day = `${date.slice(8, 10)}/${date.slice(5, 7)}`;
+  return now.getTime() >= departureTime(date, departAt).getTime()
+    ? `Chuyến ${departAt} ngày ${day} đã khởi hành.`
+    : `Chuyến ${departAt} ngày ${day} đã ngừng bán vé (nhà xe đóng bán trước giờ chạy ${SALES_CUTOFF_MIN} phút).`;
+}
+
 /** Mã dùng trong seat_bookings.show_id: một chuyến của một ngày. */
 export const showIdOf = (tripId: string, date: string) => `${tripId}@${date}`;
 
@@ -166,6 +221,35 @@ export function arrivalLabel(trip: Trip): string {
 /** "Nhà xe Gió Cao Nguyên (hư cấu) · 19:30 TP.HCM -> Đà Lạt" */
 export function tripLabel(trip: Trip): string {
   return `${operatorById(trip.operatorId)?.name ?? trip.operatorId} · ${trip.departAt} ${cityById(trip.origin)?.name} → ${cityById(trip.destination)?.name}`;
+}
+
+// ---------------------------------------------------------------- Vị trí giường
+
+export type Zone = "front" | "middle" | "back";
+export const ZONE_LABEL: Record<Zone | "any", string> = { front: "đầu xe", middle: "giữa xe", back: "cuối xe", any: "chỗ nào cũng được" };
+
+/** Hàng 1–2 đầu xe, 3–4 giữa xe, 5–6 cuối xe. */
+export function zoneOf(seat: Seat): Zone {
+  return seat.row <= 2 ? "front" : seat.row <= 4 ? "middle" : "back";
+}
+
+export type Position = "window" | "aisle";
+export const POSITION_LABEL: Record<Position | "any", string> = { window: "cạnh cửa sổ", aisle: "cạnh lối đi", any: "sao cũng được" };
+
+/** Số giường mỗi phía lối đi của sơ đồ (vd 2|1 -> trái 2, phải 1). */
+function sideWidth(layout: Layout, side: Side): number {
+  return Math.max(0, ...layout.seats.filter((s) => s.side === side && s.row === 1 && s.deck === "lower").map((s) => s.col));
+}
+
+/**
+ * Giường cạnh cửa sổ: sát thành xe (bên trái cột 1, bên phải cột ngoài cùng). Cạnh lối đi: sát lối đi.
+ * Phía chỉ có một giường thì giường đó vừa cạnh cửa sổ vừa cạnh lối đi.
+ */
+export function positionsOf(layout: Layout, seat: Seat): Position[] {
+  const w = sideWidth(layout, seat.side);
+  const window = seat.side === "left" ? seat.col === 1 : seat.col === w;
+  const aisle = seat.side === "left" ? seat.col === w : seat.col === 1;
+  return [...(window ? ["window" as const] : []), ...(aisle ? ["aisle" as const] : [])];
 }
 
 /** "A04 (tầng dưới, hàng 2, bên trái)" */

@@ -6,9 +6,11 @@ import { seatBookings, type OrderRow } from "@/db/schema";
 import type { LiveHooks, Rule, Violation } from "@/core/verify";
 import { formatVnd } from "@/core/normalize";
 import {
-  type Layout, type Seat, type Trip, layoutById, operatorById, operators, seatLabel, seatOf, showIdOf, tripById,
+  type Layout, type Seat, type Trip, layoutById, salesClosed, operatorById, operators, seatLabel, seatOf, showIdOf, tripById,
 } from "./data";
-import { type BusConditions, type Mismatch, escalateHits, seatMismatches, tripMismatches, unknownEscalates } from "./search";
+import {
+  type BusConditions, type Mismatch, departedMismatch, escalateHits, seatMismatches, tripMismatches, unknownEscalates,
+} from "./search";
 
 /** Phần details của đơn xe (do buildOrder dựng; bảng nhà cung cấp có thể sửa). */
 export type BusOrderDetails = {
@@ -96,6 +98,12 @@ export const busRules: Rule[] = [
     return block({ rule: "B3", field: "date", expected: s.c.date, actual: s.d.date!,
       reason: `Vé trên đơn đi ngày ${s.d.date}, giấy ủy quyền là ngày ${s.c.date}.` });
   },
+  // B16: chuyến đã khởi hành hoặc đã ngừng bán (so với lúc kiểm tra; pay() chạy lại ngay trước khi trừ tiền)
+  (ctx) => {
+    const s = scope(ctx);
+    if (!s || !salesClosed(s.d.date!, s.trip.departAt, ctx.now)) return null;
+    return block(departedMismatch(s.d.date!, s.trip.departAt, ctx.now));
+  },
   // B6: đúng số vé
   (ctx) => {
     const s = scope(ctx);
@@ -106,6 +114,9 @@ export const busRules: Rule[] = [
   // B7 đúng tầng (XE-01), B8 giường cạnh nhau theo danh mục cặp kề nhau (không theo mã liên tiếp)
   seatRule("B7"),
   seatRule("B8"),
+  // B13 khu vực đầu/giữa/cuối xe, B14 cạnh cửa sổ/lối đi (đặc tả 4.1: "vị trí nếu người dùng có dặn")
+  seatRule("B13"),
+  seatRule("B14"),
   // B9: mỗi giường đúng một dòng vé, đúng giá danh mục; ngoài phí (C4 xử lý) không có món nào khác
   (ctx) => {
     const s = scope(ctx);
@@ -146,6 +157,13 @@ export const busRules: Rule[] = [
     if (unknown.length === 0) return null;
     return { rule: "B12", level: "CLARIFY", field: "escalateIf", expected: "điều kiện máy kiểm được", actual: unknown.join("; "),
       reason: `Không tự kiểm được điều kiện "${unknown.join("; ")}". Hãy sửa yêu cầu hoặc xác nhận lại với người dùng.` };
+  },
+  // B15: yêu cầu vị trí máy không tự kiểm được (vd "gần nhà vệ sinh") -> CẦN LÀM RÕ, không bỏ qua âm thầm (đặc tả mục 3)
+  (ctx) => {
+    const c = cond(ctx);
+    if (!c?.seatNote) return null;
+    return { rule: "B15", level: "CLARIFY", field: "seatNote", expected: "yêu cầu vị trí máy kiểm được", actual: c.seatNote,
+      reason: `Không tự kiểm được yêu cầu vị trí "${c.seatNote}". Hãy bỏ hoặc sửa yêu cầu này trên giấy ủy quyền rồi xác nhận lại.` };
   },
 ];
 

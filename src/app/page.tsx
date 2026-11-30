@@ -33,6 +33,7 @@ function catalog(): Catalog {
       label: `${contactName(s.contactId)}: ${mobileData.findCarrier(s.carrierId)?.name ?? s.carrierId}, số ${mobileData.maskMsisdn(s.msisdn)}`,
     })),
     cities: busData.cities.map((c) => ({ id: c.name, label: c.name })),
+    operators: busData.operators.map((o) => ({ id: o.id, label: o.name })),
     movies: movieData.movies.map((m) => ({ id: m.id, label: m.name })),
     cinemas: movieData.cinemas.map((c) => ({ id: c.id, label: c.name })),
     presets: { bus: BUS_PRESETS, movie: MOVIE_PRESETS, electricity: UTILITY_PRESETS, water: UTILITY_PRESETS, mobile_data: DATA_PRESETS },

@@ -2,7 +2,7 @@
 import type { Service } from "./mandate";
 import { findContactByAlias, subscribersOf, findCarrier, maskMsisdn } from "@/services/mobile/data";
 import { places, resolvePlace } from "@/services/utility/data";
-import { cities, resolveCity } from "@/services/bus/data";
+import { cities, meansAnyOperator, operators, resolveCity, resolveOperators } from "@/services/bus/data";
 import { cinemas, meansAnyCinema, movies, resolveCinema, resolveMovie } from "@/services/movie/data";
 
 export const VN_TZ = "Asia/Ho_Chi_Minh";
@@ -169,6 +169,38 @@ export function parseEscalate(text: string | null | undefined): string[] {
   return [text.trim()];
 }
 
+// ---------------------------------------------------------------- Vị trí ghế / giường
+
+const ZONE_WORDS: { zone: "front" | "middle" | "back"; bus: RegExp; movie: RegExp }[] = [
+  { zone: "front", bus: /đầu xe|phía trước|hàng đầu|gần tài xế|gần cửa lên/, movie: /hàng đầu|hàng trước|phía trước|gần màn hình/ },
+  { zone: "middle", bus: /giữa xe|khoảng giữa/, movie: /hàng giữa|giữa rạp|giữa phòng|chính giữa|trung tâm/ },
+  { zone: "back", bus: /cuối xe|phía sau|hàng cuối|đuôi xe/, movie: /hàng cuối|hàng sau|phía sau|cuối rạp|cuối phòng/ },
+];
+
+/** Lời dặn vị trí máy chưa kiểm được: giữ nguyên để giấy ủy quyền hỏi lại thay vì bỏ qua. */
+const UNSUPPORTED_SEAT = /(gần|xa|cạnh|tránh)\s+(nhà vệ sinh|wc|toilet|cửa thoát hiểm|lối thoát|loa|máy lạnh|điều hòa|cầu thang|ổ cắm)|ghế đôi|sweetbox|vip|góc|cửa thoát|ổ cắm|sạc/;
+
+/**
+ * Đọc lời dặn vị trí trong seat_text: khu vực (đầu / giữa / cuối), với xe thêm cạnh cửa sổ / cạnh lối đi.
+ * Cụm vị trí máy không kiểm được thì đưa vào seatNote (thẻ ủy quyền và bộ kiểm tra sẽ hỏi lại).
+ */
+export function parseSeatPrefs(text: string | null | undefined, service: "bus" | "movie"): {
+  zone?: "front" | "middle" | "back"; position?: "window" | "aisle"; seatNote?: string;
+} {
+  const s = (text ?? "").normalize("NFC").toLowerCase();
+  if (!s) return {};
+  const out: ReturnType<typeof parseSeatPrefs> = {};
+  const zone = ZONE_WORDS.find((z) => (service === "bus" ? z.bus : z.movie).test(s));
+  if (zone) out.zone = zone.zone;
+  if (service === "bus") {
+    if (/cửa sổ/.test(s)) out.position = "window";
+    else if (/(cạnh|gần|sát) lối đi/.test(s)) out.position = "aisle";
+  }
+  const unsupported = s.match(UNSUPPORTED_SEAT) ?? (service === "movie" && s.match(/(cạnh|gần|sát) lối đi|cửa sổ/));
+  if (unsupported) out.seatNote = unsupported[0];
+  return out;
+}
+
 // ---------------------------------------------------------------- Kỳ hóa đơn
 
 /** "tháng 10/2026", "10/2026", "tháng 10 năm 2026", "tháng trước", "tháng này" -> "2026-10" */
@@ -210,6 +242,7 @@ export type ParsedRaw = {
   quantity?: number | null;
   budget_text?: string | null; budget_vnd_guess?: number | null;
   seat_text?: string | null; movie_text?: string | null; cinema_text?: string | null;
+  operator_text?: string | null; format_text?: string | null;
   language_text?: string | null; combo_text?: string | null;
   place_alias?: string | null; period_text?: string | null;
   contact_alias?: string | null; data_text?: string | null; renew_text?: string | null;
@@ -246,14 +279,19 @@ export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date; text?: string 
   }
   c.escalateIf = parseEscalate(raw.escalate_text);
 
-  const dateAndTime = (fromKey: string, toKey: string) => {
+  const dateAndTime = (fromKey: string, toKey: string, opts: { rejectPast?: boolean } = {}) => {
     // LLM đôi khi chép "tối thứ Bảy" vào time_text và để date_text null: thử lấy ngày từ time_text.
     let d = resolveDate(raw.date_text, ctx.now);
     if (!d.date && !raw.date_text && raw.time_text) {
       const fromTime = resolveDate(raw.time_text, ctx.now);
       if (fromTime.date) d = fromTime;
     }
-    if (d.date) c.date = d.date; else missing.push("date");
+    // Ngày đã qua (vd "25/11/2026" khi hôm nay là 30/11): không nhận, hỏi lại ngày thay vì để bước tìm bán vé ngày cũ.
+    if (d.date && opts.rejectPast && d.date < todayVN(ctx.now)) {
+      missing.push("date");
+      choices.date = [{ id: todayVN(ctx.now), label: `Hôm nay (${todayVN(ctx.now).split("-").reverse().join("/")})` }];
+    } else if (d.date) c.date = d.date;
+    else missing.push("date");
     const t = parseTimeRange(raw.time_text ?? raw.date_text);
     if (t) { c[fromKey] = t.from; c[toKey] = t.to; if (t.assumed) assumptions.push(fromKey, toKey); }
     else { c[fromKey] = "00:00"; c[toKey] = "23:59"; assumptions.push(fromKey, toKey); }
@@ -274,11 +312,21 @@ export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date; text?: string 
           choices[key] = cities.map((x) => ({ id: x.name, label: x.name }));
         }
       }
-      dateAndTime("departFrom", "departTo");
+      dateAndTime("departFrom", "departTo", { rejectPast: true });
       if (raw.quantity) c.quantity = raw.quantity; else missing.push("quantity");
       c.seatsAdjacent = /cạnh nhau|liền nhau|kề nhau|sát nhau/.test(seatText);
       c.deck = /tầng dưới/.test(seatText) ? "lower" : /tầng trên/.test(seatText) ? "upper" : "any";
+      // Nhà xe đã dặn (đặc tả 4.1). Không nói = mọi nhà xe. Có tên lạ thì hỏi lại kèm danh sách, không bỏ qua âm thầm.
       c.operatorIds = null;
+      if (raw.operator_text && !meansAnyOperator(raw.operator_text)) {
+        const ops = resolveOperators(raw.operator_text);
+        if (ops.ids.length) c.operatorIds = ops.ids;
+        if (ops.unknown.length || !ops.ids.length) {
+          missing.push("operatorIds");
+          choices.operatorIds = operators.map((o) => ({ id: o.id, label: o.name }));
+        }
+      }
+      Object.assign(c, parseSeatPrefs(raw.seat_text, "bus"));
       break;
     }
     case "movie": {
@@ -291,12 +339,15 @@ export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date; text?: string 
       if (cinema) c.cinemaIds = [cinema.id];
       else if (meansAnyCinema(raw.cinema_text)) c.cinemaIds = null;
       else { missing.push("cinemaIds"); choices.cinemaIds = cinemas.map((x) => ({ id: x.id, label: x.name })); }
-      dateAndTime("timeFrom", "timeTo");
+      dateAndTime("timeFrom", "timeTo", { rejectPast: true });
       if (raw.quantity) c.quantity = raw.quantity; else missing.push("quantity");
       const lang = (raw.language_text ?? "").toLowerCase();
       c.language = /phụ đề|vietsub/.test(lang) ? "subtitled" : /lồng tiếng|thuyết minh/.test(lang) ? "dubbed" : "any";
       c.seatsAdjacent = /cạnh nhau|liền nhau|kề nhau|sát nhau/.test(seatText);
       c.noCombo = /không|khỏi|bỏ/.test((raw.combo_text ?? "").toLowerCase());
+      const fmt = (raw.format_text ?? "").toUpperCase();
+      if (/3D|3 D/.test(fmt)) c.format = "3D"; else if (/2D|2 D/.test(fmt)) c.format = "2D";
+      Object.assign(c, parseSeatPrefs(raw.seat_text, "movie"));
       break;
     }
     case "electricity":

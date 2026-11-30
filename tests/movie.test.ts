@@ -1,7 +1,7 @@
 // Vé xem phim: các ca nghiệm thu OK-02, PH-01, PH-02, CH-04 và các quy tắc M0–M13 (phần không cần database).
 import { describe, expect, it } from "vitest";
 import { Conditions } from "@/core/mandate";
-import { normalizeParsed, type ParsedRaw } from "@/core/normalize";
+import { normalizeParsed, parseSeatPrefs, type ParsedRaw } from "@/core/normalize";
 import type { OrderRow } from "@/db/schema";
 import type { Tx } from "@/db";
 import { verify } from "@/core/verify";
@@ -11,13 +11,15 @@ import {
 import { searchMovie } from "@/services/movie/search";
 import { MOVIE_PRESETS, movieApi, orderFor } from "@/services/movie/api";
 import type { MovieOrderDetails } from "@/services/movie/rules";
-import { NOW, mandate, order } from "./fixtures";
+import { BUS_DATE, NOW, mandate, order } from "./fixtures";
 
 type MovieCond = Extract<Conditions, { service: "movie" }>;
 
 // Lệnh mẫu (đặc tả 4.2): "Tìm 2 vé phim Mưa Hè ở rạp Ánh Sao tối thứ Bảy, bản phụ đề, hai ghế cạnh nhau,
 // không combo, tổng tối đa 250.000đ." NOW là thứ Tư 25/11/2026 nên thứ Bảy là 28/11/2026.
-const DATE = "2026-11-28";
+// Ngày chiếu luôn ở tương lai (suất lặp hằng ngày; ví chặn suất đã chiếu - M17). Câu "tối thứ Bảy" tính theo NOW ra 28/11/2026.
+const DATE = BUS_DATE;
+const SAT = "2026-11-28";
 const sample: MovieCond = {
   service: "movie", budget: { op: "lte", amountVnd: 250_000 }, escalateIf: [],
   movieId: "mua_he", cinemaIds: ["anh_sao"], date: DATE, timeFrom: "18:00", timeTo: "23:59", quantity: 2,
@@ -94,10 +96,10 @@ describe("chuẩn hoá lệnh phim", () => {
   it("lệnh mẫu ra điều kiện hợp lệ và tìm được suất OK-02", () => {
     const d = normalizeParsed(raw, { now: NOW });
     expect(d.missing).toEqual([]);
-    expect(d.conditions).toMatchObject({ movieId: "mua_he", cinemaIds: ["anh_sao"], date: DATE, language: "subtitled",
+    expect(d.conditions).toMatchObject({ movieId: "mua_he", cinemaIds: ["anh_sao"], date: SAT, language: "subtitled",
       seatsAdjacent: true, noCombo: true, budget: { op: "lte", amountVnd: 250_000 } });
     const c = Conditions.parse(d.conditions) as MovieCond;
-    expect(searchMovie(c).options.map((o) => o.showId)).toEqual(["as_mh_1900_sub"]);
+    expect(searchMovie(c, {}, NOW).options.map((o) => o.showId)).toEqual(["as_mh_1900_sub"]); // ngày tính theo NOW
   });
 
   it('"rạp nào cũng được" là mọi rạp trong danh mục', () => {
@@ -321,7 +323,7 @@ describe("movieApi (transaction giả, không cần database)", () => {
 describe("kịch bản sửa đơn của bảng nhà cung cấp", () => {
   it("có đủ các kịch bản đã khai báo", () => {
     expect(Object.keys(MOVIE_PRESETS)).toEqual(["dubbed_show", "drop_language", "add_combo", "add_free_combo", "other_pair",
-      "across_aisle", "add_fee", "foreign_payee", "drop_seats"]);
+      "across_aisle", "add_fee", "foreign_payee", "drop_seats", "switch_3d", "back_rows"]);
   });
 
   it("dubbed_show (PH-01): cùng phim, cùng giá, cùng ghế, chỉ đổi phiên bản thì CHẶN", async () => {
@@ -365,4 +367,114 @@ describe("kịch bản sửa đơn của bảng nhà cung cấp", () => {
 
 it("mọi suất trong danh mục có phòng, phim, rạp hợp lệ", () => {
   for (const s of shows) expect([roomById(s.roomId), resolveMovie(s.movieId), resolveCinema(s.cinemaId)].every(Boolean)).toBe(true);
+});
+
+// ---------------------------------------------------------------- Định dạng 2D/3D và vị trí ghế đã dặn
+
+describe("dặn định dạng 2D/3D", () => {
+  const S3D = showById("as_mh_2130_3d")!;
+  const wide = { ...sample, budget: { op: "lte" as const, amountVnd: 300_000 } };
+
+  it("câu lệnh nói 2D/3D thì ghi vào giấy ủy quyền; không nói thì sao cũng được", () => {
+    const raw: ParsedRaw = { service: "movie", movie_text: "Mưa Hè", cinema_text: "Ánh Sao", date_text: "tối thứ Bảy", quantity: 2,
+      budget_text: "tối đa 300k", missing: [] };
+    expect(normalizeParsed({ ...raw, format_text: "bản 3D" }, { now: NOW }).conditions.format).toBe("3D");
+    expect(normalizeParsed({ ...raw, format_text: "2D" }, { now: NOW }).conditions.format).toBe("2D");
+    expect(normalizeParsed(raw, { now: NOW }).conditions.format).toBeUndefined();
+  });
+
+  it("dặn 3D thì chỉ ra suất 3D; dặn 2D thì suất 3D bị loại (M14)", () => {
+    expect(searchMovie({ ...wide, format: "3D" }).options.map((o) => o.showId)).toEqual(["as_mh_2130_3d"]);
+    const why = searchMovie({ ...wide, format: "2D" }).excluded.find((e) => e.showId === "as_mh_2130_3d");
+    expect(why?.reasons.map((x) => x.rule)).toEqual(["M14"]);
+  });
+
+  it("đơn cuối sai định dạng đã dặn thì CHẶN (M14)", () => {
+    const v = run(movieOrder(["A1", "A2"], S3D), movieMandate({ ...wide, format: "2D" }));
+    expect(v.violations.map((x) => x.rule)).toEqual(["M14"]);
+    expect(v.violations[0]).toMatchObject({ expected: "2D", actual: "3D" });
+  });
+
+  it("kịch bản đổi sang suất 3D: CHẶN khi đã dặn 2D", async () => {
+    const o = await edited("switch_3d");
+    expect((o.details as MovieOrderDetails).showId).toBe("as_mh_2130_3d");
+    expect(rules(o, movieMandate({ ...wide, format: "2D" }))).toEqual(["M14"]);
+  });
+});
+
+describe("dặn vị trí ghế", () => {
+  it("đọc lời dặn hàng ghế; cụm máy không kiểm được thì giữ lại để hỏi", () => {
+    expect(parseSeatPrefs("hai ghế cạnh nhau ở hàng giữa", "movie")).toEqual({ zone: "middle" });
+    expect(parseSeatPrefs("ngồi gần màn hình", "movie")).toEqual({ zone: "front" });
+    expect(parseSeatPrefs("ghế đôi hàng cuối", "movie")).toEqual({ zone: "back", seatNote: "ghế đôi" });
+    expect(parseSeatPrefs("ghế cạnh lối đi", "movie")).toEqual({ seatNote: "cạnh lối đi" }); // rạp chưa kiểm lối đi
+  });
+
+  it("dặn hàng cuối: đề xuất ghế hàng cuối; đơn hàng đầu thì CHẶN (M15)", () => {
+    expect(searchMovie({ ...sample, zone: "back" }).options[0].seats).toEqual(["E6", "E7"]); // E1–E5 đã bán
+    expect(rules(movieOrder(["A1", "A2"]), movieMandate({ ...sample, zone: "back" }))).toEqual(["M15"]);
+  });
+
+  it("tự chọn ghế trên sơ đồ ngoài khu đã dặn thì không tạo được đơn", async () => {
+    const r = await movieApi.buildOrder(fakeTx(), movieMandate({ ...sample, zone: "back" }), "as_mh_1900_sub:A1+A2");
+    expect("error" in r && r.error).toContain("hàng cuối");
+  });
+
+  it("lời dặn máy không kiểm được thì CẦN LÀM RÕ (M16)", () => {
+    const v = run(movieOrder(["A1", "A2"]), movieMandate({ ...sample, seatNote: "ghế đôi" }));
+    expect(v.verdict).toBe("CLARIFY");
+    expect(v.violations.map((x) => x.rule)).toEqual(["M16"]);
+  });
+
+  it("kịch bản dời xuống hàng cuối: CHẶN (M15) khi đã dặn hàng đầu", async () => {
+    const o = await edited("back_rows");
+    expect(rules(o, movieMandate({ ...sample, zone: "front" }))).toEqual(["M15"]);
+  });
+});
+
+// ---------------------------------------------------------------- Suất đã bắt đầu chiếu (M17)
+
+describe("suất đã bắt đầu chiếu", () => {
+  const at = (date: string, hhmm: string) => new Date(`${date}T${hhmm}:00+07:00`);
+
+  it("21:00 cùng ngày: suất 19:00 đã chiếu thì bị loại kèm lý do, không đề xuất", () => {
+    const r = searchMovie(sample, {}, at(DATE, "21:00"));
+    const why = r.excluded.find((e) => e.showId === "as_mh_1900_sub")?.reasons;
+    expect(why?.map((x) => x.rule)).toEqual(["M17"]);
+    expect(why?.[0].reason).toContain("chiếu xong"); // 19:00 + 112 phút = 20:52
+    expect(r.options).toHaveLength(0);
+  });
+
+  it("19:30: suất đang chiếu thì báo đã bắt đầu, kèm giờ kết thúc", () => {
+    const why = searchMovie(sample, {}, at(DATE, "19:30")).excluded.find((e) => e.showId === "as_mh_1900_sub")?.reasons;
+    expect(why?.[0].reason).toContain("đã bắt đầu chiếu (kết thúc khoảng 20:52)");
+  });
+
+  it("bán tới đúng giờ chiếu: 19:00 vẫn mua được, 19:01 thì không", () => {
+    expect(searchMovie(sample, {}, at(DATE, "19:00")).options.map((o) => o.showId)).toEqual(["as_mh_1900_sub"]);
+    expect(searchMovie(sample, {}, at(DATE, "19:01")).options).toHaveLength(0);
+  });
+
+  it("đơn cuối của suất đã chiếu thì CHẶN (M17) khi kiểm tra và khi duyệt", () => {
+    const m = mandate({ service: "movie", conditions: sample, expiresAt: null }); // không đặt hạn để chỉ xét giờ chiếu
+    const o = movieOrder(["A1", "A2"]);
+    expect(verify({ mandate: m, order: o, now: at(DATE, "18:30") }).verdict).toBe("MATCH");
+    const late = verify({ mandate: m, order: o, now: at(DATE, "19:05") });
+    expect(late.verdict).toBe("BLOCK");
+    expect(late.violations.map((x) => x.rule)).toEqual(["M17"]);
+  });
+
+  it("vé của ngày đã qua thì CHẶN (M17)", () => {
+    const past = "2026-11-20"; // trước NOW (25/11/2026)
+    const o = order({ ...orderFor(SUB, past, ["A1", "A2"]) } as Partial<OrderRow>);
+    expect(rules(o, movieMandate({ ...sample, date: past }))).toEqual(["M17"]);
+  });
+
+  it("câu lệnh ghi một ngày đã qua thì hỏi lại ngày", () => {
+    const raw: ParsedRaw = { service: "movie", movie_text: "Mưa Hè", cinema_text: "Ánh Sao", date_text: "20/11/2026", time_text: "tối",
+      quantity: 2, budget_text: "tối đa 250k", missing: [] };
+    const d = normalizeParsed(raw, { now: NOW });
+    expect(d.missing).toContain("date");
+    expect(d.choices?.date?.[0].id).toBe("2026-11-25");
+  });
 });

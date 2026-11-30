@@ -10,16 +10,27 @@ const base = { budget: Budget, escalateIf: z.array(z.string()).default([]) };
 const time = z.string().regex(/^\d{2}:\d{2}$/);
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
+// Vị trí ghế/giường người dùng dặn (đặc tả 4.1: "tầng và vị trí nếu người dùng có dặn"). Đều tùy chọn: bỏ trống = sao cũng được,
+// và giấy ủy quyền cũ trong database (chưa có các trường này) vẫn đọc được.
+export const SeatZone = z.enum(["front", "middle", "back", "any"]);          // khu đầu / giữa / cuối xe hoặc phòng chiếu
+export const seatNote = z.string().trim().min(1).nullable().optional();     // yêu cầu vị trí máy chưa kiểm được -> CẦN LÀM RÕ
+
 export const BusCond = z.object({ service: z.literal("bus"), ...base,
   origin: z.string(), destination: z.string(), date, departFrom: time, departTo: time,
   quantity: z.number().int().min(1).max(6),
   seatsAdjacent: z.boolean(), deck: z.enum(["lower", "upper", "any"]),
-  operatorIds: z.array(z.string()).nullable().default(null) }); // bổ sung theo đặc tả 4.1; null = mọi nhà xe
+  operatorIds: z.array(z.string()).nullable().default(null), // bổ sung theo đặc tả 4.1; null = mọi nhà xe
+  zone: SeatZone.optional(),                                   // đầu / giữa / cuối xe
+  position: z.enum(["window", "aisle", "any"]).optional(),     // cạnh cửa sổ / cạnh lối đi
+  seatNote });
 
 export const MovieCond = z.object({ service: z.literal("movie"), ...base,
   movieId: z.string(), cinemaIds: z.array(z.string()).nullable(), // null = mọi rạp đã cho phép
   date, timeFrom: time, timeTo: time, quantity: z.number().int().min(1).max(8),
-  language: z.enum(["subtitled", "dubbed", "any"]), seatsAdjacent: z.boolean(), noCombo: z.boolean() });
+  language: z.enum(["subtitled", "dubbed", "any"]), seatsAdjacent: z.boolean(), noCombo: z.boolean(),
+  format: z.enum(["2D", "3D", "any"]).optional(),             // định dạng suất chiếu
+  zone: SeatZone.optional(),                                   // hàng đầu / giữa / cuối phòng chiếu
+  seatNote });
 
 // Điện/nước: người dùng chọn từng hóa đơn còn nợ của địa điểm (như MoMo), số tiền = tổng các hóa đơn đã chọn.
 // Ngân sách không bắt buộc (hạn mức tổng tùy chọn). period chỉ là gợi ý từ câu lệnh để chọn sẵn hóa đơn, không dùng để kiểm tra.

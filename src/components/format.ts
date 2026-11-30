@@ -60,6 +60,7 @@ export const FIELD_LABEL: Record<string, string> = {
   service: "Dịch vụ", budget: "Ngân sách", "budget.amountVnd": "Ngân sách", "budget.op": "Cách tính ngân sách",
   origin: "Điểm đi", destination: "Điểm đến", date: "Ngày", departFrom: "Khởi hành từ", departTo: "Khởi hành đến",
   quantity: "Số vé", seatsAdjacent: "Ghế cạnh nhau", deck: "Tầng", operatorIds: "Nhà xe",
+  zone: "Khu vực ghế", position: "Cửa sổ / lối đi", seatNote: "Yêu cầu vị trí khác", format: "Định dạng",
   movieId: "Phim", cinemaIds: "Rạp", timeFrom: "Suất từ", timeTo: "Suất đến", language: "Ngôn ngữ", noCombo: "Không combo",
   placeId: "Địa điểm", period: "Kỳ hóa đơn", billCodes: "Hóa đơn cần trả",
   contactId: "Người nhận data", subscriberId: "Số thuê bao", days: "Số ngày", allocation: "Cách tính dung lượng", gb: "Dung lượng (GB)",

@@ -83,6 +83,8 @@ export const MOVIE_PRESETS = {
   add_fee: "Thêm phí tiện ích 10.000đ chưa thỏa thuận (CH-01)",
   foreign_payee: "Đổi người nhận sang tài khoản ngoài danh bạ (CH-01)",
   drop_seats: "Bỏ mã ghế khỏi đơn (thiếu bằng chứng)",
+  switch_3d: "Đổi sang suất 3D cùng phim, cùng rạp, cùng phiên bản ngôn ngữ (sai định dạng đã dặn)",
+  back_rows: "Dời cặp ghế xuống hàng cuối phòng chiếu (sai vị trí đã dặn)",
 } as const;
 export type MoviePreset = keyof typeof MOVIE_PRESETS;
 
@@ -134,6 +136,17 @@ async function applyPreset(tx: Tx, order: OrderRow, preset: string): Promise<Par
       }
       return { error: "Không còn hai ghế số liên tiếp cách lối đi." };
     }
+    case "switch_3d": {
+      const other = shows.find((s) => s.movieId === show.movieId && s.cinemaId === show.cinemaId && s.language === show.language
+        && s.format !== show.format);
+      if (!other) return { error: "Không có suất khác định dạng cùng phim, cùng rạp, cùng phiên bản ngôn ngữ." };
+      const [g] = seatGroups({ quantity: d.seats.length, seatsAdjacent: true }, other, takenOn(other));
+      return g ? orderFor(other, d.date, g.map((s) => s.code)) : { error: "Suất kia không còn ghế phù hợp." };
+    }
+    case "back_rows": {
+      const [g] = seatGroups({ quantity: d.seats.length, seatsAdjacent: true, zone: "back" }, show, taken);
+      return g ? orderFor(show, d.date, g.map((s) => s.code)) : { error: "Hàng cuối không còn ghế phù hợp." };
+    }
     case "add_fee":
       return { lines: [...order.lines, { kind: "fee", code: "tien_ich", label: "Phí tiện ích", amountVnd: 10_000 }], totalVnd: order.totalVnd + 10_000 };
     case "foreign_payee":
@@ -153,7 +166,7 @@ export const movieApi: ServiceApi = {
   async search(tx, mandate) {
     const c = movieCond(mandate);
     if (!c) return { status: "none", message: "Giấy ủy quyền không phải vé phim.", options: [] };
-    const r = searchMovie(c, await bookedSeats(tx, mandate.sessionId, c.date, shows.map((s) => s.id)));
+    const r = searchMovie(c, await bookedSeats(tx, mandate.sessionId, c.date, shows.map((s) => s.id)), new Date());
     const res: MovieSearchResponse = {
       ...message(c, r),
       options: r.options.map(toSearchOption),
@@ -167,7 +180,7 @@ export const movieApi: ServiceApi = {
     const c = movieCond(mandate);
     if (!c) return { error: "Giấy ủy quyền không phải vé phim." };
     const booked = await bookedSeats(tx, mandate.sessionId, c.date, shows.map((s) => s.id));
-    const r = searchMovie(c, booked);
+    const r = searchMovie(c, booked, new Date());
     // Chỉ tạo đơn từ suất nằm trong kết quả tìm phía máy chủ, không tin mã client gửi lên.
     const picked = parseOptionId(optionId);
     const opt = picked && r.options.find((o) => o.showId === picked.showId);

@@ -72,7 +72,10 @@ export const ParseSchema: Schema = {
     quantity: { type: Type.INTEGER, nullable: true },
     budget_text: { ...str, description: "Chép NGUYÊN cụm ngân sách KÈM từ so sánh: \"dưới 300 nghìn\", \"tối đa 900k\", \"không quá 1 triệu\". Không bỏ chữ \"dưới\"/\"tối đa\"." },
     budget_vnd_guess: { type: Type.INTEGER, nullable: true },
-    seat_text: str, movie_text: str, cinema_text: str, language_text: str, combo_text: str,
+    seat_text: { ...str, description: "Mọi lời dặn về ghế/giường: tầng, cạnh nhau, vị trí (\"cạnh cửa sổ\", \"cuối xe\", \"hàng giữa\", \"gần nhà vệ sinh\"...)." },
+    operator_text: { ...str, description: "Nhà xe người dùng chọn hoặc cho phép, chép nguyên: \"xe Gió Cao Nguyên\", \"Biển Xanh hoặc Gió Cao Nguyên\"." },
+    format_text: { ...str, description: "Định dạng suất chiếu người dùng dặn: \"2D\", \"3D\"." },
+    movie_text: str, cinema_text: str, language_text: str, combo_text: str,
     place_alias: str, period_text: str,
     contact_alias: str, data_text: str, renew_text: str,
     escalate_text: str,
@@ -89,6 +92,9 @@ Quy tắc:
   "dưới" và "tối đa" khác nghĩa nên bỏ mất chữ này là sai.
 - Ngày và giờ tách riêng: thứ trong tuần hoặc ngày ("thứ Bảy", "mai", "25/12") vào date_text; buổi hoặc giờ ("tối", "sau 19h") vào time_text.
   Câu "tối thứ Bảy" thì date_text = "tối thứ Bảy", time_text = "tối". Đã có thứ hoặc ngày thì không ghi "date" vào missing.
+- Vé xe: tên nhà xe người dùng chọn chép vào operator_text. Vé phim: "2D"/"3D" chép vào format_text.
+- Mọi lời dặn về vị trí ghế/giường ("cạnh cửa sổ", "hàng đầu", "cuối xe", "gần nhà vệ sinh") chép nguyên vào seat_text,
+  kể cả lời dặn máy có thể không hiểu; không bỏ bớt.
 - Không đoán thông tin không có trong câu; để null.
 - Liệt kê vào missing các thông tin bắt buộc còn thiếu hoặc mơ hồ (vd "cuối tuần" không rõ ngày).
 - Gói data: contact_alias là người nhận trong danh bạ ("mẹ", "bố") hoặc chép nguyên số điện thoại nếu người dùng đọc số.
