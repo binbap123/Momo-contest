@@ -20,17 +20,23 @@ Báo cáo ghi ra `eval/results/parse-<ngày>.md` và `eval/results/verify-<ngày
 - Hỏi lại đúng = hỏi đủ mọi trường còn thiếu **và** không tự điền giá trị cho trường đó (không đoán).
 - Gemini mỗi lần có thể trả lời hơi khác: `pnpm eval:parse -- --runs=3` chạy 3 lượt, báo cộng dồn.
 - Gói miễn phí giới hạn 15 lượt/phút mỗi model: script giãn 5 giây mỗi câu và tự chờ khi gặp 429 (`--delay=` để đổi).
-- Lọc: `--service=bus`, `--split=test`.
+- Lọc: `--service=bus` (hoặc vài dịch vụ: `--service=electricity,water,mobile_data`), `--split=test`. Chạy một phần thì báo cáo
+  mang tên dịch vụ (`parse-<ngày>-<dịch vụ>.md`) để không ghi đè báo cáo đủ bộ.
 
 ## Phần B
 
-- Ca gian lận dựng bằng đúng các kịch bản của bảng nhà cung cấp trên giao diện (`BUS_PRESETS`, `MOVIE_PRESETS`) cộng vài ca sửa tay
-  (sai ngày, sai số vé, sửa giá, tiền về nhà cung cấp khác, chuyến/suất đã qua giờ). Ca hợp lệ gồm đơn đúng và đơn đổi nhưng vẫn đúng (CH-04).
+- Ca gian lận dựng bằng đúng các kịch bản của bảng nhà cung cấp trên giao diện (`BUS_PRESETS`, `MOVIE_PRESETS`, `UTILITY_PRESETS`,
+  `DATA_PRESETS`) cộng vài ca sửa tay (sai ngày, sai số vé, sửa giá, tiền về nhà cung cấp khác, chuyến/suất đã qua giờ, hóa đơn đã trả
+  ở kênh khác, vượt hạn mức, gói đổi nhà mạng…). Ca hợp lệ gồm đơn đúng và đơn đổi nhưng vẫn đúng (CH-04).
+- Điện, nước và gói data chạy thêm **bước kiểm tra sống** như lúc ví duyệt chi (`live.recheck`): điện/nước đọc lại sổ công nợ mẫu qua
+  transaction giả trong bộ nhớ (`eval/mem-tx.ts`), nên đo được cả số thu lệch công nợ (DI-02, quy tắc L3) và hóa đơn vừa trả ở kênh
+  khác (NU-02, L4). Vé xe và vé phim chỉ chạy bộ kiểm tra thuần (ghế đã bán có test riêng trên database).
 - Lệnh trả mã lỗi khi có ca bỏ lọt. `tests/eval.test.ts` chạy phần B trong `pnpm test` để không ai làm hỏng.
 
-## Phạm vi hiện tại
+## Phạm vi
 
-Vé xe và vé phim. Điện, nước, gói data thêm cùng khuôn: một file `eval/cases/<dịch vụ>.json` cho phần A, thêm ca vào `CASES` cho phần B.
+Đủ năm dịch vụ (bốn nhóm): vé xe, vé phim, tiền điện, tiền nước, gói data. Phần A: một file `eval/cases/<dịch vụ>.json` mỗi dịch vụ.
+Phần B: ca trong `CASES` của `eval/run-verify.ts`.
 
 ## Kết quả đã chạy (30/11/2026, `gemini-3.5-flash-lite`)
 
@@ -57,5 +63,21 @@ Phần B: vé xe 14/14 và vé phim 14/14 ca gian lận bị chặn, **bỏ lọ
 | Vé phim | 17 | 100% (144/144) | 100% (18/18) | 0 |
 
 Phần B: vé xe 14/14 và vé phim 14/14 ca gian lận bị chặn, **bỏ lọt 0**, **chặn nhầm 0** trên 11 ca hợp lệ.
+
+### Điện, nước, gói data (01/12/2026, 3 lượt)
+
+Lượt chạy thử đầu tiên tìm ra lỗi thật: câu nhắc hai địa điểm vẫn chọn một nơi; gói data gõ không dấu, người nhận "cho số tôi",
+"cho mình" và số ngày, loại mạng nằm ngoài ô của Gemini bị bỏ sót; "5GB" bị hiểu là mạng 5G. Đã sửa bằng dự phòng trong code
+(có test riêng); các câu đã dùng để sửa chuyển sang `dev`, tập `test` thêm câu diễn đạt mới. Sau khi sửa
+(`eval/results/parse-2026-12-01-electricity-water-mobile_data.md`):
+
+| Dịch vụ | Câu test | Trích đúng trường | Hỏi lại đúng | Câu đủ mà hỏi thừa |
+|---|---:|---:|---:|---:|
+| Tiền điện | 10 | 100% (84/84) | 100% (9/9) | 0 |
+| Tiền nước | 7 | 100% (60/60) | 100% (6/6) | 0 |
+| Gói data | 10 | 100% (159/159) | 100% (15/15) | 0 |
+
+Phần B đủ năm dịch vụ (`eval/results/verify-2026-12-01.md`): vé xe 14/14, vé phim 14/14, tiền điện 10/10, tiền nước 9/9,
+gói data 11/11 ca gian lận bị chặn; **bỏ lọt 0**, **chặn nhầm 0** trên 21 ca hợp lệ; đúng loại kết quả (CHẶN / CẦN LÀM RÕ) 58/58.
 
 `eval/debug-raw.ts`: in JSON thô Gemini trả cho vài câu, dùng khi phân tích lỗi (`pnpm tsx --env-file=.env.local eval/debug-raw.ts "câu"`).

@@ -3,7 +3,10 @@ import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { grade, matches, summarize, type Case, type CaseResult } from "../eval/run-parse";
-import { CASES, runVerifyCases, tally } from "../eval/run-verify";
+import { CASES, EVAL_SERVICES, runVerifyCases, tally } from "../eval/run-verify";
+import { memTx } from "../eval/mem-tx";
+import { and, eq, inArray, ne, type Table } from "drizzle-orm";
+import { bills } from "@/db/schema";
 
 describe("chấm phần A", () => {
   it("so khớp: giá trị, mảng, object không phụ thuộc thứ tự khóa, và $contains", () => {
@@ -60,12 +63,24 @@ describe("phần B: bộ kiểm tra đơn cuối", () => {
   it("không bỏ lọt ca gian lận nào, không chặn nhầm ca hợp lệ, đúng loại kết quả", async () => {
     const results = await runVerifyCases();
     expect(results.filter((r) => r.verdict === "ERROR").map((r) => `${r.c.id}: ${r.error}`)).toEqual([]);
-    for (const s of ["bus", "movie"]) {
+    for (const s of EVAL_SERVICES) {
       const t = tally(results, s);
-      expect(t.missed).toBe(0);
-      expect(t.falseBlock).toBe(0);
-      expect(t.exact).toBe(t.fraud);
+      expect(t.fraud, s).toBeGreaterThan(0);
+      expect(t.valid, s).toBeGreaterThan(0);
+      expect(t.missed, s).toBe(0);
+      expect(t.falseBlock, s).toBe(0);
+      expect(t.exact, s).toBe(t.fraud);
     }
-    expect(CASES.length).toBeGreaterThanOrEqual(39);
+    expect(CASES.length).toBeGreaterThanOrEqual(79);
+  });
+
+  it("transaction giả trong bộ nhớ lọc đúng and / eq / ne / inArray (không chấm sai lặng lẽ)", async () => {
+    const rows = [{ sessionId: "s", billCode: "a", customerCode: "X" }, { sessionId: "s", billCode: "b", customerCode: "Y" },
+      { sessionId: "t", billCode: "c", customerCode: "Y" }];
+    const tx = memTx(new Map<Table, Record<string, unknown>[]>([[bills, rows]]));
+    const pick = async (w: unknown) => (await tx.select().from(bills).where(w as never)).map((r) => r.billCode);
+    expect(await pick(and(eq(bills.sessionId, "s"), ne(bills.customerCode, "X")))).toEqual(["b"]);
+    expect(await pick(and(eq(bills.sessionId, "s"), inArray(bills.billCode, ["a", "c"])))).toEqual(["a"]);
+    expect(await pick(eq(bills.customerCode, "Y"))).toEqual(["b", "c"]);
   });
 });

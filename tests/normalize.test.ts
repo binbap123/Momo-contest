@@ -114,6 +114,9 @@ describe("parseDataNeed", () => {
   });
   it('"2 GB" không rõ theo ngày hay cả kỳ thì allocation = null', () => {
     expect(parseDataNeed("2 GB cho chuyến đi 7 ngày").allocation).toBeNull();
+  });  it("đọc được câu gõ không dấu (lỗi bộ đánh giá tìm ra 01/12)", () => {
+    expect(parseDataNeed("2gb moi ngay trong 7 ngay")).toEqual({ gb: 2, days: 7, allocation: "daily" });
+    expect(parseDataNeed("10GB dung chung ca tuan")).toEqual({ gb: 10, days: 7, allocation: "total" });
   });
 });
 

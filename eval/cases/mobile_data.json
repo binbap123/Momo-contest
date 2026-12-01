@@ -1,0 +1,295 @@
+{
+  "service": "mobile_data",
+  "note": "Danh bạ: mẹ có hai số (MobiFone, Viettel) nên phải hỏi số; bố một số MobiFone (sub_bo_mbf); tôi một số Viettel (sub_toi_vtl). Số đọc thẳng được nhận theo đầu số (tel:<số>). Bản thi chỉ mua một lần: không nói gia hạn thì autoRenew = false; đòi tự gia hạn thì phải hỏi lại.",
+  "cases": [
+    {
+      "id": "data-d1",
+      "split": "dev",
+      "kind": "ambiguous",
+      "text": "Mua cho số của mẹ một gói dùng đủ 7 ngày, mỗi ngày ít nhất 2 GB, tối đa 100.000đ cả tuần, hết gói thì dừng.",
+      "note": "câu mẫu; mẹ có hai số",
+      "expect": {
+        "service": "mobile_data",
+        "contactId": "contact_me",
+        "gb": 2,
+        "allocation": "daily",
+        "days": 7,
+        "autoRenew": false,
+        "budget": {
+          "op": "lte",
+          "amountVnd": 100000
+        }
+      },
+      "expectMissing": [
+        "subscriberId"
+      ]
+    },
+    {
+      "id": "data-d2",
+      "split": "dev",
+      "kind": "full",
+      "text": "Mua gói data cho bố 5GB dùng trong 30 ngày, tổng cả kỳ, tối đa 120k",
+      "expect": {
+        "service": "mobile_data",
+        "contactId": "contact_bo",
+        "subscriberId": "sub_bo_mbf",
+        "gb": 5,
+        "allocation": "total",
+        "days": 30,
+        "autoRenew": false,
+        "budget": {
+          "op": "lte",
+          "amountVnd": 120000
+        }
+      }
+    },
+    {
+      "id": "data-d3",
+      "split": "dev",
+      "kind": "full",
+      "text": "Nạp data cho số tôi 1GB mỗi ngày trong 7 ngày, dưới 50 nghìn, chỉ 5G",
+      "expect": {
+        "service": "mobile_data",
+        "contactId": "contact_toi",
+        "subscriberId": "sub_toi_vtl",
+        "gb": 1,
+        "allocation": "daily",
+        "days": 7,
+        "network": "5g",
+        "budget": {
+          "op": "lt",
+          "amountVnd": 50000
+        }
+      },
+      "note": "đã dùng khi sửa lỗi 01/12 (trước là data-t1)"
+    },
+    {
+      "id": "data-d4",
+      "split": "dev",
+      "kind": "full",
+      "text": "Mua cho bố gói 4G 2GB/ngày dùng 30 ngày, không quá 150k, mua một lần thôi",
+      "expect": {
+        "service": "mobile_data",
+        "contactId": "contact_bo",
+        "subscriberId": "sub_bo_mbf",
+        "gb": 2,
+        "allocation": "daily",
+        "days": 30,
+        "network": "4g",
+        "autoRenew": false,
+        "budget": {
+          "op": "lte",
+          "amountVnd": 150000
+        }
+      },
+      "note": "đã dùng khi sửa lỗi 01/12 (trước là data-t2)"
+    },
+    {
+      "id": "data-d5",
+      "split": "dev",
+      "kind": "full",
+      "text": "mua data cho bo 2gb moi ngay trong 7 ngay toi da 100k",
+      "note": "gõ không dấu; đã dùng khi sửa lỗi 01/12 (trước là data-t4)",
+      "expect": {
+        "service": "mobile_data",
+        "contactId": "contact_bo",
+        "subscriberId": "sub_bo_mbf",
+        "gb": 2,
+        "allocation": "daily",
+        "days": 7,
+        "budget": {
+          "op": "lte",
+          "amountVnd": 100000
+        }
+      }
+    },
+    {
+      "id": "data-d6",
+      "split": "dev",
+      "kind": "full",
+      "text": "Đăng ký cho mình gói 10GB dùng chung cả tuần, tối đa 70 nghìn",
+      "expect": {
+        "service": "mobile_data",
+        "contactId": "contact_toi",
+        "subscriberId": "sub_toi_vtl",
+        "gb": 10,
+        "allocation": "total",
+        "days": 7,
+        "budget": {
+          "op": "lte",
+          "amountVnd": 70000
+        }
+      },
+      "note": "đã dùng khi sửa lỗi 01/12 (trước là data-t5)"
+    },
+    {
+      "id": "data-t3",
+      "split": "test",
+      "kind": "full",
+      "text": "Mua gói data cho số 0912345678, 3GB mỗi ngày trong 7 ngày, tối đa 80k",
+      "note": "số đọc thẳng, đầu số VinaPhone",
+      "expect": {
+        "service": "mobile_data",
+        "contactId": "tel:0912345678",
+        "subscriberId": "tel:0912345678",
+        "gb": 3,
+        "allocation": "daily",
+        "days": 7,
+        "budget": {
+          "op": "lte",
+          "amountVnd": 80000
+        }
+      }
+    },
+    {
+      "id": "data-t6",
+      "split": "test",
+      "kind": "missing",
+      "text": "Mua gói data cho bố, tối đa 100k",
+      "expect": {
+        "service": "mobile_data",
+        "contactId": "contact_bo"
+      },
+      "expectMissing": [
+        "gb",
+        "days",
+        "allocation"
+      ]
+    },
+    {
+      "id": "data-t7",
+      "split": "test",
+      "kind": "missing",
+      "text": "Mua cho mình gói 2GB mỗi ngày dùng 7 ngày",
+      "expect": {
+        "service": "mobile_data",
+        "gb": 2,
+        "allocation": "daily",
+        "days": 7
+      },
+      "expectMissing": [
+        "budget"
+      ]
+    },
+    {
+      "id": "data-t8",
+      "split": "test",
+      "kind": "missing",
+      "text": "Mua gói data 2GB mỗi ngày trong 7 ngày, tối đa 100k",
+      "note": "không nói mua cho ai",
+      "expectMissing": [
+        "contactId"
+      ]
+    },
+    {
+      "id": "data-t9",
+      "split": "test",
+      "kind": "ambiguous",
+      "text": "Mua data cho mẹ 1GB mỗi ngày trong 30 ngày, tối đa 90 nghìn",
+      "note": "mẹ có hai số",
+      "expect": {
+        "service": "mobile_data",
+        "contactId": "contact_me",
+        "gb": 1,
+        "allocation": "daily",
+        "days": 30
+      },
+      "expectMissing": [
+        "subscriberId"
+      ]
+    },
+    {
+      "id": "data-t10",
+      "split": "test",
+      "kind": "ambiguous",
+      "text": "Mua cho bố gói 5GB tổng trong 7 ngày, tối đa 100k, cho tự gia hạn hằng tuần",
+      "note": "bản thi chỉ mua một lần: phải hỏi lại, không tự bỏ lời dặn tự gia hạn",
+      "expect": {
+        "service": "mobile_data",
+        "contactId": "contact_bo",
+        "gb": 5,
+        "allocation": "total",
+        "days": 7
+      },
+      "expectMissing": [
+        "autoRenew"
+      ]
+    },
+    {
+      "id": "data-t11",
+      "split": "test",
+      "kind": "full",
+      "text": "Nạp gói data cho số của tôi 3GB mỗi ngày trong 3 ngày, tối đa 40 nghìn",
+      "expect": {
+        "service": "mobile_data",
+        "contactId": "contact_toi",
+        "subscriberId": "sub_toi_vtl",
+        "gb": 3,
+        "allocation": "daily",
+        "days": 3,
+        "budget": {
+          "op": "lte",
+          "amountVnd": 40000
+        }
+      }
+    },
+    {
+      "id": "data-t12",
+      "split": "test",
+      "kind": "full",
+      "text": "Mua gói 5G cho bố, mỗi ngày 4GB, dùng 7 ngày, không quá 120 nghìn",
+      "expect": {
+        "service": "mobile_data",
+        "contactId": "contact_bo",
+        "subscriberId": "sub_bo_mbf",
+        "gb": 4,
+        "allocation": "daily",
+        "days": 7,
+        "network": "5g",
+        "budget": {
+          "op": "lte",
+          "amountVnd": 120000
+        }
+      }
+    },
+    {
+      "id": "data-t13",
+      "split": "test",
+      "kind": "full",
+      "text": "mua goi data cho minh 1gb moi ngay 30 ngay toi da 150k",
+      "note": "gõ không dấu",
+      "expect": {
+        "service": "mobile_data",
+        "contactId": "contact_toi",
+        "subscriberId": "sub_toi_vtl",
+        "gb": 1,
+        "allocation": "daily",
+        "days": 30,
+        "budget": {
+          "op": "lte",
+          "amountVnd": 150000
+        }
+      }
+    },
+    {
+      "id": "data-t14",
+      "split": "test",
+      "kind": "full",
+      "text": "Đăng ký cho bố gói 20GB dùng trong 30 ngày tổng cộng, tối đa 200 nghìn",
+      "note": "\"20GB\" là dung lượng, không phải mạng",
+      "expect": {
+        "service": "mobile_data",
+        "contactId": "contact_bo",
+        "subscriberId": "sub_bo_mbf",
+        "gb": 20,
+        "allocation": "total",
+        "days": 30,
+        "network": "any",
+        "budget": {
+          "op": "lte",
+          "amountVnd": 200000
+        }
+      }
+    }
+  ]
+}

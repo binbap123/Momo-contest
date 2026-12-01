@@ -177,6 +177,16 @@ describe("chuẩn hoá lệnh điện/nước", () => {
     expect(d.assumptions).not.toContain("placeId");
   });
 
+  it("câu nhắc hai địa điểm thì hỏi lại dù Gemini chỉ lấy một nơi (lỗi bộ đánh giá tìm ra 01/12)", () => {
+    const raw = { service: "electricity" as const, place_alias: "nhà mẹ", period_text: "tháng 10", budget_text: null, missing: [] };
+    const d = normalizeParsed(raw, { now: NOW, text: "Đóng tiền điện nhà mẹ với căn hộ tháng 10" });
+    expect(d.missing).toContain("placeId");
+    expect(d.conditions.placeId).toBeUndefined();
+    expect(d.choices?.placeId.map((c) => c.id).sort()).toEqual(["place_can_ho", "place_nha_me"]);
+    // Một nơi nói theo hai cách ("nhà của mẹ" chứa "mẹ") vẫn là một nơi
+    expect(normalizeParsed(raw, { now: NOW, text: "Đóng tiền điện nhà của mẹ tháng 10" }).conditions.placeId).toBe("place_nha_me");
+  });
+
   it("danh bạ chỉ có một nơi cho dịch vụ đó thì dùng luôn nơi đó (vẫn tô vàng để kiểm tra), nhiều nơi thì hỏi", () => {
     const acc = { providerId: "p", customerCode: "c" };
     const one = { id: "p1", accounts: { electricity: acc, water: acc } };
