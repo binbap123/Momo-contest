@@ -21,18 +21,21 @@ export async function POST(req: Request) {
   if (service === "mobile_data") Object.assign(conditions, { autoRenew: false, scope: null });
   if (service === "bus") conditions.operatorIds = null;
   const assumptions: string[] = [];
+  let billNotice: { message: string; nothingToPay: boolean } | undefined;
   try {
     if ((service === "electricity" || service === "water") && prefill) {
       if (prefill.placeId && placeById(prefill.placeId)) conditions.placeId = prefill.placeId;
       conditions.period = prefill.period ?? null;
-      const picked = await db.transaction((tx) => preselectForDraft(tx, sessionId, conditions));
-      if (picked.length) { conditions.billCodes = picked; assumptions.push("billCodes"); }
+      const bills = await db.transaction((tx) => preselectForDraft(tx, sessionId, conditions));
+      if (bills.picked.length) { conditions.billCodes = bills.picked; assumptions.push("billCodes"); }
+      if (bills.notice) billNotice = { message: bills.notice, nothingToPay: !!bills.nothingToPay };
     }
     const check = Conditions.safeParse(conditions);
     const missing = check.success ? [] : [...new Set(check.error.issues.map((i) => i.path.join(".")))];
     const [row] = await db.insert(mandates).values({ sessionId, service, rawText: text || "(nhập tay)",
       conditions: (check.success ? check.data : conditions) as Conditions, status: "draft" }).returning({ id: mandates.id });
-    return Response.json({ mandateId: row.id, conditions: check.success ? check.data : conditions, missing, assumptions, choices: {}, rawText: text });
+    return Response.json({ mandateId: row.id, conditions: check.success ? check.data : conditions, missing, assumptions, choices: {}, rawText: text,
+      ...(billNotice ? { billNotice } : {}) });
   } catch {
     return jsonError("Không tạo được giấy ủy quyền. Phiên có thể đã bị xoá, hãy tạo phiên mới.", 400);
   }

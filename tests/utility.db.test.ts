@@ -206,7 +206,7 @@ describe.skipIf(!TEST_DB)("điện/nước trên database thật", async () => {
   it("điện lẫn nước: lượt 2/2 chọn sẵn hóa đơn nước cùng địa điểm và kỳ; hai lượt trả riêng, ghi nợ riêng", async () => {
     const s = await createSession();
     const { preselectForDraft } = await import("@/services/utility/lookup");
-    const pick = (c: Record<string, unknown>) => db.transaction((tx) => preselectForDraft(tx, s, c));
+    const pick = async (c: Record<string, unknown>) => (await db.transaction((tx) => preselectForDraft(tx, s, c))).picked;
     expect(await pick({ service: "water", placeId: "place_nha_me", period: "2026-10" })).toEqual(["HDN-2610-203561"]);
     expect(await pick({ service: "water", placeId: "place_nha_me", period: null })).toEqual(["HDN-2609-203561", "HDN-2610-203561"]);
     expect(await pick({ service: "water", period: "2026-10" })).toEqual([]); // chưa rõ địa điểm: người dùng chọn trên thẻ
@@ -216,6 +216,35 @@ describe.skipIf(!TEST_DB)("điện/nước trên database thật", async () => {
     const { o: w } = await orderFor(s, water({ placeId: "place_nha_me", billCodes: ["HDN-2610-203561"] }));
     expect((await pay(s, w.id, 1)).status).toBe("PAID");
     expect(await balance(s)).toBe(INITIAL_BALANCE_VND - 420_000 - 156_000);
+  });
+
+  it("không chọn sẵn được hóa đơn: báo kỳ đã trả, kỳ không có, hoặc hết hóa đơn (đặc tả 4.3)", async () => {
+    const s = await createSession();
+    const { preselectForDraft } = await import("@/services/utility/lookup");
+    const run = (c: Record<string, unknown>) => db.transaction((tx) => preselectForDraft(tx, s, c));
+    // Kỳ 09 điện nhà mẹ đã trả sẵn; kỳ 10 vẫn còn nợ
+    const paid = await run({ service: "electricity", placeId: "place_nha_me", period: "2026-09" });
+    expect(paid).toMatchObject({ picked: [], nothingToPay: false });
+    expect(paid.notice).toContain("kỳ 09/2026 đã được thanh toán");
+    expect(paid.notice).toContain("Còn 1 hóa đơn kỳ khác chưa trả (10/2026)");
+    // Kỳ không có trong sổ ("tháng trước" = 11/2026)
+    expect((await run({ service: "water", placeId: "place_can_ho", period: "2026-11" })).notice).toContain("Không có hóa đơn tiền nước căn hộ của tôi kỳ 11/2026");
+    // Trả hết điện nhà mẹ rồi: kỳ 10 đã trả và không còn gì cần trả
+    const { o } = await orderFor(s, elec());
+    expect((await pay(s, o.id, 1)).status).toBe("PAID");
+    const done = await run({ service: "electricity", placeId: "place_nha_me", period: "2026-10" });
+    expect(done).toMatchObject({ picked: [], nothingToPay: true });
+    expect(done.notice).toContain("kỳ 10/2026 đã được thanh toán. Không còn hóa đơn nào cần trả.");
+    expect(await run({ service: "electricity", placeId: "place_nha_me", period: null })).toMatchObject({ picked: [], nothingToPay: true });
+    // Có hóa đơn hợp thì không báo gì
+    expect(await run({ service: "water", placeId: "place_nha_me", period: "2026-10" })).toEqual({ picked: ["HDN-2610-203561"] });
+    // Hết nợ: liệt kê hóa đơn đã trả, kỳ mới trước; phân biệt trả qua ví này với đã thanh toán trước đó
+    const { paidBills } = await import("@/services/utility/lookup");
+    expect(await db.transaction((tx) => paidBills(tx, s, "electricity", "place_nha_me"))).toEqual([
+      { billCode: "HDD-2610-004417", period: "2026-10", amountVnd: 420_000, viaWallet: true },
+      { billCode: "HDD-2609-004417", period: "2026-09", amountVnd: 385_000, viaWallet: false },
+    ]);
+    expect(await db.transaction((tx) => paidBills(tx, s, "water", "place_can_ho"))).toEqual([]);
   });
 
   it("đặt lại phiên: công nợ về trạng thái gốc và hóa đơn trả được lại", async () => {
