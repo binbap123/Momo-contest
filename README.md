@@ -7,6 +7,40 @@ bộ kiểm tra bằng code đối chiếu đơn cuối, ví chỉ ghi nợ khi 
 
 Next.js (App Router) + TypeScript, PostgreSQL trên Supabase, Drizzle ORM, Zod, Gemini qua `@google/genai`, Vitest, Vercel.
 
+## Thư viện, tài sản có sẵn và công cụ AI
+
+**Thư viện** (phiên bản đúng trong `pnpm-lock.yaml`):
+
+| Thư viện | Phiên bản | Dùng để |
+|---|---|---|
+| `next`, `react`, `react-dom` | 16.4.6, 19.3.0 | Khung web (App Router), giao diện |
+| `tailwindcss`, `@tailwindcss/turbopack` | 4.3.3 | CSS; token thiết kế trong `src/app/globals.css` |
+| `drizzle-orm`, `drizzle-kit`, `postgres` | 0.45, 0.31, 4.1 | Truy vấn và migration PostgreSQL |
+| `zod` | 4.6 | Kiểm tra dữ liệu vào API và điều kiện giấy ủy quyền |
+| `@google/genai` | 3.6 | Gọi Gemini để tách lệnh tiếng Việt |
+| `vitest`, `tsx`, `dotenv` | 5.1, 4.23, 18.0 | Test, chạy script đánh giá, đọc biến môi trường cho test |
+| `typescript`, `eslint`, `eslint-config-next` | 5, 9, 16.4.6 | Kiểu và lint |
+
+**Tài sản có sẵn và dữ liệu:**
+
+- Font **Be Vietnam Pro** (Google Fonts, giấy phép SIL OFL) qua `next/font`, tự host khi build.
+- Biểu tượng giao diện tự vẽ bằng SVG (`src/components/icons.tsx`), không dùng bộ icon bên ngoài; `favicon.ico` từ khung Next.js.
+- **Cổng thanh toán MoMo môi trường thử nghiệm** (`test-payment.momo.vn`) với khóa test công khai trong tài liệu MoMo
+  (`src/core/momo.ts`); không dùng tiền thật.
+- Toàn bộ danh mục chuyến xe, suất chiếu, rạp, nhà xe, địa điểm, mã khách, công nợ, người nhận và số thuê bao là **dữ liệu hư cấu**
+  do nhóm tự đặt (`src/services/*/data.ts`). Tên các nhà mạng (Viettel, MobiFone, VinaPhone, Vietnamobile) là tên thật để nhận diện
+  đầu số; mã gói, giá và số thuê bao là dữ liệu mô phỏng.
+
+**Công cụ AI:**
+
+- **Trong sản phẩm:** Google **Gemini** (`gemini-3.5-flash-lite`, model dự phòng cấu hình được) tách câu lệnh tiếng Việt thành giấy
+  ủy quyền nháp. Gemini chỉ đề xuất; mọi quyết định cho trả hay chặn là **bộ kiểm tra bằng code** (`src/core/verify.ts`), không qua AI.
+  Không có khóa Gemini thì câu mẫu dùng kết quả lưu sẵn và người dùng nhập điều kiện bằng tay.
+- **Khi phát triển:** **Claude Code** (Anthropic) hỗ trợ viết code, test, bộ đánh giá và tài liệu; các commit có AI hỗ trợ ghi
+  `Co-Authored-By` trong lịch sử git. Nhóm đọc lại, chạy test và tự quyết định trước khi merge.
+- **Khi làm bài nộp:** **Claude** (Anthropic) hỗ trợ soạn slide trình bày. Số liệu trong slide lấy từ báo cáo đã chạy trong
+  `eval/results/`.
+
 ## Chạy trên máy (không cần Supabase)
 
 Cần: **Node.js 20+**, **pnpm** (`corepack enable` hoặc `npm i -g pnpm`), **Docker Desktop** đang mở.
