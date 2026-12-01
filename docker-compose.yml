@@ -1,0 +1,26 @@
+# PostgreSQL chạy trên máy cho giám khảo / người mới: `pnpm db:setup` dựng container này và tạo bảng.
+# Cổng 5434 trên máy (tránh đụng Postgres có sẵn ở 5432). Dữ liệu là hư cấu, mật khẩu chỉ dùng trên máy.
+# Tên cố định để giải nén ZIP vào thư mục tên gì cũng dùng chung container và dữ liệu.
+name: vi-uy-quyen
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: vi-uy-quyen-db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: vi_uy_quyen
+    ports:
+      - "5434:5432"
+    volumes:
+      - vi-uy-quyen-data:/var/lib/postgresql/data
+      # Tạo thêm database vi_test cho test ghi nợ (tests/*.db.test.ts), tách khỏi dữ liệu demo.
+      - ./docker/init-test-db.sql:/docker-entrypoint-initdb.d/init-test-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d vi_uy_quyen"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  vi-uy-quyen-data:
