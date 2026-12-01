@@ -1,11 +1,17 @@
 "use client";
 // Thẻ ủy quyền (đặc tả mục 7.2): điều kiện đã hiểu, trường thiếu (đỏ), trường code tự hiểu (vàng), câu hỏi làm rõ, nút xác nhận.
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+// Chia "Thông tin chính" và "Tùy chọn bổ sung"; nhóm có trường thiếu/lỗi tự mở và focus tới trường lỗi.
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { Catalog, Choice, Conditions, Confirmed, MandateDraft, Service } from "./types";
-import { FIELD_LABEL, SERVICE_ICON, SERVICE_LABEL, dateTime, dayLabel, escalateLabel, vnd } from "./format";
-import { Badge, Button, Notice } from "./ui";
+import { FIELD_LABEL, SERVICE_LABEL, dateTime, dayLabel, escalateLabel, vnd } from "./format";
+import { Badge, Button, Notice, SectionTitle, scrollToEl } from "./ui";
+import { Icon, ServiceIcon } from "./icons";
 import { api } from "./api";
 import { CarrierLogo } from "./DataPackagePicker";
+import {
+  ALLOCATION_OPTS, BUS_ZONE_OPTS, DECK_OPTS, FORMAT_OPTS, LANGUAGE_OPTS, MOVIE_ZONE_OPTS, NETWORK_OPTS, OPTIONAL_KEYS, POSITION_OPTS,
+  conditionSummary, type Opt,
+} from "./conditions";
 import { detectCarrier, formatMsisdn, normalizeMsisdn } from "@/services/mobile/carriers";
 
 /** Câu hỏi làm rõ cho từng trường còn thiếu. */
@@ -30,6 +36,9 @@ const DEFAULTS: Record<Service, Conditions> = {
 };
 
 const topKey = (k: string) => k.split(".")[0];
+/** Trường lỗi nằm chung một ô với trường khác: dùng khóa của ô để focus. */
+const FIELD_ALIAS: Record<string, string> = { departTo: "departFrom", timeTo: "timeFrom", contactId: "subscriberId" };
+const cellKey = (k: string) => FIELD_ALIAS[k] ?? k;
 
 /** So sánh điều kiện không phụ thuộc thứ tự khóa (máy chủ trả về theo thứ tự của Zod). */
 function stable(v: unknown): string {
@@ -42,76 +51,108 @@ function stable(v: unknown): string {
 }
 
 /** Hành động mời làm tiếp khi thẻ điện/nước không còn hóa đơn (lệnh "điện lẫn nước": kiểm tra hóa đơn nước). */
-export type NextAction = { label: string; onClick: () => void; busy: boolean };
+export type NextAction = { label: string; service?: Service; onClick: () => void; busy: boolean };
 
-export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error, onConfirm, next }: {
+type Tone = "ok" | "missing" | "assumed";
+
+export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error, errorKeys, onConfirm, onDirtyChange, next }: {
   draft: MandateDraft; confirmed: Confirmed | null; catalog: Catalog; sessionId: string | null; busy: boolean; error: string | null;
-  onConfirm: (conditions: Conditions) => void; next?: NextAction;
+  /** Khóa các trường máy chủ báo thiếu/sai ở lần xác nhận gần nhất. */
+  errorKeys?: string[];
+  onConfirm: (conditions: Conditions) => void; onDirtyChange?: (dirty: boolean) => void; next?: NextAction;
 }) {
+  const uid = useId();
+  const fid = (k: string) => `${uid}-${k}`;
+  const rootRef = useRef<HTMLDivElement>(null);
   const [c, setC] = useState<Conditions>(() => ({ ...draft.conditions }));
   const [touched, setTouched] = useState<Set<string>>(() => new Set());
   const [phone, setPhone] = useState(""); // gói data: số nhập tay
   // Điện/nước: khoá "dịch vụ|địa điểm" mà danh sách hóa đơn vừa báo là không còn hóa đơn nào cần trả.
   const [noBills, setNoBills] = useState<string | null>(null);
   const onEmpty = useCallback((key: string | null) => setNoBills(key), []);
+  const [optOpen, setOptOpen] = useState(false);
+  const [rawOpen] = useState(!confirmed); // lời dặn gốc mở sẵn khi còn là bản nháp
+  // Trường lỗi của lần xác nhận gần nhất: tô đỏ tới khi người dùng sửa lại trường đó.
+  const [err, setErr] = useState<{ error: string | null; fixed: Set<string> }>({ error, fixed: new Set() });
+  if (err.error !== error) setErr({ error, fixed: new Set() });
   const service = c.service as Service | undefined;
 
   const set = (key: string, value: unknown) => {
     setC((prev) => ({ ...prev, [key]: value }));
     setTouched((t) => new Set(t).add(key));
+    setErr((e) => ({ ...e, fixed: new Set(e.fixed).add(cellKey(key)) }));
   };
+  const errorSet = new Set((error ? errorKeys ?? [] : []).map((k) => cellKey(topKey(k))).filter((k) => !err.fixed.has(k)));
   const missing = new Set(draft.missing.map(topKey).filter((k) => !touched.has(k)));
   const assumed = new Set(draft.assumptions.map(topKey).filter((k) => !touched.has(k)));
   const dirty = confirmed !== null && stable(confirmed.conditions) !== stable(c);
   const empty = (service === "electricity" || service === "water") && typeof c.placeId === "string"
     && noBills === `${service}|${c.placeId}`;
 
-  const tone = (key: string) => (missing.has(key) || (c[key] === undefined && key !== "service") ? "missing" : assumed.has(key) ? "assumed" : "ok");
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
+
+  // Xác nhận bị từ chối: cuộn và focus tới trường lỗi đầu tiên (nhóm chứa nó đã tự mở ở lần render này).
+  useEffect(() => {
+    if (!error || !errorKeys?.length) return;
+    const root = rootRef.current;
+    for (const k of errorKeys.map((x) => cellKey(topKey(x)))) {
+      const cell = root?.querySelector<HTMLElement>(`[data-field="${k}"]`);
+      if (!cell) continue;
+      scrollToEl(cell, "center");
+      (cell.querySelector<HTMLElement>("input:not([disabled]), select, textarea, button:not([disabled])") ?? cell).focus({ preventScroll: true });
+      return;
+    }
+  }, [error, errorKeys]);
+
+  const tone = (key: string): Tone => (missing.has(key) || errorSet.has(key) || (c[key] === undefined && key !== "service") ? "missing" : assumed.has(key) ? "assumed" : "ok");
+  const optTone = (key: string): Tone => (missing.has(key) || errorSet.has(key) ? "missing" : assumed.has(key) ? "assumed" : "ok");
   const choicesFor = (key: string, fallback: Choice[]) => draft.choices[key]?.length ? draft.choices[key] : fallback;
 
   const row = (key: string, input: ReactNode, hint?: ReactNode, wide?: boolean) => (
-    <Field key={key} label={FIELD_LABEL[key] ?? key} tone={tone(key)} hint={hint} wide={wide}>{input}</Field>
+    <Field key={key} fieldKey={key} htmlFor={fid(key)} label={FIELD_LABEL[key] ?? key} tone={tone(key)} hint={hint} wide={wide}>{input}</Field>
   );
   const str = (k: string) => (typeof c[k] === "string" ? (c[k] as string) : "");
   const num = (k: string) => (typeof c[k] === "number" ? String(c[k]) : "");
   const select = (k: string, options: Choice[], placeholder = "Chọn…") => (
-    <select className="field" value={str(k)} onChange={(e) => set(k, e.target.value || undefined)}>
+    <select id={fid(k)} className="field" value={str(k)} onChange={(e) => set(k, e.target.value || undefined)}>
       <option value="">{placeholder}</option>
       {options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
     </select>
   );
-  const enumSelect = (k: string, options: [string, string][]) => select(k, options.map(([id, label]) => ({ id, label })));
+  const enumSelect = (k: string, options: Opt[]) => select(k, options.map(([id, label]) => ({ id, label })));
   /** Ô tùy chọn: bỏ trống nghĩa là "sao cũng được" (không tô đỏ). Chọn "any" thì xoá điều kiện. */
-  const optionalSelect = (k: string, label: string, options: [string, string][], hint?: ReactNode) => (
-    <Field key={k} label={label} tone={assumed.has(k) ? "assumed" : "ok"} hint={hint}>
-      <select className="field" value={str(k) || "any"} onChange={(e) => set(k, e.target.value === "any" ? undefined : e.target.value)}>
+  const optionalSelect = (k: string, label: string, options: Opt[], hint?: ReactNode) => (
+    <Field key={k} fieldKey={k} htmlFor={fid(k)} label={label} tone={optTone(k)} hint={hint}>
+      <select id={fid(k)} className="field" value={str(k) || "any"} onChange={(e) => set(k, e.target.value === "any" ? undefined : e.target.value)}>
         {options.map(([id, text]) => <option key={id} value={id}>{text}</option>)}
       </select>
     </Field>
   );
   /** Lời dặn vị trí máy chưa kiểm được: hiện rõ để người dùng xoá hoặc sửa, nếu giữ thì ví dừng lại hỏi. */
   const seatNoteField = () => typeof c.seatNote === "string" && c.seatNote ? (
-    <Field key="seatNote" wide label={FIELD_LABEL.seatNote} tone="assumed"
+    <Field key="seatNote" fieldKey="seatNote" htmlFor={fid("seatNote")} wide label={FIELD_LABEL.seatNote} tone="assumed"
       hint="Ví chưa tự kiểm được yêu cầu này nên sẽ dừng lại hỏi (CẦN LÀM RÕ). Xoá nếu không bắt buộc.">
       <div className="flex gap-2">
-        <input className="field" value={str("seatNote")} onChange={(e) => set("seatNote", e.target.value || undefined)} />
-        <Button size="sm" variant="secondary" onClick={() => set("seatNote", undefined)}>Bỏ yêu cầu</Button>
+        <input id={fid("seatNote")} className="field" value={str("seatNote")} onChange={(e) => set("seatNote", e.target.value || undefined)} />
+        <Button variant="secondary" icon="dismiss" onClick={() => set("seatNote", undefined)}>Bỏ yêu cầu</Button>
       </div>
     </Field>
   ) : null;
   const numberInput = (k: string, step = 1, min = 1) => (
-    <input className="field" type="number" min={min} step={step} value={num(k)}
+    <input id={fid(k)} className="field money" type="number" inputMode="decimal" min={min} step={step} value={num(k)}
       onChange={(e) => set(k, e.target.value === "" ? undefined : Number(e.target.value))} />
   );
-  const time = (k: string) => <input className="field" type="time" value={str(k)} onChange={(e) => set(k, e.target.value || undefined)} />;
+  const time = (k: string, label: string) => (
+    <input id={fid(k)} aria-label={label} className="field" type="time" value={str(k)} onChange={(e) => set(k, e.target.value || undefined)} />
+  );
   const check = (k: string, label: string) => (
-    <label className="flex items-center gap-2 py-1.5 text-sm">
-      <input type="checkbox" className="size-4 accent-brand-600" checked={c[k] === true} onChange={(e) => set(k, e.target.checked)} />
+    <label className="flex min-h-10 items-center gap-2.5 text-sm text-ink">
+      <input type="checkbox" className="size-[18px]" checked={c[k] === true} onChange={(e) => set(k, e.target.checked)} />
       {label}
     </label>
   );
   const dateInput = (k: string) => (
-    <input className="field" type="date" value={str(k)} onChange={(e) => set(k, e.target.value || undefined)} />
+    <input id={fid(k)} className="field" type="date" value={str(k)} onChange={(e) => set(k, e.target.value || undefined)} />
   );
 
   const budget = c.budget as { op?: "lte" | "lt"; amountVnd?: number } | undefined;
@@ -129,18 +170,17 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
       set("operatorIds", next.length ? next : null);
     };
     return (
-      <Field key="operatorIds" wide label={FIELD_LABEL.operatorIds} tone={missing.has("operatorIds") ? "missing" : assumed.has("operatorIds") ? "assumed" : "ok"}
+      <Field key="operatorIds" fieldKey="operatorIds" wide label={FIELD_LABEL.operatorIds} tone={optTone("operatorIds")}
         hint="Không chọn nhà xe nào = đi xe nào cũng được. Đã chọn thì đơn của nhà xe khác sẽ bị chặn.">
-        <div className="flex flex-wrap gap-x-4">
+        <div className="flex flex-wrap gap-x-5">
           {choicesFor("operatorIds", catalog.operators).map((x) => (
-            <label key={x.id} className="flex items-center gap-2 py-1.5 text-sm">
-              <input type="checkbox" className="size-4 accent-brand-600" checked={picked.includes(x.id)}
-                onChange={(e) => toggle(x.id, e.target.checked)} />
+            <label key={x.id} className="flex min-h-10 items-center gap-2.5 text-sm text-ink">
+              <input type="checkbox" className="size-[18px]" checked={picked.includes(x.id)} onChange={(e) => toggle(x.id, e.target.checked)} />
               {x.label}
             </label>
           ))}
-          <label className="flex items-center gap-2 py-1.5 text-sm text-zinc-500">
-            <input type="checkbox" className="size-4 accent-brand-600" checked={anyOp} onChange={() => set("operatorIds", null)} />
+          <label className="flex min-h-10 items-center gap-2.5 text-sm text-ink-2">
+            <input type="checkbox" className="size-[18px]" checked={anyOp} onChange={() => set("operatorIds", null)} />
             Nhà xe nào cũng được
           </label>
         </div>
@@ -148,27 +188,37 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
     );
   }
 
-  function fieldsFor(s: Service): ReactNode[] {
+  const timeRange = (key: string, label: string, from: string, to: string) => (
+    <Field key={key} fieldKey={from} label={label} tone={tone(from) === "ok" ? tone(to) : tone(from)}>
+      <div className="flex items-center gap-2">{time(from, `${label}: từ`)}<Icon name="arrowRight" className="size-4 text-ink-3" />{time(to, `${label}: đến`)}</div>
+    </Field>
+  );
+
+  function fieldsFor(s: Service): { main: ReactNode[]; optional: ReactNode[] } {
     switch (s) {
-      case "bus": return [
-        row("origin", select("origin", choicesFor("origin", catalog.cities))),
-        row("destination", select("destination", choicesFor("destination", catalog.cities))),
-        row("date", dateInput("date"), typeof c.date === "string" ? dayLabel(c.date) : undefined),
-        <TimeRange key="t" label="Khung giờ khởi hành" from={time("departFrom")} to={time("departTo")} tone={tone("departFrom") === "ok" ? tone("departTo") : tone("departFrom")} />,
-        row("quantity", numberInput("quantity")),
-        row("deck", enumSelect("deck", [["any", "Tầng nào cũng được"], ["lower", "Tầng dưới"], ["upper", "Tầng trên"]])),
-        <Field key="adj" label="Vị trí" tone="ok">{check("seatsAdjacent", "Các giường phải cạnh nhau")}</Field>,
-        optionalSelect("zone", FIELD_LABEL.zone, [["any", "Chỗ nào cũng được"], ["front", "Đầu xe (hàng 1–2)"], ["middle", "Giữa xe (hàng 3–4)"], ["back", "Cuối xe (hàng 5–6)"]]),
-        optionalSelect("position", FIELD_LABEL.position, [["any", "Sao cũng được"], ["window", "Cạnh cửa sổ"], ["aisle", "Cạnh lối đi"]],
-          (c.quantity as number) > 1 ? "Đặt nhiều giường: ít nhất một giường đạt yêu cầu này." : undefined),
-        operatorField(),
-        seatNoteField(),
-        <Field key="esc" label="Dặn phải hỏi" tone={assumed.has("escalateIf") ? "assumed" : "ok"}
-          hint="Chuyến khởi hành sau giờ này sẽ không tự chọn, AI phải hỏi bạn trước.">
-          <input className="field" type="time" value={afterTime}
-            onChange={(e) => set("escalateIf", [...escalate.filter((x) => !x.startsWith("after:")), ...(e.target.value ? [`after:${e.target.value}`] : [])])} />
-        </Field>,
-      ];
+      case "bus": return {
+        main: [
+          row("origin", select("origin", choicesFor("origin", catalog.cities))),
+          row("destination", select("destination", choicesFor("destination", catalog.cities))),
+          row("date", dateInput("date"), typeof c.date === "string" ? dayLabel(c.date) : undefined),
+          timeRange("t", "Khung giờ khởi hành", "departFrom", "departTo"),
+          row("quantity", numberInput("quantity")),
+        ],
+        optional: [
+          <Field key="deck" fieldKey="deck" htmlFor={fid("deck")} label={FIELD_LABEL.deck} tone={optTone("deck")}>{enumSelect("deck", DECK_OPTS)}</Field>,
+          <Field key="adj" fieldKey="seatsAdjacent" label="Vị trí" tone={optTone("seatsAdjacent")}>{check("seatsAdjacent", "Các giường phải cạnh nhau")}</Field>,
+          optionalSelect("zone", FIELD_LABEL.zone, BUS_ZONE_OPTS),
+          optionalSelect("position", FIELD_LABEL.position, POSITION_OPTS,
+            (c.quantity as number) > 1 ? "Đặt nhiều giường: ít nhất một giường đạt yêu cầu này." : undefined),
+          operatorField(),
+          seatNoteField(),
+          <Field key="esc" fieldKey="escalateIf" htmlFor={fid("escalateIf")} label="Dặn phải hỏi" tone={optTone("escalateIf")}
+            hint="Chuyến khởi hành sau giờ này sẽ không tự chọn, AI phải hỏi bạn trước.">
+            <input id={fid("escalateIf")} className="field" type="time" value={afterTime}
+              onChange={(e) => set("escalateIf", [...escalate.filter((x) => !x.startsWith("after:")), ...(e.target.value ? [`after:${e.target.value}`] : [])])} />
+          </Field>,
+        ],
+      };
       case "movie": {
         // Phạm vi rạp (đặc tả 4.2): một hoặc vài rạp cụ thể, hoặc "mọi rạp trong danh mục" (null). Chưa chọn = undefined -> phải hỏi.
         const picked = Array.isArray(c.cinemaIds) ? (c.cinemaIds as string[]) : [];
@@ -177,59 +227,67 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
           const next = on ? [...picked.filter((x) => x !== id), id] : picked.filter((x) => x !== id);
           set("cinemaIds", next.length ? next : undefined);
         };
-        return [
-        row("movieId", select("movieId", choicesFor("movieId", catalog.movies), "Chọn phim…")),
-        <Field key="cinemaIds" wide label={FIELD_LABEL.cinemaIds} tone={c.cinemaIds === undefined || missing.has("cinemaIds") ? "missing" : "ok"}
-          hint="Chọn rạp cụ thể, hoặc cho phép tìm ở mọi rạp trong danh mục.">
-          <div className="flex flex-wrap gap-x-4">
-            {choicesFor("cinemaIds", catalog.cinemas).map((x) => (
-              <label key={x.id} className="flex items-center gap-2 py-1.5 text-sm">
-                <input type="checkbox" className="size-4 accent-brand-600" disabled={anyCinema}
-                  checked={picked.includes(x.id)} onChange={(e) => toggleCinema(x.id, e.target.checked)} />
-                {x.label}
-              </label>
-            ))}
-            <label className="flex items-center gap-2 py-1.5 text-sm">
-              <input type="checkbox" className="size-4 accent-brand-600" checked={anyCinema}
-                onChange={(e) => set("cinemaIds", e.target.checked ? null : undefined)} />
-              Mọi rạp trong danh mục
-            </label>
-          </div>
-        </Field>,
-        row("date", dateInput("date"), typeof c.date === "string" ? dayLabel(c.date) : undefined),
-        <TimeRange key="t" label="Khung giờ suất chiếu" from={time("timeFrom")} to={time("timeTo")} tone={tone("timeFrom") === "ok" ? tone("timeTo") : tone("timeFrom")} />,
-        row("quantity", numberInput("quantity")),
-        row("language", enumSelect("language", [["any", "Bản nào cũng được"], ["subtitled", "Phụ đề"], ["dubbed", "Lồng tiếng"]])),
-        optionalSelect("format", FIELD_LABEL.format, [["any", "2D hay 3D đều được"], ["2D", "2D"], ["3D", "3D"]]),
-        optionalSelect("zone", FIELD_LABEL.zone, [["any", "Chỗ nào cũng được"], ["front", "Hàng đầu (A–B, gần màn hình)"], ["middle", "Hàng giữa (C–D)"], ["back", "Hàng cuối (E–F)"]]),
-        seatNoteField(),
-        <Field key="opt" label="Yêu cầu khác" tone="ok">
-          {check("seatsAdjacent", "Ghế cạnh nhau")}
-          {check("noCombo", "Không mua combo")}
-        </Field>,
-        ];
+        return {
+          main: [
+            row("movieId", select("movieId", choicesFor("movieId", catalog.movies), "Chọn phim…")),
+            <Field key="cinemaIds" fieldKey="cinemaIds" wide label={FIELD_LABEL.cinemaIds}
+              tone={c.cinemaIds === undefined || missing.has("cinemaIds") || errorSet.has("cinemaIds") ? "missing" : "ok"}
+              hint="Chọn rạp cụ thể, hoặc cho phép tìm ở mọi rạp trong danh mục.">
+              <div className="flex flex-wrap gap-x-5">
+                {choicesFor("cinemaIds", catalog.cinemas).map((x) => (
+                  <label key={x.id} className={`flex min-h-10 items-center gap-2.5 text-sm ${anyCinema ? "text-ink-3" : "text-ink"}`}>
+                    <input type="checkbox" className="size-[18px]" disabled={anyCinema}
+                      checked={picked.includes(x.id)} onChange={(e) => toggleCinema(x.id, e.target.checked)} />
+                    {x.label}
+                  </label>
+                ))}
+                <label className="flex min-h-10 items-center gap-2.5 text-sm text-ink">
+                  <input type="checkbox" className="size-[18px]" checked={anyCinema}
+                    onChange={(e) => set("cinemaIds", e.target.checked ? null : undefined)} />
+                  Mọi rạp trong danh mục
+                </label>
+              </div>
+            </Field>,
+            row("date", dateInput("date"), typeof c.date === "string" ? dayLabel(c.date) : undefined),
+            timeRange("t", "Khung giờ suất chiếu", "timeFrom", "timeTo"),
+            row("quantity", numberInput("quantity")),
+            row("language", enumSelect("language", LANGUAGE_OPTS)),
+          ],
+          optional: [
+            optionalSelect("format", FIELD_LABEL.format, FORMAT_OPTS),
+            optionalSelect("zone", FIELD_LABEL.zone, MOVIE_ZONE_OPTS),
+            seatNoteField(),
+            <Field key="opt" fieldKey="seatsAdjacent" label="Yêu cầu khác" tone="ok">
+              {check("seatsAdjacent", "Ghế cạnh nhau")}
+              {check("noCombo", "Không mua combo")}
+            </Field>,
+          ],
+        };
       }
       case "electricity":
-      case "water": return [
-        row("placeId", (
-          <select className="field" value={str("placeId")} onChange={(e) => {
-            // Đổi địa điểm thì danh sách hóa đơn đổi theo: bỏ các hóa đơn đã chọn của địa điểm cũ
-            setC((p) => ({ ...p, placeId: e.target.value || undefined, billCodes: undefined, period: null }));
-            setTouched((t) => new Set(t).add("placeId").add("billCodes"));
-          }}>
-            <option value="">Chọn…</option>
-            {choicesFor("placeId", catalog.places).map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
-          </select>
-        ), "Mã khách lấy từ danh bạ địa điểm, AI không tự suy ra.", true),
-        <Field key="billCodes" wide label={FIELD_LABEL.billCodes} tone={empty ? "ok" : tone("billCodes")}
-          hint={empty ? undefined : "Tick từng hóa đơn muốn trả. Ví chỉ trả đúng các hóa đơn này, đúng số tiền ghi trong công nợ."}>
-          <BillPicker sessionId={sessionId} service={s} placeId={str("placeId")} next={next}
-            placeName={catalog.places.find((p) => p.id === str("placeId"))?.label.split(" · ")[0] ?? ""}
-            picked={Array.isArray(c.billCodes) ? (c.billCodes as string[]) : []}
-            onEmpty={onEmpty}
-            onChange={(codes) => set("billCodes", codes.length ? codes : undefined)} />
-        </Field>,
-      ];
+      case "water": return {
+        main: [
+          row("placeId", (
+            <select id={fid("placeId")} className="field" value={str("placeId")} onChange={(e) => {
+              // Đổi địa điểm thì danh sách hóa đơn đổi theo: bỏ các hóa đơn đã chọn của địa điểm cũ
+              setC((p) => ({ ...p, placeId: e.target.value || undefined, billCodes: undefined, period: null }));
+              setTouched((t) => new Set(t).add("placeId").add("billCodes"));
+            }}>
+              <option value="">Chọn…</option>
+              {choicesFor("placeId", catalog.places).map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+            </select>
+          ), "Mã khách lấy từ danh bạ địa điểm, AI không tự suy ra.", true),
+          <Field key="billCodes" fieldKey="billCodes" wide label={FIELD_LABEL.billCodes} tone={empty ? "ok" : tone("billCodes")}
+            hint={empty ? undefined : "Tick từng hóa đơn muốn trả. Ví chỉ trả đúng các hóa đơn này, đúng số tiền ghi trong công nợ."}>
+            <BillPicker sessionId={sessionId} service={s} placeId={str("placeId")} next={next}
+              placeName={catalog.places.find((p) => p.id === str("placeId"))?.label.split(" · ")[0] ?? ""}
+              picked={Array.isArray(c.billCodes) ? (c.billCodes as string[]) : []}
+              onEmpty={onEmpty}
+              onChange={(codes) => set("billCodes", codes.length ? codes : undefined)} />
+          </Field>,
+        ],
+        optional: [<OptionalCap key="cap" id={fid("budget")} budget={budget} onChange={(b) => set("budget", b)} />],
+      };
       case "mobile_data": {
         const subs = draft.choices.subscriberId?.length ? draft.choices.subscriberId
           : catalog.subscribers.filter((x) => !c.contactId || x.contactId === c.contactId);
@@ -241,49 +299,57 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
         const setSub = (id: string | undefined, contactId: string | undefined) => {
           setC((p) => ({ ...p, subscriberId: id, contactId: contactId ?? p.contactId }));
           setTouched((t) => new Set(t).add("subscriberId").add("contactId"));
+          setErr((e) => ({ ...e, fixed: new Set(e.fixed).add("subscriberId") }));
         };
-        return [
-          <Field key="sub" wide label={FIELD_LABEL.subscriberId} tone={tone("subscriberId") === "ok" ? tone("contactId") : tone("subscriberId")}
-            hint="Nhà mạng nhận diện theo đầu số và là bên nhận tiền. Số nhập tay được coi là trả trước, chỉ 4G.">
-            <div className="flex items-center gap-2">
-              <CarrierLogo carrierId={subCarrier} size="sm" />
-              <select className="field" value={subId} onChange={(e) => {
-                const sub = catalog.subscribers.find((x) => x.id === e.target.value);
-                setPhone("");
-                setSub(sub?.id, sub?.contactId);
-              }}>
-                <option value="">Chọn số trong danh bạ…</option>
-                {typed && <option value={subId}>Số nhập tay: {formatMsisdn(typed)}</option>}
-                {subs.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
-              </select>
-            </div>
-            <div className="mt-2 flex items-center gap-2">
-              <input className="field" inputMode="tel" placeholder="Hoặc nhập số điện thoại, vd 0912 345 678" value={phone}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  setPhone(v);
-                  const n = normalizeMsisdn(v);
-                  if (n && detectCarrier(n)) setSub(`tel:${n}`, `tel:${n}`);
-                }} />
-              {phone && (
-                <span className={`shrink-0 text-xs ${phoneCarrier && phoneOk ? "text-emerald-700" : "text-red-600"}`}>
-                  {!phoneOk ? "Chưa đủ 10 số" : phoneCarrier ? phoneCarrier.name : "Đầu số lạ"}
-                </span>
-              )}
-            </div>
-          </Field>,
-          row("gb", numberInput("gb", 0.5, 0.5)),
-          row("allocation", enumSelect("allocation", [["daily", "Mỗi ngày"], ["total", "Tổng cả kỳ"]])),
-          row("days", numberInput("days")),
-          row("network", enumSelect("network", [["any", "4G hoặc 5G"], ["4g", "Chỉ 4G"], ["5g", "Chỉ 5G"]])),
-          <Field key="renew" label={FIELD_LABEL.autoRenew} tone={missing.has("autoRenew") ? "missing" : assumed.has("autoRenew") ? "assumed" : "ok"}>
-            <label className="flex items-center gap-2 py-1.5 text-sm">
-              <input type="checkbox" className="size-4 accent-brand-600" checked={c.autoRenew === false}
-                onChange={(e) => set("autoRenew", e.target.checked ? false : undefined)} />
-              Mua một lần, hết gói thì dừng
-            </label>
-          </Field>,
-        ];
+        return {
+          main: [
+            <Field key="sub" fieldKey="subscriberId" htmlFor={fid("subscriberId")} wide label={FIELD_LABEL.subscriberId}
+              tone={tone("subscriberId") === "ok" ? tone("contactId") : tone("subscriberId")}
+              hint="Nhà mạng nhận diện theo đầu số và là bên nhận tiền. Số nhập tay được coi là trả trước, chỉ 4G.">
+              <div className="flex items-center gap-2">
+                <CarrierLogo carrierId={subCarrier} size="sm" />
+                <select id={fid("subscriberId")} className="field" value={subId} onChange={(e) => {
+                  const sub = catalog.subscribers.find((x) => x.id === e.target.value);
+                  setPhone("");
+                  setSub(sub?.id, sub?.contactId);
+                }}>
+                  <option value="">Chọn số trong danh bạ…</option>
+                  {typed && <option value={subId}>Số nhập tay: {formatMsisdn(typed)}</option>}
+                  {subs.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+                </select>
+              </div>
+              <div className="mt-2 flex items-center gap-2">
+                <input className="field" inputMode="tel" aria-label="Hoặc nhập số điện thoại" placeholder="Hoặc nhập số điện thoại, vd 0912 345 678" value={phone}
+                  aria-describedby={phone ? fid("phone-state") : undefined}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setPhone(v);
+                    const n = normalizeMsisdn(v);
+                    if (n && detectCarrier(n)) setSub(`tel:${n}`, `tel:${n}`);
+                  }} />
+                {phone && (
+                  <span id={fid("phone-state")} role="status" className={`inline-flex shrink-0 items-center gap-1 text-sm ${phoneCarrier && phoneOk ? "text-success" : "text-danger"}`}>
+                    <Icon name={phoneCarrier && phoneOk ? "checkCircle" : "warning"} className="size-4" />
+                    {!phoneOk ? "Chưa đủ 10 số" : phoneCarrier ? phoneCarrier.name : "Đầu số lạ"}
+                  </span>
+                )}
+              </div>
+            </Field>,
+            row("gb", numberInput("gb", 0.5, 0.5)),
+            row("allocation", enumSelect("allocation", ALLOCATION_OPTS)),
+            row("days", numberInput("days")),
+            <Field key="renew" fieldKey="autoRenew" label={FIELD_LABEL.autoRenew} tone={optTone("autoRenew")}>
+              <label className="flex min-h-10 items-center gap-2.5 text-sm text-ink">
+                <input type="checkbox" className="size-[18px]" checked={c.autoRenew === false}
+                  onChange={(e) => set("autoRenew", e.target.checked ? false : undefined)} />
+                Mua một lần, hết gói thì dừng
+              </label>
+            </Field>,
+          ],
+          optional: [
+            <Field key="network" fieldKey="network" htmlFor={fid("network")} label={FIELD_LABEL.network} tone={optTone("network")}>{enumSelect("network", NETWORK_OPTS)}</Field>,
+          ],
+        };
       }
     }
   }
@@ -294,73 +360,122 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
     ? draft.billNotice : null;
   const questions = [...missing].filter((k) => QUESTION[k] && !((billNotice || empty) && k === "billCodes"));
   const notSupported = service && !catalog.services.includes(service);
+  const isBill = service === "electricity" || service === "water";
+  const fields = service ? fieldsFor(service) : null;
+
+  // Nhóm tùy chọn: tự mở khi có trường thiếu, AI tự hiểu, lỗi, hoặc lời dặn máy chưa kiểm được.
+  const optKeys = service ? OPTIONAL_KEYS[service] : [];
+  const optAttention = optKeys.some((k) => missing.has(k) || assumed.has(k) || errorSet.has(cellKey(k)))
+    || (optKeys.includes("seatNote") && typeof c.seatNote === "string" && c.seatNote !== "");
+  const optShown = optOpen || optAttention;
+  const summary = conditionSummary(c, catalog);
+  const optSummary = summary.filter((i) => optKeys.includes(i.key));
 
   return (
-    <div className="space-y-4">
-      <blockquote className="rounded-xl bg-zinc-50 px-3.5 py-2.5 text-sm text-zinc-700">
-        <span className="text-xs font-medium uppercase tracking-wide text-zinc-500">Lời dặn gốc</span>
-        <p className="mt-0.5">“{draft.rawText || "(nhập tay)"}”</p>
-      </blockquote>
+    <div ref={rootRef} className="space-y-5">
+      <div className="flex flex-wrap items-center gap-2">
+        {!confirmed && <Badge icon="document">Bản nháp · chưa xác nhận</Badge>}
+        {confirmed && !dirty && <Badge tone="green" icon="checkCircle">Đã xác nhận · phiên bản {confirmed.version}</Badge>}
+        {confirmed && dirty && <Badge tone="amber" icon="edit">Đã sửa · cần xác nhận lại</Badge>}
+        {confirmed && <span className="text-sm text-ink-3">Hiệu lực đến {dateTime(confirmed.expiresAt)}</span>}
+      </div>
+
+      <details open={rawOpen} className="group rounded-ctl-lg border border-stroke bg-surface-2">
+        <summary className="flex cursor-pointer list-none items-center gap-2 px-3.5 py-2.5 text-sm font-medium text-ink-2 [&::-webkit-details-marker]:hidden">
+          <Icon name="chevronRight" className="size-4 transition-transform group-open:rotate-90" />
+          Lời dặn gốc
+        </summary>
+        <p className="px-3.5 pb-3 text-[15px] leading-relaxed text-ink">“{draft.rawText || "(nhập tay)"}”</p>
+      </details>
 
       {questions.length > 0 && (
-        <Notice tone="amber">
-          <div className="mb-1 font-semibold">AI cần bạn làm rõ trước khi tìm</div>
+        <Notice tone="amber" icon="question" title="Cần bạn làm rõ trước khi tìm">
           <ul className="list-disc space-y-0.5 pl-5">{questions.map((k) => <li key={k}>{QUESTION[k]}</li>)}</ul>
         </Notice>
       )}
-      {billNotice && <Notice tone="blue"><div className="mb-1 font-semibold">Kết quả tra công nợ</div>{billNotice.message}</Notice>}
+      {billNotice && <Notice tone="blue" title="Kết quả tra công nợ">{billNotice.message}</Notice>}
 
-      <Field label="Dịch vụ" tone={service ? "ok" : "missing"}>
-        <select className="field" value={service ?? ""} onChange={(e) => {
-          const s = e.target.value as Service;
-          if (!s) return;
-          const bill = s === "electricity" || s === "water"; // hóa đơn không cần ngân sách
-          setC({ ...DEFAULTS[s], ...(budget && !bill ? { budget } : {}) });
-          setTouched(new Set(["service"]));
-        }}>
-          <option value="">Chọn dịch vụ…</option>
-          {(Object.keys(SERVICE_LABEL) as Service[]).map((s) => <option key={s} value={s}>{SERVICE_ICON[s]} {SERVICE_LABEL[s]}</option>)}
-        </select>
+      <Field fieldKey="service" htmlFor={fid("service")} label="Dịch vụ" tone={service ? "ok" : "missing"}>
+        <div className="flex items-center gap-2">
+          {service && <ServiceIcon service={service} />}
+          <select id={fid("service")} className="field" value={service ?? ""} onChange={(e) => {
+            const s = e.target.value as Service;
+            if (!s) return;
+            const bill = s === "electricity" || s === "water"; // hóa đơn không cần ngân sách
+            setC({ ...DEFAULTS[s], ...(budget && !bill ? { budget } : {}) });
+            setTouched(new Set(["service"]));
+          }}>
+            <option value="">Chọn dịch vụ…</option>
+            {(Object.keys(SERVICE_LABEL) as Service[]).map((s) => <option key={s} value={s}>{SERVICE_LABEL[s]}</option>)}
+          </select>
+        </div>
       </Field>
 
-      {service && (
+      {service && fields && (
         <>
-          {service === "electricity" || service === "water" ? null : (
-          <Field label="Ngân sách" tone={tone("budget")}
-            hint={<>“Tối đa 500k” cho phép đúng 500.000đ; “dưới 500k” phải nhỏ hơn hẳn 500.000đ.{budget?.amountVnd ? ` Hiện: ${budget.op === "lt" ? "dưới" : "tối đa"} ${vnd(budget.amountVnd)}.` : ""}</>}>
-            <div className="grid grid-cols-[8.5rem_minmax(0,1fr)] gap-2">
-              <select className="field" value={budget?.op ?? "lte"} onChange={(e) => setBudget({ op: e.target.value as "lte" | "lt" })}>
-                <option value="lte">Tối đa (≤)</option>
-                <option value="lt">Dưới (&lt;)</option>
-              </select>
-              <input className="field" type="number" min={1000} step={1000} placeholder="Số tiền (đồng)" value={budget?.amountVnd ?? ""}
-                onChange={(e) => setBudget({ amountVnd: e.target.value === "" ? undefined : Number(e.target.value) })} />
+          <section className="space-y-3" aria-label="Thông tin chính">
+            <SectionTitle icon="document">Thông tin chính</SectionTitle>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {!isBill && (
+                <Field fieldKey="budget" wide label="Ngân sách" tone={tone("budget")}
+                  hint={<>“Tối đa 500k” cho phép đúng 500.000đ; “dưới 500k” phải nhỏ hơn hẳn 500.000đ.{budget?.amountVnd ? <> Hiện: <b>{budget.op === "lt" ? "dưới" : "tối đa"} {vnd(budget.amountVnd)}</b>.</> : ""}</>}>
+                  <div className="grid grid-cols-[9rem_minmax(0,1fr)] gap-2">
+                    <select aria-label="Cách tính ngân sách" className="field" value={budget?.op ?? "lte"} onChange={(e) => setBudget({ op: e.target.value as "lte" | "lt" })}>
+                      <option value="lte">Tối đa (≤)</option>
+                      <option value="lt">Dưới (&lt;)</option>
+                    </select>
+                    <input aria-label="Số tiền ngân sách (đồng)" className="field money" type="number" inputMode="numeric" min={1000} step={1000}
+                      placeholder="Số tiền (đồng)" value={budget?.amountVnd ?? ""}
+                      onChange={(e) => setBudget({ amountVnd: e.target.value === "" ? undefined : Number(e.target.value) })} />
+                  </div>
+                </Field>
+              )}
+              {fields.main}
             </div>
-          </Field>
-          )}
-          <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">{fieldsFor(service)}</div>
-          {(service === "electricity" || service === "water") && <OptionalCap budget={budget} onChange={(b) => set("budget", b)} />}
-          {escalate.filter((e) => !e.startsWith("after:")).length > 0 && (
-            <div className="flex flex-wrap gap-1.5 text-xs">
-              <span className="text-zinc-500">Dặn phải hỏi:</span>
-              {escalate.filter((e) => !e.startsWith("after:")).map((e) => <Badge key={e} tone="amber">{escalateLabel(e)}</Badge>)}
-            </div>
+            {escalate.filter((e) => !e.startsWith("after:")).length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 text-sm">
+                <span className="text-ink-3">Dặn phải hỏi:</span>
+                {escalate.filter((e) => !e.startsWith("after:")).map((e) => <Badge key={e} tone="amber" icon="question">{escalateLabel(e)}</Badge>)}
+              </div>
+            )}
+          </section>
+
+          {fields.optional.some(Boolean) && (
+            <section className="rounded-ctl-lg border border-stroke" aria-label="Tùy chọn bổ sung">
+              <button type="button" aria-expanded={optShown} aria-controls={fid("opt")} disabled={optAttention}
+                onClick={() => setOptOpen((o) => !o)}
+                className="flex w-full items-start gap-2 rounded-ctl-lg px-3.5 py-3 text-left transition-colors hover:bg-surface-2 disabled:cursor-default disabled:hover:bg-transparent">
+                <Icon name="chevronRight" className={`mt-0.5 size-4 text-ink-3 transition-transform ${optShown ? "rotate-90" : ""}`} />
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center gap-2 text-sm font-semibold text-ink">
+                    Tùy chọn bổ sung
+                    {optAttention && <Badge tone="amber" icon="warning">Có mục cần kiểm tra</Badge>}
+                  </span>
+                  {/* Điều kiện đã nêu luôn hiện ở đây, kể cả khi nhóm đang thu gọn */}
+                  <span className="mt-1 block text-sm text-ink-3">
+                    {optSummary.length ? optSummary.map((i) => `${i.label}: ${i.value}`).join(" · ") : "Không có yêu cầu thêm."}
+                  </span>
+                </span>
+              </button>
+              <div id={fid("opt")} hidden={!optShown} className="grid gap-3 border-t border-stroke p-3 sm:grid-cols-2">{fields.optional}</div>
+            </section>
           )}
         </>
       )}
 
       {notSupported && <Notice tone="blue">{SERVICE_LABEL[service]} đang được hoàn thiện. Bạn vẫn xác nhận được giấy ủy quyền nhưng chưa tìm được kết quả.</Notice>}
-      {error && !empty && <Notice tone="red">{error}</Notice>}
+      {error && !empty && <Notice tone="red" live="assertive">{error}</Notice>}
 
-      <div className="flex flex-wrap items-center gap-3 border-t border-zinc-100 pt-4">
+      <div className="flex flex-col gap-3 border-t border-stroke pt-4 sm:flex-row sm:items-center">
         <Legend />
-        <div className="flex-1" />
-        {confirmed && !dirty && (
-          <span className="text-xs text-zinc-500">Đã xác nhận phiên bản {confirmed.version} · hiệu lực đến {dateTime(confirmed.expiresAt)}</span>
-        )}
-        <Button busy={busy} disabled={!service || empty || (confirmed !== null && !dirty)} onClick={() => onConfirm(c)}>
-          {empty ? "Không có hóa đơn cần trả" : confirmed ? (dirty ? `Xác nhận lại (phiên bản ${confirmed.version + 1})` : "Đã xác nhận") : "Xác nhận ủy quyền"}
-        </Button>
+        <div className="hidden flex-1 sm:block" />
+        <div className="flex flex-col gap-1.5 sm:items-end">
+          <Button size="lg" busy={busy} icon={empty ? undefined : dirty || !confirmed ? "lock" : "checkCircle"}
+            disabled={!service || empty || (confirmed !== null && !dirty)} onClick={() => onConfirm(c)}>
+            {empty ? "Không có hóa đơn cần trả" : confirmed ? (dirty ? `Xác nhận lại (phiên bản ${confirmed.version + 1})` : "Đã xác nhận") : "Xác nhận ủy quyền"}
+          </Button>
+          {!empty && <p className="text-xs text-ink-3">Xác nhận chưa trừ tiền. Ví chỉ trả khi bạn duyệt ở bước cuối.</p>}
+        </div>
       </div>
     </div>
   );
@@ -390,10 +505,10 @@ function BillPicker({ sessionId, service, placeId, placeName, picked, onChange, 
     return () => { alive = false; };
   }, [key, sessionId, service, placeId, onEmpty]);
 
-  if (!placeId) return <p className="py-1.5 text-sm text-zinc-500">Chọn địa điểm để xem các hóa đơn còn nợ.</p>;
+  if (!placeId) return <p className="py-1.5 text-sm text-ink-3">Chọn địa điểm để xem các hóa đơn còn nợ.</p>;
   const current = loaded?.key === key ? loaded : null;
-  if (!current) return <div className="h-16 animate-pulse rounded-lg bg-zinc-100" />;
-  if (current.error) return <p className="py-1.5 text-sm text-red-700">{current.error}</p>;
+  if (!current) return <div role="status" className="h-16 animate-pulse rounded-ctl bg-surface-3"><span className="sr-only">Đang tra công nợ…</span></div>;
+  if (current.error) return <p role="alert" className="py-1.5 text-sm text-danger">{current.error}</p>;
   const bills = current.bills ?? [];
   // Hóa đơn đã chọn nhưng không còn trong danh sách (vd vừa được trả ở kênh khác)
   const stale = picked.filter((c) => !bills.some((b) => b.billCode === c));
@@ -401,28 +516,30 @@ function BillPicker({ sessionId, service, placeId, placeName, picked, onChange, 
     // Hết nợ (ngoài đời: người dùng quên là đã trả): báo rõ như một kết quả tra, liệt kê hóa đơn đã trả, không coi là lỗi.
     const label = `${service === "electricity" ? "Tiền điện" : "Tiền nước"} ${placeName}`.trim();
     return (
-      <div className="space-y-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2.5 text-sm">
-        <div className="font-semibold text-emerald-800">✓ {label} không còn hóa đơn nào cần trả</div>
+      <div role="status" className="space-y-2.5 rounded-ctl-lg border border-success-stroke bg-success-bg px-3.5 py-3 text-sm">
+        <div className="flex items-center gap-2 font-semibold text-success"><Icon name="checkCircle" /> {label} không còn hóa đơn nào cần trả</div>
         {current.paid.length > 0 ? (
           <>
-            <div className="text-xs text-emerald-900/80">Các hóa đơn gần đây đều đã được thanh toán:</div>
-            <ul className="space-y-1">
+            <div className="text-ink-2">Các hóa đơn gần đây đều đã được thanh toán:</div>
+            <ul className="space-y-1.5">
               {current.paid.map((b) => (
-                <li key={b.billCode} className="flex flex-wrap items-center gap-2 rounded-md bg-white/70 px-2.5 py-1.5">
-                  <span className="font-medium">Kỳ {fmtPeriod(b.period)}</span>
-                  <span className="font-mono text-xs text-zinc-500">{b.billCode}</span>
+                <li key={b.billCode} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-ctl bg-surface px-3 py-2">
+                  <span className="font-semibold text-ink">Kỳ {fmtPeriod(b.period)}</span>
+                  <span className="font-mono text-xs text-ink-3">{b.billCode}</span>
                   <span className="flex-1" />
-                  <span className="tabular-nums">{vnd(b.amountVnd)}</span>
-                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800">
-                    {b.viaWallet ? "Đã trả qua ví này" : "Đã thanh toán trước đó"}
-                  </span>
+                  <span className="money font-medium text-ink">{vnd(b.amountVnd)}</span>
+                  <Badge tone="green" icon="check">{b.viaWallet ? "Đã trả qua ví này" : "Đã thanh toán trước đó"}</Badge>
                 </li>
               ))}
             </ul>
-            {current.paid.some((b) => b.viaWallet) && <div className="text-xs text-emerald-900/70">Hóa đơn trả qua ví có biên nhận ở cột bên phải.</div>}
+            {current.paid.some((b) => b.viaWallet) && <div className="text-xs text-ink-3">Hóa đơn trả qua ví có biên nhận trong mục Lịch sử.</div>}
           </>
-        ) : <div className="text-xs text-emerald-900/80">Sổ công nợ của đơn vị thu không có khoản nào phải trả.</div>}
-        {next && <div className="pt-1"><Button size="sm" busy={next.busy} onClick={next.onClick}>{next.label}</Button></div>}
+        ) : <div className="text-ink-2">Sổ công nợ của đơn vị thu không có khoản nào phải trả.</div>}
+        {next && (
+          <div className="pt-1">
+            <Button busy={next.busy} onClick={next.onClick} icon={next.service}>{next.label}</Button>
+          </div>
+        )}
       </div>
     );
   }
@@ -432,94 +549,92 @@ function BillPicker({ sessionId, service, placeId, placeName, picked, onChange, 
   const toggle = (code: string, on: boolean) =>
     onChange(bills.map((b) => b.billCode).filter((c) => (c === code ? on : picked.includes(c))));
   return (
-    <div className="space-y-1.5">
-      <label className="flex items-center gap-2 py-1 text-xs font-medium text-zinc-600">
-        <input type="checkbox" className="size-4 accent-brand-600" checked={all}
+    <div className="space-y-2">
+      <label className="flex min-h-9 items-center gap-2.5 text-sm font-medium text-ink-2">
+        <input type="checkbox" className="size-[18px]" checked={all}
           onChange={(e) => onChange(e.target.checked ? bills.map((b) => b.billCode) : [])} />
         Chọn tất cả ({bills.length} hóa đơn)
       </label>
-      <ul className="space-y-1.5">
+      <ul className="space-y-2">
         {bills.map((b) => {
           const on = picked.includes(b.billCode);
           const overdue = b.dueDate < today;
           return (
             <li key={b.billCode}>
-              <label className={`flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 text-sm transition ${on ? "border-brand-500 bg-brand-50/50" : "border-zinc-200 bg-white hover:border-zinc-300"}`}>
-                <input type="checkbox" className="size-4 shrink-0 accent-brand-600" checked={on} onChange={(e) => toggle(b.billCode, e.target.checked)} />
+              <label className={`flex cursor-pointer items-center gap-3 rounded-ctl-lg border px-3.5 py-3 text-sm transition-colors ${on ? "border-brand-500 bg-brand-50/60" : "border-stroke bg-surface hover:border-stroke-strong"}`}>
+                <input type="checkbox" className="size-[18px] shrink-0" checked={on} onChange={(e) => toggle(b.billCode, e.target.checked)} />
                 <div className="min-w-0 flex-1">
-                  <div className="font-medium">Kỳ {fmtPeriod(b.period)}</div>
-                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-500">
+                  <div className="font-semibold text-ink">Kỳ {fmtPeriod(b.period)}</div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-ink-3">
                     <span>Hạn {fmtDate(b.dueDate)}</span>
-                    {overdue && <Badge tone="red">Quá hạn</Badge>}
-                    <span className="font-mono">{b.billCode}</span>
+                    {overdue && <Badge tone="red" icon="clock">Quá hạn</Badge>}
+                    <span className="font-mono text-xs">{b.billCode}</span>
                   </div>
                 </div>
-                <div className="shrink-0 font-semibold tabular-nums">{vnd(b.amountVnd)}</div>
+                <div className="money shrink-0 text-base font-semibold text-ink">{vnd(b.amountVnd)}</div>
               </label>
             </li>
           );
         })}
       </ul>
-      <div className="flex items-center justify-between border-t border-zinc-100 pt-2 text-sm">
-        <span className="text-zinc-600">Đã chọn {picked.filter((c) => bills.some((b) => b.billCode === c)).length} hóa đơn</span>
-        <span className="font-semibold tabular-nums">Tổng {vnd(total)}</span>
+      <div className="flex items-center justify-between border-t border-stroke pt-2.5 text-sm">
+        <span className="text-ink-2">Đã chọn {picked.filter((c) => bills.some((b) => b.billCode === c)).length} hóa đơn</span>
+        <span className="money text-base font-semibold text-ink">Tổng {vnd(total)}</span>
       </div>
-      {stale.length > 0 && <p className="text-xs text-amber-700">Hóa đơn {stale.join(", ")} không còn nợ. Hãy chọn lại rồi xác nhận.</p>}
+      {stale.length > 0 && <p role="status" className="flex items-center gap-1.5 text-sm text-warning"><Icon name="warning" className="size-4" />Hóa đơn {stale.join(", ")} không còn nợ. Hãy chọn lại rồi xác nhận.</p>}
     </div>
   );
 }
 
 /** Hạn mức tổng cho hóa đơn: không bắt buộc, vì số phải trả đã là tổng các hóa đơn được chọn. */
-function OptionalCap({ budget, onChange }: {
-  budget: { op?: "lte" | "lt"; amountVnd?: number } | undefined; onChange: (b: { op: "lte" | "lt"; amountVnd?: number } | undefined) => void;
+function OptionalCap({ id, budget, onChange }: {
+  id: string; budget: { op?: "lte" | "lt"; amountVnd?: number } | undefined; onChange: (b: { op: "lte" | "lt"; amountVnd?: number } | undefined) => void;
 }) {
   const on = budget !== undefined;
   return (
-    <div className="rounded-xl border border-transparent p-2">
-      <label className="flex items-center gap-2 text-xs font-medium text-zinc-600">
-        <input type="checkbox" className="size-4 accent-brand-600" checked={on}
+    <div data-field="budget" className="rounded-ctl-lg p-2 sm:col-span-2">
+      <label className="flex min-h-10 items-center gap-2.5 text-sm font-medium text-ink">
+        <input type="checkbox" className="size-[18px]" checked={on}
           onChange={(e) => onChange(e.target.checked ? { op: "lte", amountVnd: undefined } : undefined)} />
         Đặt thêm hạn mức tổng (không bắt buộc)
       </label>
       {on && (
-        <input className="field mt-1.5" type="number" min={1000} step={1000} placeholder="Tối đa (đồng)" value={budget?.amountVnd ?? ""}
+        <input id={id} aria-label="Hạn mức tổng tối đa (đồng)" className="field money mt-1.5" type="number" inputMode="numeric" min={1000} step={1000}
+          placeholder="Tối đa (đồng)" value={budget?.amountVnd ?? ""}
           onChange={(e) => onChange({ op: budget?.op ?? "lte", amountVnd: e.target.value === "" ? undefined : Number(e.target.value) })} />
       )}
-      <p className="mt-1 text-xs text-zinc-500">Số tiền trả bằng tổng các hóa đơn bạn chọn bên dưới, đối chiếu đúng sổ công nợ.</p>
+      <p className="mt-1 text-sm text-ink-3">Số tiền trả bằng tổng các hóa đơn bạn chọn, đối chiếu đúng sổ công nợ.</p>
     </div>
   );
 }
 
-function Field({ label, tone, hint, children, wide }: {
-  label: string; tone: "ok" | "missing" | "assumed"; hint?: ReactNode; children: ReactNode; wide?: boolean;
+/** Ô điều kiện. htmlFor: ô chỉ có một control (nhãn gắn với control); không có thì cả ô là một nhóm có nhãn. */
+function Field({ label, tone, hint, children, wide, htmlFor, fieldKey }: {
+  label: string; tone: Tone; hint?: ReactNode; children: ReactNode; wide?: boolean; htmlFor?: string; fieldKey?: string;
 }) {
-  const ring = tone === "missing" ? "border-red-300 bg-red-50/60" : tone === "assumed" ? "border-amber-300 bg-amber-50/70" : "border-transparent";
+  const id = useId();
+  const ring = tone === "missing" ? "border-danger-stroke bg-danger-bg/70" : tone === "assumed" ? "border-warning-stroke bg-warning-bg/80" : "border-transparent";
+  const labelCls = "text-sm font-medium text-ink-2";
   return (
-    <div className={`min-w-0 rounded-xl border p-2 ${ring} ${wide ? "sm:col-span-2" : ""}`}>
-      <div className="mb-1 flex items-center gap-2 text-xs font-medium text-zinc-600">
-        {label}
-        {tone === "missing" && <Badge tone="red">Thiếu</Badge>}
-        {tone === "assumed" && <Badge tone="amber">AI tự hiểu, kiểm tra lại</Badge>}
+    <div data-field={fieldKey} role={htmlFor ? undefined : "group"} aria-labelledby={htmlFor ? undefined : `${id}-l`}
+      aria-describedby={hint ? `${id}-h` : undefined}
+      className={`min-w-0 rounded-ctl-lg border px-2.5 py-2 ${ring} ${wide ? "sm:col-span-2" : ""}`}>
+      <div className="mb-1.5 flex flex-wrap items-center gap-2">
+        {htmlFor ? <label htmlFor={htmlFor} className={labelCls}>{label}</label> : <span id={`${id}-l`} className={labelCls}>{label}</span>}
+        {tone === "missing" && <Badge tone="red" icon="warning">Thiếu</Badge>}
+        {tone === "assumed" && <Badge tone="amber" icon="sparkle">AI tự hiểu, kiểm tra lại</Badge>}
       </div>
       {children}
-      {hint && <p className="mt-1 text-xs text-zinc-500">{hint}</p>}
+      {hint && <p id={`${id}-h`} className="mt-1.5 text-sm text-ink-3">{hint}</p>}
     </div>
-  );
-}
-
-function TimeRange({ label, from, to, tone }: { label: string; from: ReactNode; to: ReactNode; tone: "ok" | "missing" | "assumed" }) {
-  return (
-    <Field label={label} tone={tone}>
-      <div className="flex items-center gap-2">{from}<span className="text-zinc-400">→</span>{to}</div>
-    </Field>
   );
 }
 
 function Legend() {
   return (
-    <div className="flex flex-wrap gap-3 text-xs text-zinc-500">
-      <span className="flex items-center gap-1"><span className="size-2.5 rounded-sm border border-red-300 bg-red-50" /> Thiếu</span>
-      <span className="flex items-center gap-1"><span className="size-2.5 rounded-sm border border-amber-300 bg-amber-50" /> AI tự hiểu</span>
+    <div className="flex flex-wrap gap-2 text-xs">
+      <Badge tone="red" icon="warning">Thiếu: cần bạn điền</Badge>
+      <Badge tone="amber" icon="sparkle">AI tự hiểu: kiểm tra lại</Badge>
     </div>
   );
 }

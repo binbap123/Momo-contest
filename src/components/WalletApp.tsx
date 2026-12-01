@@ -1,16 +1,21 @@
 "use client";
-// Màn giao việc + ví: giao việc → thẻ ủy quyền → kết quả AI → đơn cuối, bảng nhà cung cấp và duyệt chi; bên cạnh là ví và lịch sử.
-import { useCallback, useEffect, useRef, useState } from "react";
+// Màn giao việc + ví: giao việc → xác nhận ủy quyền → chọn kết quả → duyệt thanh toán; bên cạnh là ví và lịch sử.
+// Các bước đã xong thu gọn thành bản tóm tắt nhưng vẫn mount (giữ form, lựa chọn, đơn và polling MoMo).
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Catalog, Conditions, Confirmed, MandateDraft, Order, SearchResult, Service, SessionState } from "./types";
-import { FIELD_LABEL, SERVICE_ICON, SERVICE_LABEL, vnd } from "./format";
+import { FIELD_LABEL, SERVICE_LABEL, dateTime, vnd } from "./format";
 import { api } from "./api";
 import { MandateCard } from "./MandateCard";
 import { SearchResults } from "./SearchResults";
 import { OrderPanel } from "./OrderPanel";
 import { HistoryPanel } from "./HistoryPanel";
-import { Button, Card, Notice } from "./ui";
+import { Badge, Button, Drawer, Notice, Spinner, StepDot, StepSection, scrollToEl } from "./ui";
+import { Icon, ServiceIcon, servicesOfIcon } from "./icons";
+import { STEP_TITLES, flowView, reachable, type StepId } from "./flow";
+import { conditionSummary } from "./conditions";
 
 const SESSION_KEY = "vi-uy-quyen:session";
+const MAX_TEXT = 500;
 
 function readStored(): string | null {
   try { return localStorage.getItem(SESSION_KEY); } catch { return null; }
@@ -19,11 +24,14 @@ function store(id: string) {
   try { localStorage.setItem(SESSION_KEY, id); } catch { /* chế độ riêng tư: phiên chỉ sống trong tab */ }
 }
 
+const ALL_OPEN: Record<StepId, boolean> = { 1: true, 2: true, 3: true, 4: true };
+
 export function WalletApp({ catalog }: { catalog: Catalog }) {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [state, setState] = useState<SessionState | null>(null);
   const [sessionError, setSessionError] = useState<string | null>(null);
   const [resetting, setResetting] = useState(false);
+  const [toolsMsg, setToolsMsg] = useState<string | null>(null);
 
   const [text, setText] = useState("");
   const [parsing, setParsing] = useState(false);
@@ -33,7 +41,8 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
   const [draft, setDraft] = useState<MandateDraft | null>(null);
   const [confirmed, setConfirmed] = useState<Confirmed | null>(null);
   const [confirming, setConfirming] = useState(false);
-  const [confirmError, setConfirmError] = useState<string | null>(null);
+  const [confirmError, setConfirmError] = useState<{ message: string; keys: string[] } | null>(null);
+  const [mandateDirty, setMandateDirty] = useState(false);
 
   const [search, setSearch] = useState<SearchResult | null>(null);
   const [searching, setSearching] = useState(false);
@@ -47,7 +56,18 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
   // Lệnh "đóng cả điện lẫn nước" (đặc tả 4.3): mỗi giấy ủy quyền một dịch vụ, ví mời lập lượt thứ hai cho dịch vụ còn lại.
   const [turn, setTurn] = useState<{ index: 1 | 2; next?: MandateDraft["followUp"]; text: string } | null>(null);
 
+  // Trình bày: bước nào đang mở, ngăn kéo lịch sử (mobile) và công cụ thử nghiệm.
+  const [open, setOpen] = useState<Record<StepId, boolean>>(ALL_OPEN);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+
   const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  /** Mở một bước và cuộn tới (sau khi React vẽ xong). */
+  const goStep = useCallback((n: StepId, patch: Partial<Record<StepId, boolean>> = {}) => {
+    setOpen((o) => ({ ...o, ...patch, [n]: true }));
+    requestAnimationFrame(() => requestAnimationFrame(() => scrollToEl(document.getElementById(`step-${n}`))));
+  }, []);
 
   // ------------------------------------------------------------ Phiên
 
@@ -84,20 +104,23 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
 
   function clearFlow() {
     setFlow((f) => f + 1);
-    setDraft(null); setConfirmed(null); setConfirmError(null);
+    setDraft(null); setConfirmed(null); setConfirmError(null); setMandateDirty(false);
     setSearch(null); setSearchError(null); setSelected(null);
     setOrder(null); setOrderError(null);
+    setOpen(ALL_OPEN);
   }
 
   async function resetSession() {
     if (!sessionId) return;
     setResetting(true);
+    setToolsMsg(null);
     const r = await api("/api/session/reset", { sessionId });
     setResetting(false);
     if ("error" in (r as object)) { setSessionError((r as { error: string }).error); return; }
     clearFlow();
     setTurn(null);
     await refresh(sessionId);
+    setToolsMsg("Đã đặt lại dữ liệu mẫu của phiên này.");
   }
 
   // ------------------------------------------------------------ Luồng
@@ -112,6 +135,7 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
     clearFlow();
     setDraft(r);
     setTurn(r.followUp ? { index: 1, next: r.followUp, text: text.trim() } : null);
+    goStep(2, { 1: false });
   }
 
   async function manual(service: Service) {
@@ -124,6 +148,7 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
     clearFlow();
     setDraft(r);
     setTurn(null);
+    goStep(2, { 1: false });
   }
 
   /** Lượt 2/2 của lệnh điện + nước: cùng địa điểm và kỳ, hóa đơn chọn sẵn; không gọi Gemini lần nữa. */
@@ -139,7 +164,7 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
     clearFlow();
     setDraft(r);
     setTurn({ index: 2, text: turn.text });
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    goStep(2, { 1: false });
   }
 
   const pendingNext = turn?.index === 1 && turn.next?.service ? turn.next.service : null;
@@ -154,13 +179,14 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
     setConfirming(false);
     if ("error" in r) {
       // Zod trả đường dẫn kèm tiền tố "conditions." (body route confirm); bỏ tiền tố để ra tên trường dễ đọc.
-      const fields = [...new Set((r.issues ?? []).map((raw) => raw.replace(/^conditions\./, ""))
-        .map((p) => FIELD_LABEL[p] ?? FIELD_LABEL[p.split(".")[0]] ?? p))];
-      setConfirmError(fields.length ? `Còn thiếu hoặc chưa hợp lệ: ${fields.join(", ")}.` : r.error);
+      const paths = (r.issues ?? []).map((raw) => raw.replace(/^conditions\./, ""));
+      const fields = [...new Set(paths.map((p) => FIELD_LABEL[p] ?? FIELD_LABEL[p.split(".")[0]] ?? p))];
+      setConfirmError({ message: fields.length ? `Còn thiếu hoặc chưa hợp lệ: ${fields.join(", ")}.` : r.error, keys: paths });
       return;
     }
     setConfirmed(r);
     setSearch(null); setSelected(null); setOrder(null); setOrderError(null);
+    goStep(3, { 2: false, 4: true });
     const service = r.conditions.service as Service;
     if (catalog.services.includes(service)) await runSearch(r.mandateId);
   }
@@ -185,146 +211,328 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
     setOrdering(false);
     if ("error" in r) { setOrderError(r.error); return; }
     setOrder(r);
+    goStep(4, { 3: false });
+  }
+
+  function newTask() {
+    clearFlow();
+    setTurn(null);
+    setText("");
+    setParseError(null);
+    requestAnimationFrame(() => { scrollToEl(document.getElementById("step-1")); inputRef.current?.focus({ preventScroll: true }); });
   }
 
   const service = (confirmed?.conditions.service ?? draft?.conditions.service) as Service | undefined;
   const walletChange = useCallback(() => { if (sessionId) void refresh(sessionId); }, [sessionId, refresh]);
 
+  // ------------------------------------------------------------ Trình bày
+
+  const paid = !!order && !!state?.receipts.some((r) => r.orderId === order.id);
+  const view = flowView({ hasDraft: !!draft, confirmed: !!confirmed, dirty: mandateDirty, hasResults: !!confirmed, hasOrder: !!order, paid });
+  const toggle = (n: StepId) => setOpen((o) => ({ ...o, [n]: !o[n] }));
+  const staleNote = confirmed && mandateDirty
+    ? `Bạn vừa sửa giấy ủy quyền. Kết quả bên dưới theo phiên bản ${confirmed.version} đã xác nhận trước đó; hãy xác nhận lại để ví tìm theo điều kiện mới.`
+    : null;
+  const showOf = (id: string | null) => (id ? id.split(":")[0] : null);
+  const selectedOpt = search?.options.find((o) => (service === "movie" ? showOf(selected) === String(o.data.showId) : o.id === selected));
+  const movieSeats = service === "movie" && selected?.includes(":") ? selected.split(":")[1].split("+").join(", ") : "";
+  const receipts = state?.receipts.length ?? 0;
+  const blocks = state?.blocks.length ?? 0;
+  const closeHistory = useCallback(() => setHistoryOpen(false), []);
+  const closeTools = useCallback(() => setToolsOpen(false), []);
+
   return (
     <div className="flex flex-1 flex-col">
-      <header className="sticky top-0 z-10 border-b border-brand-700/20 bg-brand-600 text-white shadow-sm">
-        <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-3">
-          <div className="flex size-9 items-center justify-center rounded-xl bg-white/15 text-lg font-bold">Ví</div>
+      <header className="sticky top-0 z-30 border-b border-stroke bg-surface/95 backdrop-blur supports-[backdrop-filter]:bg-surface/80">
+        <div className="mx-auto flex h-16 max-w-6xl items-center gap-2.5 px-4 sm:gap-3">
+          <div aria-hidden className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-brand-600 text-sm font-bold text-white shadow-e2 sm:size-10 sm:text-base">Ví</div>
           <div className="min-w-0 flex-1">
-            <h1 className="text-base font-semibold leading-tight">Ví Ủy Quyền</h1>
-            <p className="truncate text-xs text-white/75">Ví chỉ trả khi đơn cuối khớp giấy ủy quyền và bạn bấm duyệt</p>
+            <h1 className="whitespace-nowrap text-base font-bold leading-tight text-ink">Ví Ủy Quyền</h1>
+            <span className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-warning">
+              <Icon name="beaker" className="size-3.5" />
+              <span className="sm:hidden">Thử nghiệm</span><span className="hidden sm:inline">Môi trường thử nghiệm · dữ liệu hư cấu</span>
+            </span>
           </div>
-          <div className="text-right">
-            <div className="text-[11px] uppercase tracking-wide text-white/70">Số dư thử nghiệm</div>
-            <div className="text-lg font-bold tabular-nums">{state ? vnd(state.balanceVnd) : "…"}</div>
+          <div className="text-right" aria-live="polite">
+            <div className="text-xs text-ink-3"><span className="sm:hidden">Số dư</span><span className="hidden sm:inline">Số dư thử nghiệm</span></div>
+            <div className="money text-base font-bold leading-tight text-ink sm:text-lg">{state ? vnd(state.balanceVnd) : "…"}</div>
           </div>
+          <div className="relative lg:hidden">
+            <Button variant="subtle" icon="receipt" compact onClick={() => setHistoryOpen(true)} ariaExpanded={historyOpen}
+              ariaLabel={`Lịch sử: ${receipts} biên nhận, ${blocks} lần chặn`}>
+              <span className="hidden sm:inline">Lịch sử</span>
+            </Button>
+            {receipts + blocks > 0 && (
+              <span aria-hidden className="pointer-events-none absolute -right-0.5 -top-0.5 min-w-5 rounded-full bg-brand-600 px-1 text-center text-[11px] font-semibold leading-5 text-white">{receipts + blocks}</span>
+            )}
+          </div>
+          <Button variant="subtle" icon="beaker" compact onClick={() => setToolsOpen(true)} ariaExpanded={toolsOpen} ariaLabel="Công cụ thử nghiệm">
+            <span className="hidden md:inline">Công cụ</span>
+          </Button>
         </div>
       </header>
 
-      <main className="mx-auto grid w-full max-w-6xl flex-1 gap-5 px-4 py-5 lg:grid-cols-[minmax(0,1fr)_340px]">
-        <div className="min-w-0 space-y-5">
-          {sessionError && <Notice tone="red">{sessionError} <button className="underline" onClick={createSession}>Tạo phiên mới</button></Notice>}
+      <main className="mx-auto grid w-full max-w-6xl flex-1 gap-6 px-4 py-5 sm:py-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="min-w-0 space-y-4">
+          {sessionError && (
+            <Notice tone="red" live="assertive" action={<Button size="sm" variant="secondary" icon="add" onClick={createSession}>Tạo phiên mới</Button>}>{sessionError}</Notice>
+          )}
 
-          <Card step={1} title="Giao việc cho AI">
-            <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
-              <textarea ref={inputRef} value={text} onChange={(e) => setText(e.target.value)} rows={3} maxLength={500}
-                onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void submit(); } }}
-                placeholder="Ví dụ: Thanh toán tiền điện nhà mẹ kỳ tháng 10/2026, tối đa 600.000đ."
-                className="field resize-none text-base leading-relaxed" />
-              <div className="flex flex-wrap gap-2">
-                {catalog.samples.map((s) => (
-                  <button key={s.label} type="button" title={s.text}
-                    onClick={() => { setText(s.text); inputRef.current?.focus(); }}
-                    className="rounded-full border border-zinc-200 bg-zinc-50 px-3 py-1 text-xs font-medium text-zinc-700 transition hover:border-brand-500 hover:bg-brand-50 hover:text-brand-700">
-                    {s.icon ?? SERVICE_ICON[s.service]} {s.label}
-                  </button>
-                ))}
+          <Stepper view={view} onGo={(n) => goStep(n)} />
+
+          <StepSection step={1} title={open[1] || !draft ? "Bạn muốn làm gì hôm nay?" : "Yêu cầu của bạn"} state={view.states[1]}
+            open={open[1] || !draft} onToggle={draft ? () => toggle(1) : undefined} toggleLabels={["Thu gọn", "Sửa yêu cầu"]}
+            summary={draft && <p className="text-[15px] leading-relaxed text-ink">“{draft.rawText || "(nhập tay)"}”</p>}>
+            <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+              <p className="text-[15px] text-ink-2">Gõ việc cần làm bằng tiếng Việt. Ví lập giấy ủy quyền để bạn kiểm tra, rồi chỉ trả khi đơn cuối khớp và bạn bấm duyệt.</p>
+              <div>
+                <label htmlFor="task-text" className="mb-1.5 block text-sm font-medium text-ink-2">Yêu cầu của bạn</label>
+                <textarea id="task-text" ref={inputRef} value={text} onChange={(e) => setText(e.target.value)} rows={3} maxLength={MAX_TEXT}
+                  aria-describedby="task-hint"
+                  onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void submit(); } }}
+                  placeholder="Ví dụ: Thanh toán tiền điện nhà mẹ kỳ tháng 10/2026, tối đa 600.000đ."
+                  className="field resize-none text-base leading-relaxed" />
+                <div id="task-hint" className="mt-1 flex justify-between gap-3 text-xs text-ink-3">
+                  <span>Ctrl + Enter để gửi nhanh</span>
+                  <span className="money">{text.length}/{MAX_TEXT}</span>
+                </div>
               </div>
-              <div className="flex flex-wrap items-center gap-3">
-                <p className="mr-auto text-xs text-zinc-500">Bấm câu mẫu để điền, sửa tùy ý rồi gửi. Câu mẫu giữ nguyên không tốn lượt gọi AI.</p>
-                <Button type="submit" busy={parsing} disabled={!sessionId || !text.trim()}>Giao việc</Button>
+
+              <fieldset>
+                <legend className="mb-2 text-sm font-medium text-ink-2">Hoặc bắt đầu từ câu mẫu</legend>
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                  {catalog.samples.map((s) => {
+                    const on = text === s.text;
+                    return (
+                      <button key={s.label} type="button" title={s.text} aria-pressed={on}
+                        onClick={() => { setText(s.text); inputRef.current?.focus(); }}
+                        className={`flex flex-col items-start gap-2 rounded-ctl-lg border p-3 text-left transition-[border-color,background-color,box-shadow] hover:border-brand-500 hover:shadow-e4 ${on ? "border-brand-600 bg-brand-50/60" : "border-stroke bg-surface"}`}>
+                        <span className="flex gap-1">{servicesOfIcon(s.icon, s.service).map((x) => <ServiceIcon key={x} service={x} />)}</span>
+                        <span className="text-sm font-semibold text-ink">{s.label}</span>
+                        <span className="line-clamp-2 text-xs text-ink-3">{s.text}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </fieldset>
+
+              <div className="flex flex-wrap items-center justify-end gap-3">
+                <Button type="submit" size="lg" icon="send" busy={parsing} disabled={!sessionId || !text.trim()}>Giao việc</Button>
               </div>
+
               {parseError && (
-                <Notice tone={parseError.manual ? "amber" : "red"}>
-                  <div>{parseError.message}</div>
-                  {parseError.manual && (
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      <span className="text-xs">Nhập tay cho:</span>
+                <Notice tone={parseError.manual ? "amber" : "red"} live="assertive"
+                  title={parseError.manual ? "Chưa tách được lệnh bằng AI" : undefined}
+                  action={parseError.manual ? (
+                    <>
+                      <span className="w-full text-sm font-medium text-ink-2">Nhập tay giấy ủy quyền cho:</span>
                       {(Object.keys(SERVICE_LABEL) as Service[]).map((s) => (
-                        <Button key={s} size="sm" variant="secondary" onClick={() => manual(s)}>{SERVICE_ICON[s]} {SERVICE_LABEL[s]}</Button>
+                        <Button key={s} size="sm" variant="secondary" disabled={parsing} onClick={() => manual(s)}>
+                          <ServiceIcon service={s} size="sm" /> {SERVICE_LABEL[s]}
+                        </Button>
                       ))}
-                    </div>
-                  )}
+                    </>
+                  ) : undefined}>
+                  {parseError.message}
                 </Notice>
               )}
+
+              <HowItWorks />
             </form>
-          </Card>
+          </StepSection>
 
           {draft && sessionId && (
-            <Card step={2} title="Giấy ủy quyền" aside={service && <span className="text-sm text-zinc-500">{SERVICE_ICON[service]} {SERVICE_LABEL[service]}</span>}>
+            <StepSection step={2} title={STEP_TITLES[2]} state={view.states[2]} open={open[2]}
+              onToggle={view.states[2] === "done" ? () => toggle(2) : undefined}
+              aside={service && <span className="flex items-center gap-2 text-sm font-medium text-ink-2"><ServiceIcon service={service} size="sm" label /><span className="hidden sm:inline" aria-hidden>{SERVICE_LABEL[service]}</span></span>}
+              summary={confirmed && <ConfirmedSummary confirmed={confirmed} catalog={catalog} />}>
               {turn && <TurnNotice turn={turn} service={draft.conditions.service as Service | undefined} busy={parsing} onNext={nextTurn}
                 nothingToPay={!!draft.billNotice?.nothingToPay} />}
               <MandateCard key={`${flow}-${draft.mandateId}`} draft={draft} confirmed={confirmed} catalog={catalog} sessionId={sessionId}
-                busy={confirming} error={confirmError} onConfirm={confirm}
-                next={pendingNext ? { label: `${SERVICE_ICON[pendingNext]} Kiểm tra hóa đơn ${SERVICE_LABEL[pendingNext].toLowerCase()}${nextPlace ? ` ${nextPlace}` : ""}`,
-                  onClick: nextTurn, busy: parsing } : undefined} />
-            </Card>
+                busy={confirming} error={confirmError?.message ?? null} errorKeys={confirmError?.keys} onConfirm={confirm} onDirtyChange={setMandateDirty}
+                next={pendingNext ? { label: `Kiểm tra hóa đơn ${SERVICE_LABEL[pendingNext].toLowerCase()}${nextPlace ? ` ${nextPlace}` : ""}`,
+                  service: pendingNext, onClick: nextTurn, busy: parsing } : undefined} />
+            </StepSection>
           )}
 
           {confirmed && service && (
-            <Card step={3} title="Kết quả AI tìm được" aside={search && !order && (
-              <Button size="sm" variant="ghost" busy={searching} onClick={() => runSearch(confirmed.mandateId)}>Tìm lại</Button>
-            )}>
+            <StepSection step={3} title={STEP_TITLES[3]} state={view.states[3]} open={open[3]}
+              onToggle={view.states[3] === "done" ? () => toggle(3) : undefined}
+              aside={search && !order && <Button size="sm" variant="subtle" icon="refresh" busy={searching} onClick={() => runSearch(confirmed.mandateId)}>Tìm lại</Button>}
+              summary={selectedOpt && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="font-medium text-ink">{selectedOpt.label}{movieSeats ? ` · ghế ${movieSeats}` : ""}</span>
+                  {order && <span className="money text-ink-2">Đơn cuối {vnd(order.totalVnd)}</span>}
+                </div>
+              )}>
               {!catalog.services.includes(service) && <Notice tone="blue">{SERVICE_LABEL[service]} chưa nối vào bước tìm. Hãy thử vé xe, tiền điện, tiền nước hoặc gói data.</Notice>}
-              {searching && !search && <div className="h-24 animate-pulse rounded-xl bg-zinc-100" />}
-              {searchError && <Notice tone="red">{searchError}</Notice>}
+              {searching && !search && (
+                <div role="status" className="space-y-3">
+                  <div className="flex items-center gap-2 text-sm text-ink-2"><Spinner label="AI đang tìm kết quả theo giấy ủy quyền…" /></div>
+                  <div className="h-24 animate-pulse rounded-ctl-lg bg-surface-3" />
+                </div>
+              )}
+              {searchError && <Notice tone="red" live="assertive">{searchError}</Notice>}
               {search && (
                 <SearchResults service={service} result={search} selected={selected} onSelect={setSelected}
-                  onCreate={createOrder} busy={ordering} ordered={order !== null} />
+                  onCreate={createOrder} busy={ordering} ordered={order !== null} locked={staleNote} />
               )}
-              {orderError && <div className="mt-3"><Notice tone="red">{orderError}</Notice></div>}
-            </Card>
+              {orderError && <div className="mt-3"><Notice tone="red" live="assertive">{orderError}</Notice></div>}
+            </StepSection>
           )}
 
           {order && service && sessionId && (
-            <Card step={4} title="Đơn cuối và duyệt chi">
-              <OrderPanel key={order.id} sessionId={sessionId} initial={order} service={service} catalog={catalog} onWalletChange={walletChange} />
-              <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-zinc-100 pt-4">
+            <StepSection step={4} title={STEP_TITLES[4]} state={view.states[4]} open={open[4]}>
+              <OrderPanel key={order.id} sessionId={sessionId} initial={order} service={service} catalog={catalog}
+                onWalletChange={walletChange} mandateDirty={mandateDirty} />
+              <div className="mt-5 flex flex-col-reverse gap-2.5 border-t border-stroke pt-4 sm:flex-row sm:justify-end">
+                <Button variant="secondary" icon="add" onClick={newTask}>Giao việc mới</Button>
                 {pendingNext && (
-                  <Button busy={parsing} onClick={nextTurn}>{SERVICE_ICON[pendingNext]} Lập lượt 2/2: {SERVICE_LABEL[pendingNext]}</Button>
+                  <Button busy={parsing} onClick={nextTurn} icon={pendingNext}>Lập lượt 2/2: {SERVICE_LABEL[pendingNext]}</Button>
                 )}
-                <Button variant="secondary" onClick={() => { clearFlow(); setTurn(null); setText(""); window.scrollTo({ top: 0, behavior: "smooth" }); inputRef.current?.focus(); }}>
-                  Giao việc mới
-                </Button>
               </div>
-            </Card>
+            </StepSection>
           )}
-
-          {!draft && <HowItWorks />}
         </div>
 
-        <aside className="space-y-4 lg:sticky lg:top-20 lg:self-start">
-          <section className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm">
-            <div className="flex items-center gap-2">
-              <span className="size-2 rounded-full bg-emerald-500" aria-hidden />
-              <span className="text-sm font-semibold">Phiên thử nghiệm</span>
-              <span className="ml-auto font-mono text-xs text-zinc-500">{sessionId ? sessionId.slice(0, 8) : "đang tạo…"}</span>
+        {/* Cột ví và lịch sử: cạnh bên trên desktop, ngăn kéo trên mobile (cùng một bản, không mount lại) */}
+        <aside className="lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:self-start lg:overflow-y-auto lg:pb-2">
+          <Drawer open={historyOpen} onClose={closeHistory} title="Ví và lịch sử" icon="receipt" desktopStatic label="Ví và lịch sử">
+            <div className="space-y-4">
+              <WalletCard balance={state?.balanceVnd} />
+              <HistoryPanel state={state} catalog={catalog} />
             </div>
-            <p className="mt-1.5 text-xs text-zinc-500">Mỗi phiên có ví và dữ liệu mẫu riêng (hư cấu). Đặt lại để về số dư {vnd(5_000_000)} và công nợ ban đầu.</p>
-            <div className="mt-3 flex gap-2">
-              <Button size="sm" variant="secondary" busy={resetting} disabled={!sessionId} onClick={resetSession}>Đặt lại dữ liệu mẫu</Button>
-              <Button size="sm" variant="ghost" onClick={() => { clearFlow(); void createSession(); }}>Phiên mới</Button>
-            </div>
-          </section>
-          <HistoryPanel state={state} catalog={catalog} />
+          </Drawer>
         </aside>
       </main>
+
+      <Drawer open={toolsOpen} onClose={closeTools} title="Công cụ thử nghiệm" icon="beaker"
+        description="Dành cho người chạy thử và giám khảo. Mọi dữ liệu là hư cấu.">
+        <DemoTools sessionId={sessionId} resetting={resetting} message={toolsMsg}
+          onReset={resetSession} onNewSession={() => { setToolsMsg(null); clearFlow(); void createSession().then(() => setToolsMsg("Đã tạo phiên mới.")); }} />
+      </Drawer>
+    </div>
+  );
+}
+
+/** Chỉ báo tiến trình bốn bước. Chỉ mở lại được bước đã tới; không nhảy qua bước xác nhận. */
+function Stepper({ view, onGo }: { view: ReturnType<typeof flowView>; onGo: (n: StepId) => void }) {
+  const steps = [1, 2, 3, 4] as const;
+  return (
+    <nav aria-label="Tiến trình">
+      <ol className="grid grid-cols-4 gap-1.5 rounded-card border border-stroke bg-surface p-1.5 shadow-e2">
+        {steps.map((n) => {
+          const st = view.states[n];
+          const current = view.current === n;
+          return (
+            <li key={n} className="min-w-0">
+              <button type="button" disabled={!reachable(st)} onClick={() => onGo(n)} aria-current={current ? "step" : undefined}
+                className={`flex w-full flex-col items-center gap-1 rounded-ctl px-1 py-2 text-center transition-colors sm:flex-row sm:gap-2 sm:px-2.5 sm:text-left ${current ? "bg-brand-50" : "hover:bg-surface-2"} disabled:cursor-default disabled:hover:bg-transparent`}>
+                <StepDot step={n} state={st} />
+                <span className="min-w-0">
+                  <span className={`block text-xs font-semibold leading-tight sm:text-sm ${st === "todo" ? "text-ink-3" : "text-ink"}`}>{STEP_TITLES[n]}</span>
+                  {view.note[n] && <span className={`hidden text-xs sm:block ${st === "stale" || view.note[n]?.startsWith("Đã sửa") ? "text-warning" : "text-ink-3"}`}>{view.note[n]}</span>}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+    </nav>
+  );
+}
+
+function ConfirmedSummary({ confirmed, catalog }: { confirmed: Confirmed; catalog: Catalog }) {
+  const items = conditionSummary(confirmed.conditions, catalog);
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge tone="green" icon="checkCircle">Đã xác nhận · phiên bản {confirmed.version}</Badge>
+        <span className="text-ink-3">Hiệu lực đến {dateTime(confirmed.expiresAt)}</span>
+      </div>
+      <ul className="flex flex-wrap gap-1.5" aria-label="Điều kiện đã xác nhận">
+        {items.map((i) => (
+          <li key={i.key} className="rounded-ctl bg-surface-3 px-2.5 py-1 text-ink-2">{i.label}: <b className="font-semibold text-ink">{i.value}</b></li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function WalletCard({ balance }: { balance: number | undefined }) {
+  return (
+    <section className="rounded-card border border-stroke bg-surface p-4 shadow-e2" aria-label="Số dư">
+      <div className="flex items-center gap-3">
+        <span className="flex size-10 items-center justify-center rounded-xl bg-brand-50 text-brand-700"><Icon name="wallet" /></span>
+        <div>
+          <div className="text-sm text-ink-3">Số dư thử nghiệm</div>
+          <div className="money text-2xl font-bold text-ink">{balance === undefined ? "…" : vnd(balance)}</div>
+        </div>
+      </div>
+      <p className="mt-2.5 text-sm text-ink-3">Không dùng tiền thật. Mỗi biên nhận ghi rõ nguồn tiền: ví thử nghiệm hoặc MoMo sandbox.</p>
+    </section>
+  );
+}
+
+function DemoTools({ sessionId, resetting, message, onReset, onNewSession }: {
+  sessionId: string | null; resetting: boolean; message: string | null; onReset: () => void; onNewSession: () => void;
+}) {
+  return (
+    <div className="space-y-4">
+      <section className="rounded-card border border-stroke bg-surface p-4">
+        <div className="flex items-center gap-2">
+          <span className={`size-2 rounded-full ${sessionId ? "bg-success" : "bg-stroke-strong"}`} aria-hidden />
+          <span className="font-semibold text-ink">Phiên thử nghiệm</span>
+          <span className="ml-auto font-mono text-sm text-ink-3">{sessionId ? sessionId.slice(0, 8) : "đang tạo…"}</span>
+        </div>
+        <p className="mt-1.5 text-sm text-ink-3">Mỗi phiên có ví và dữ liệu mẫu riêng (hư cấu), lưu trên trình duyệt này.</p>
+      </section>
+      <section className="space-y-2.5 rounded-card border border-stroke bg-surface p-4">
+        <h3 className="flex items-center gap-2 font-semibold text-ink"><Icon name="reset" className="size-[18px] text-ink-3" />Đặt lại dữ liệu mẫu</h3>
+        <p className="text-sm text-ink-2">Giữ <b>phiên này</b>. Đưa số dư về {vnd(5_000_000)}, nạp lại công nợ điện/nước và ghế trống; xóa biên nhận, nhật ký chặn và các đơn của phiên.</p>
+        <Button variant="secondary" icon="reset" busy={resetting} disabled={!sessionId} onClick={onReset}>Đặt lại dữ liệu mẫu</Button>
+      </section>
+      <section className="space-y-2.5 rounded-card border border-stroke bg-surface p-4">
+        <h3 className="flex items-center gap-2 font-semibold text-ink"><Icon name="add" className="size-[18px] text-ink-3" />Phiên mới</h3>
+        <p className="text-sm text-ink-2">Tạo <b>một ví thử nghiệm khác</b> với dữ liệu ban đầu. Phiên hiện tại không bị xóa, chỉ không dùng nữa trên trình duyệt này.</p>
+        <Button variant="secondary" icon="add" onClick={onNewSession}>Tạo phiên mới</Button>
+      </section>
+      {message && <Notice tone="green" live="polite">{message}</Notice>}
     </div>
   );
 }
 
 function HowItWorks() {
-  const steps = [
-    ["Giao việc", "Gõ lời dặn tiếng Việt: mua vé xe, đóng tiền điện, nước hay mua gói data."],
-    ["Xác nhận ủy quyền", "AI lập giấy ủy quyền. Bạn kiểm tra, sửa từng điều kiện rồi xác nhận."],
-    ["Xem kết quả", "AI tìm chuyến, tra hóa đơn, chọn gói và cho biết vì sao phù hợp hay bị loại."],
-    ["Duyệt chi", "Bộ kiểm tra bằng code đối chiếu đơn cuối. Chỉ đơn KHỚP mới được trả, và chỉ khi bạn bấm duyệt."],
+  const steps: [string, string][] = [
+    ["Giao việc", "Gõ lời dặn tiếng Việt: mua vé xe, vé phim, đóng tiền điện, nước hay mua gói data."],
+    ["Xác nhận ủy quyền", "AI lập giấy ủy quyền. Bạn kiểm tra, sửa từng điều kiện rồi xác nhận. Xác nhận chưa trừ tiền."],
+    ["Chọn kết quả", "AI tìm chuyến, suất chiếu, tra hóa đơn hoặc chọn gói, và cho biết vì sao phù hợp hay bị loại."],
+    ["Duyệt thanh toán", "Bộ kiểm tra bằng code đối chiếu đơn cuối. Chỉ đơn KHỚP mới được trả, và chỉ khi bạn bấm duyệt."],
   ];
   return (
-    <section className="grid gap-3 sm:grid-cols-2">
-      {steps.map(([t, d], i) => (
-        <div key={t} className="rounded-2xl border border-zinc-200 bg-white p-4">
-          <div className="text-xs font-semibold text-brand-600">Bước {i + 1}</div>
-          <div className="mt-0.5 font-semibold">{t}</div>
-          <p className="mt-1 text-sm text-zinc-600">{d}</p>
-        </div>
-      ))}
-    </section>
+    <details className="group rounded-ctl-lg border border-stroke bg-surface-2">
+      <summary className="flex cursor-pointer list-none items-center gap-2 px-3.5 py-3 text-sm font-medium text-ink-2 [&::-webkit-details-marker]:hidden">
+        <Icon name="info" className="size-[18px] text-ink-3" />
+        <span className="flex-1">Cách hoạt động</span>
+        <Icon name="chevronDown" className="size-4 transition-transform group-open:rotate-180" />
+      </summary>
+      <div className="space-y-3 px-3.5 pb-3.5">
+        <ol className="grid gap-2.5 sm:grid-cols-2">
+          {steps.map(([t, d], i) => (
+            <li key={t} className="rounded-ctl-lg border border-stroke bg-surface p-3">
+              <div className="text-xs font-semibold text-brand-700">Bước {i + 1}</div>
+              <div className="font-semibold text-ink">{t}</div>
+              <p className="mt-0.5 text-sm text-ink-2">{d}</p>
+            </li>
+          ))}
+        </ol>
+        <ul className="list-disc space-y-0.5 pl-5 text-sm text-ink-3">
+          <li>Câu mẫu giữ nguyên văn dùng kết quả tách lệnh lưu sẵn, không tốn lượt gọi AI. Sửa câu thì AI tách lại.</li>
+          <li>Mỗi phiên có giới hạn lượt gọi AI. Khi AI không dùng được, bạn vẫn nhập tay giấy ủy quyền được.</li>
+          <li>Lời dặn tối đa {MAX_TEXT} ký tự.</li>
+        </ul>
+      </div>
+    </details>
   );
 }
 
@@ -334,44 +542,38 @@ function TurnNotice({ turn, service, busy, onNext, nothingToPay }: {
   nothingToPay: boolean;
 }) {
   const label = service ? SERVICE_LABEL[service].toLowerCase() : "dịch vụ này";
+  const wrap = (n: ReactNode) => <div className="mb-4">{n}</div>;
   if (turn.index === 2) {
-    return (
-      <div className="mb-4"><Notice tone="blue">
-        <b>Lượt 2/2:</b> {label} cho cùng địa điểm và kỳ đã nói ở lượt trước. Kiểm tra hóa đơn được chọn sẵn rồi xác nhận.
-      </Notice></div>
+    return wrap(
+      <Notice tone="blue" title="Lượt 2/2">
+        {label[0].toUpperCase() + label.slice(1)} cho cùng địa điểm và kỳ đã nói ở lượt trước. Kiểm tra hóa đơn được chọn sẵn rồi xác nhận.
+      </Notice>,
     );
   }
   const next = turn.next;
   if (!next) return null;
   if (next.service === null) {
-    return (
-      <div className="mb-4"><Notice tone="amber">
-        Lệnh của bạn có nhiều dịch vụ. Mỗi giấy ủy quyền chỉ trả một dịch vụ: thẻ này lập cho <b>{label}</b>.
-        Phần còn lại, hãy giao việc riêng sau khi xong lượt này.
-      </Notice></div>
+    return wrap(
+      <Notice tone="amber" title="Lệnh có nhiều dịch vụ">
+        Mỗi giấy ủy quyền chỉ trả một dịch vụ: thẻ này lập cho <b>{label}</b>. Phần còn lại, hãy giao việc riêng sau khi xong lượt này.
+      </Notice>,
     );
   }
+  const other = SERVICE_LABEL[next.service].toLowerCase();
   if (nothingToPay) {
     // Nút kiểm tra hóa đơn còn lại nằm ngay trong ô "Hóa đơn cần trả" bên dưới, không lặp ở đây.
-    return (
-      <div className="mb-4"><Notice tone="amber">
-        Lệnh của bạn có cả <b>{label}</b> và <b>{SERVICE_LABEL[next.service].toLowerCase()}</b>, ví trả lần lượt từng khoản.
-        Khoản 1/2 ({label}) <b>không còn hóa đơn nào cần trả</b>. Xem bên dưới và bấm kiểm tra hóa đơn {SERVICE_LABEL[next.service].toLowerCase()}.
-      </Notice></div>
+    return wrap(
+      <Notice tone="amber" title={`Lượt 1/2: ${label}`}>
+        Lệnh của bạn có cả <b>{label}</b> và <b>{other}</b>, ví trả lần lượt từng khoản.
+        Khoản 1/2 ({label}) <b>không còn hóa đơn nào cần trả</b>. Xem bên dưới và bấm kiểm tra hóa đơn {other}.
+      </Notice>,
     );
   }
-  return (
-    <div className="mb-4"><Notice tone="amber">
-      <div>
-        Lệnh của bạn có cả <b>{label}</b> và <b>{SERVICE_LABEL[next.service].toLowerCase()}</b>. Mỗi giấy ủy quyền chỉ trả một dịch vụ,
-        nên ví tách thành <b>hai lượt duyệt chi riêng</b>, mỗi lượt kiểm tra và ghi nợ riêng. Đây là <b>lượt 1/2</b>;
-        trả xong, bấm nút lập lượt 2/2 ở cuối đơn.
-      </div>
-      <div className="mt-2">
-        <Button size="sm" variant="secondary" busy={busy} onClick={onNext}>
-          {SERVICE_ICON[next.service]} Không trả lượt này, chuyển sang lượt 2/2: {SERVICE_LABEL[next.service]}
-        </Button>
-      </div>
-    </Notice></div>
+  return wrap(
+    <Notice tone="amber" title={`Lượt 1/2: ${label}`}
+      action={<Button size="sm" variant="secondary" busy={busy} onClick={onNext} icon={next.service}>Không trả lượt này, chuyển sang lượt 2/2: {SERVICE_LABEL[next.service]}</Button>}>
+      Lệnh của bạn có cả <b>{label}</b> và <b>{other}</b>. Mỗi giấy ủy quyền chỉ trả một dịch vụ,
+      nên ví tách thành <b>hai lượt duyệt chi riêng</b>, mỗi lượt kiểm tra và ghi nợ riêng. Trả xong lượt này, bấm nút lập lượt 2/2 ở cuối đơn.
+    </Notice>,
   );
 }

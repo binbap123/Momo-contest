@@ -6,6 +6,7 @@ import { CloseTab } from "./CloseTab";
 import { settleMomo, type MomoSettle } from "@/core/momo-pay";
 import { verifyResultSignature, type MomoResult } from "@/core/momo";
 import { formatVnd } from "@/core/normalize";
+import { Icon } from "@/components/icons";
 
 export const metadata: Metadata = { title: "Kết quả MoMo · Ví Ủy Quyền" };
 
@@ -31,12 +32,18 @@ type Params = Promise<Record<string, string | string[] | undefined>>;
 
 export default function MomoReturn({ searchParams }: { searchParams: Params }) {
   return (
-    <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center gap-4 px-4 py-10">
-      <div className="text-center text-sm font-semibold text-brand-700">Ví Ủy Quyền · MoMo sandbox</div>
-      <Suspense fallback={<div className="h-28 animate-pulse rounded-2xl bg-zinc-100" />}>
+    <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center gap-5 px-4 py-10">
+      <div className="flex items-center justify-center gap-2.5">
+        <span aria-hidden className="flex size-9 items-center justify-center rounded-xl bg-brand-600 text-sm font-bold text-white shadow-e2">Ví</span>
+        <span className="text-base font-bold text-ink">Ví Ủy Quyền</span>
+        <span className="inline-flex items-center gap-1 rounded-full bg-warning-bg px-2 py-0.5 text-xs font-medium text-warning ring-1 ring-warning-stroke/70">
+          <Icon name="beaker" className="size-3.5" />MoMo sandbox
+        </span>
+      </div>
+      <Suspense fallback={<div role="status" className="h-32 animate-pulse rounded-card bg-surface-3"><span className="sr-only">Đang chốt giao dịch…</span></div>}>
         <Result searchParams={searchParams} />
       </Suspense>
-      <p className="text-center text-xs text-zinc-500">Môi trường thử nghiệm của MoMo, không dùng tiền thật.</p>
+      <p className="text-center text-sm text-ink-3">Môi trường thử nghiệm của MoMo, không dùng tiền thật.</p>
       <CloseTab />
     </main>
   );
@@ -58,12 +65,17 @@ async function Result({ searchParams }: { searchParams: Params }) {
     }
   }
   const v = view(r, Number(p.amount ?? 0));
-  const tone = { green: "border-emerald-200 bg-emerald-50 text-emerald-900", red: "border-red-200 bg-red-50 text-red-900",
-    amber: "border-amber-200 bg-amber-50 text-amber-900" }[v.tone];
+  const tone = { green: "border-success-stroke text-success", red: "border-danger-stroke text-danger", amber: "border-warning-stroke text-warning" }[v.tone];
+  const icon = { green: "checkCircle", red: "block", amber: "warning" } as const;
   return (
-    <div className={`rounded-2xl border p-5 ${tone}`}>
-      <h1 className="text-lg font-semibold">{v.title}</h1>
-      <p className="mt-1.5 text-sm">{v.detail}</p>
+    <div role="status" className={`rounded-card border bg-surface p-5 shadow-e8 ${tone}`}>
+      <div className="flex items-start gap-3">
+        <Icon name={icon[v.tone]} className="mt-0.5 size-7" />
+        <div className="min-w-0">
+          <h1 className="text-lg font-semibold">{v.title}</h1>
+          <p className="mt-1.5 text-[15px] leading-relaxed text-ink-2">{v.detail}</p>
+        </div>
+      </div>
     </div>
   );
 }

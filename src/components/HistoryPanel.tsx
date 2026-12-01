@@ -1,80 +1,125 @@
 "use client";
-// Ví và lịch sử (đặc tả mục 7.5): số dư, biên nhận, nhật ký chặn.
+// Ví và lịch sử (đặc tả mục 7.5): biên nhận và nhật ký chặn, mỗi mục tóm tắt ngắn và mở được đầy đủ chi tiết.
+import { useId, useState, type KeyboardEvent } from "react";
 import type { Catalog, SessionState } from "./types";
-import { DETAIL_LABEL, SERVICE_ICON, SERVICE_LABEL, VERDICT_LABEL, dateTime, detailValue, vnd } from "./format";
-import { Badge, VERDICT_TONE } from "./ui";
+import { DETAIL_LABEL, SERVICE_LABEL, VERDICT_LABEL, dateTime, detailValue, vnd } from "./format";
+import { Badge, VERDICT_ICON, VERDICT_TONE } from "./ui";
+import { Icon, ServiceIcon } from "./icons";
 
 /** Chi tiết đáng in trên biên nhận theo dịch vụ. */
 const RECEIPT_KEYS = ["departAt", "date", "seats", "operatorName", "billCode", "period", "billCodes", "periods", "customerCode", "packageId", "msisdnMasked", "quota"];
 
+type Tab = "receipts" | "blocks";
+
 export function HistoryPanel({ state, catalog }: { state: SessionState | null; catalog: Catalog }) {
-  if (!state) return <div className="h-40 animate-pulse rounded-2xl bg-white" />;
+  const uid = useId();
+  const [tab, setTab] = useState<Tab>("receipts");
+  if (!state) return <div role="status" className="h-40 animate-pulse rounded-card bg-surface"><span className="sr-only">Đang tải lịch sử…</span></div>;
+  const tabs: [Tab, string, number][] = [["receipts", "Biên nhận", state.receipts.length], ["blocks", "Nhật ký chặn", state.blocks.length]];
+  const onKey = (e: KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    e.preventDefault();
+    const next: Tab = tab === "receipts" ? "blocks" : "receipts";
+    setTab(next);
+    document.getElementById(`${uid}-${next}`)?.focus();
+  };
   return (
-    <div className="space-y-4">
-      <section className="rounded-2xl border border-zinc-200 bg-white shadow-sm">
-        <h2 className="border-b border-zinc-100 px-4 py-3 text-sm font-semibold">Biên nhận ({state.receipts.length})</h2>
+    <section className="overflow-hidden rounded-card border border-stroke bg-surface shadow-e2" aria-label="Lịch sử">
+      <div role="tablist" aria-label="Lịch sử" className="flex border-b border-stroke px-2">
+        {tabs.map(([t, label, n]) => (
+          <button key={t} id={`${uid}-${t}`} type="button" role="tab" aria-selected={tab === t} aria-controls={`${uid}-${t}-panel`}
+            tabIndex={tab === t ? 0 : -1} onClick={() => setTab(t)} onKeyDown={onKey}
+            className={`-mb-px flex flex-1 items-center justify-center gap-2 border-b-2 px-3 py-3 text-sm font-medium transition-colors ${tab === t ? "border-brand-600 text-brand-700" : "border-transparent text-ink-3 hover:text-ink"}`}>
+            {label}
+            <span className={`min-w-6 rounded-full px-1.5 text-xs ${tab === t ? "bg-brand-50 text-brand-700" : "bg-surface-3 text-ink-2"}`}>{n}</span>
+          </button>
+        ))}
+      </div>
+
+      <div id={`${uid}-receipts-panel`} role="tabpanel" aria-labelledby={`${uid}-receipts`} hidden={tab !== "receipts"}>
         {state.receipts.length === 0 ? (
-          <p className="px-4 py-4 text-sm text-zinc-500">Chưa có khoản chi nào. Ví chỉ ghi nợ khi bạn duyệt đơn KHỚP.</p>
+          <p className="px-4 py-5 text-sm text-ink-3">Chưa có khoản chi nào. Ví chỉ ghi nợ khi bạn duyệt đơn KHỚP.</p>
         ) : (
-          <ul className="divide-y divide-zinc-100">
-            {state.receipts.map((r) => (
-              <li key={r.id} className="px-4 py-3 text-sm">
-                <div className="flex items-start gap-2">
-                  <span aria-hidden>{r.service ? SERVICE_ICON[r.service] : "•"}</span>
-                  <div className="min-w-0 flex-1">
-                    <div className="font-medium">{r.service ? SERVICE_LABEL[r.service] : "Khoản chi"}</div>
-                    <div className="text-xs text-zinc-500">{r.payeeId ? catalog.payees[r.payeeId] ?? r.payeeId : ""}</div>
-                    {momoOf(r.details) && <div className="mt-0.5"><Badge tone="brand">qua MoMo sandbox</Badge></div>}
+          <ul className="divide-y divide-stroke">
+            {state.receipts.map((r) => {
+              const momo = momoOf(r.details);
+              return (
+                <li key={r.id} className="px-4 py-3 text-sm">
+                  <div className="flex items-start gap-3">
+                    {r.service ? <ServiceIcon service={r.service} /> : <span className="size-9 rounded-ctl-lg bg-surface-3" aria-hidden />}
+                    <div className="min-w-0 flex-1">
+                      <div className="font-semibold text-ink">{r.service ? SERVICE_LABEL[r.service] : "Khoản chi"}</div>
+                      <div className="truncate text-ink-3">{r.payeeId ? catalog.payees[r.payeeId] ?? r.payeeId : ""}</div>
+                      <div className="mt-1">
+                        {momo ? <Badge tone="brand" icon="phone">MoMo sandbox</Badge> : <Badge icon="wallet">Ví thử nghiệm</Badge>}
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="money font-semibold text-ink">−{vnd(r.amountVnd)}</div>
+                      <div className="text-xs text-ink-3">{dateTime(r.createdAt)}</div>
+                    </div>
                   </div>
-                  <div className="text-right">
-                    <div className="font-semibold tabular-nums text-brand-700">−{vnd(r.amountVnd)}</div>
-                    <div className="text-xs text-zinc-500">{dateTime(r.createdAt)}</div>
+                  <details className="group mt-2">
+                    <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded text-sm font-medium text-brand-700 [&::-webkit-details-marker]:hidden">
+                      <Icon name="chevronRight" className="size-4 transition-transform group-open:rotate-90" />Chi tiết biên nhận
+                    </summary>
+                    <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-ctl bg-surface-2 px-3 py-2.5 text-sm">
+                      <dt className="text-ink-3">Mã biên nhận</dt><dd className="break-all font-mono text-ink">{r.id.slice(0, 8)}</dd>
+                      <dt className="text-ink-3">Phiên bản đơn</dt><dd className="text-ink">{r.orderVersion}</dd>
+                      <dt className="text-ink-3">Nguồn tiền</dt><dd className="text-ink">{momo ? `MoMo sandbox · mã GD ${momo.transId}` : "Ví thử nghiệm"}</dd>
+                      {RECEIPT_KEYS.filter((k) => r.details[k] !== undefined).map((k) => (
+                        <div key={k} className="contents"><dt className="text-ink-3">{DETAIL_LABEL[k]}</dt><dd className="break-words text-ink">{detailValue(k, r.details[k])}</dd></div>
+                      ))}
+                      {r.lines.map((l, i) => (
+                        <div key={i} className="contents"><dt className="text-ink-3">Dòng {i + 1}</dt><dd className="text-ink">{l.label}: <span className="money">{vnd(l.amountVnd)}</span></dd></div>
+                      ))}
+                    </dl>
+                  </details>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+
+      <div id={`${uid}-blocks-panel`} role="tabpanel" aria-labelledby={`${uid}-blocks`} hidden={tab !== "blocks"}>
+        {state.blocks.length === 0 ? (
+          <p className="px-4 py-5 text-sm text-ink-3">Chưa có lần duyệt nào bị chặn.</p>
+        ) : (
+          <ul className="divide-y divide-stroke">
+            {state.blocks.map((b) => (
+              <li key={b.id} className="px-4 py-3 text-sm">
+                <div className="flex items-start gap-3">
+                  {b.service ? <ServiceIcon service={b.service} /> : <span className="size-9 rounded-ctl-lg bg-surface-3" aria-hidden />}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-ink">{b.service ? SERVICE_LABEL[b.service] : "Đơn"}</span>
+                      <Badge tone={VERDICT_TONE[b.verdict]} icon={VERDICT_ICON[b.verdict]}>{VERDICT_LABEL[b.verdict]}</Badge>
+                    </div>
+                    {b.violations[0] && <div className="mt-0.5 text-ink-2">{b.violations[0].reason}</div>}
+                    <div className="mt-0.5 text-xs text-ink-3">Đơn phiên bản {b.orderVersion} · số dư giữ nguyên · {dateTime(b.createdAt)}</div>
                   </div>
                 </div>
-                <details className="mt-1.5 text-xs">
-                  <summary className="cursor-pointer text-zinc-500">Chi tiết biên nhận</summary>
-                  <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
-                    <dt className="text-zinc-500">Mã biên nhận</dt><dd className="break-all font-mono">{r.id.slice(0, 8)}</dd>
-                    <dt className="text-zinc-500">Phiên bản đơn</dt><dd>{r.orderVersion}</dd>
-                    <dt className="text-zinc-500">Nguồn tiền</dt><dd>{momoOf(r.details) ? `MoMo sandbox · mã GD ${momoOf(r.details)!.transId}` : "Ví thử nghiệm"}</dd>
-                    {RECEIPT_KEYS.filter((k) => r.details[k] !== undefined).map((k) => (
-                      <div key={k} className="contents"><dt className="text-zinc-500">{DETAIL_LABEL[k]}</dt><dd>{detailValue(k, r.details[k])}</dd></div>
+                <details className="group mt-2">
+                  <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded text-sm font-medium text-brand-700 [&::-webkit-details-marker]:hidden">
+                    <Icon name="chevronRight" className="size-4 transition-transform group-open:rotate-90" />
+                    {b.violations.length} lý do chặn
+                  </summary>
+                  <ul className="mt-2 space-y-1.5 rounded-ctl bg-surface-2 px-3 py-2.5">
+                    {b.violations.map((v, i) => (
+                      <li key={i}>
+                        <div className="text-ink">{v.reason}</div>
+                        <div className="text-xs text-ink-3">Cần {v.expected} · thực tế {v.actual} · <span className="font-mono">{v.rule}</span></div>
+                      </li>
                     ))}
-                    {r.lines.map((l, i) => (
-                      <div key={i} className="contents"><dt className="text-zinc-500">Dòng {i + 1}</dt><dd>{l.label}: {vnd(l.amountVnd)}</dd></div>
-                    ))}
-                  </dl>
+                  </ul>
                 </details>
               </li>
             ))}
           </ul>
         )}
-      </section>
-
-      <section className="rounded-2xl border border-zinc-200 bg-white shadow-sm">
-        <h2 className="border-b border-zinc-100 px-4 py-3 text-sm font-semibold">Nhật ký chặn ({state.blocks.length})</h2>
-        {state.blocks.length === 0 ? (
-          <p className="px-4 py-4 text-sm text-zinc-500">Chưa có lần duyệt nào bị chặn.</p>
-        ) : (
-          <ul className="divide-y divide-zinc-100">
-            {state.blocks.map((b) => (
-              <li key={b.id} className="px-4 py-3 text-sm">
-                <div className="flex items-center gap-2">
-                  <span aria-hidden>{b.service ? SERVICE_ICON[b.service] : "•"}</span>
-                  <span className="font-medium">{b.service ? SERVICE_LABEL[b.service] : "Đơn"}</span>
-                  <Badge tone={VERDICT_TONE[b.verdict]}>{VERDICT_LABEL[b.verdict]}</Badge>
-                  <span className="ml-auto text-xs text-zinc-500">{dateTime(b.createdAt)}</span>
-                </div>
-                <ul className="mt-1 space-y-0.5 text-xs text-zinc-600">
-                  {b.violations.map((v, i) => <li key={i}><span className="font-mono text-zinc-400">{v.rule}</span> {v.reason}</li>)}
-                </ul>
-                <div className="mt-0.5 text-xs text-zinc-400">Đơn phiên bản {b.orderVersion} · số dư giữ nguyên</div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-    </div>
+      </div>
+    </section>
   );
 }
 
