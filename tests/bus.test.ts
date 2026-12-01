@@ -9,7 +9,7 @@ import { verify } from "@/core/verify";
 import {
   adjacentPairs, arePairAdjacent, isAdjacentGroup, layoutById, layouts, resolveCity, tripById, trips,
 } from "@/services/bus/data";
-import { escalateHits, searchBus } from "@/services/bus/search";
+import { checkBusSeatChoice, escalateHits, parseBusOptionId, searchBus } from "@/services/bus/search";
 import { BUS_PRESETS, busApi, orderFor } from "@/services/bus/api";
 import type { BusOrderDetails } from "@/services/bus/rules";
 import { NOW, busConditions, mandate, order } from "./fixtures";
@@ -477,5 +477,44 @@ describe("chuyến đã khởi hành hoặc đã ngừng bán", () => {
     expect(d.conditions).not.toHaveProperty("date");
     expect(d.choices?.date?.[0].id).toBe("2026-11-25");
     expect(normalizeParsed({ ...raw, date_text: "hôm nay" }, { now: NOW }).conditions.date).toBe("2026-11-25");
+  });
+});
+
+// Sơ đồ giường: người dùng đổi giường AI gợi ý; máy chủ kiểm lại bằng cùng bộ quy tắc trước khi tạo đơn cuối.
+describe("vé xe: người dùng tự chọn giường trên sơ đồ", () => {
+  const trip = tripById("gcn_1930")!; // bố trí 2|1, đã bán A01, A06, B01; giá 420.000đ mỗi giường
+  const free = new Set(trip.sold);
+  const pick = (codes: string[], c: BusCond = sample) => checkBusSeatChoice(c, trip, free, codes);
+  const err = (codes: string[], c?: BusCond) => { const r = pick(codes, c); return "error" in r ? r.error : null; };
+
+  it("mã lựa chọn mang chuyến và giường", () => {
+    expect(parseBusOptionId("gcn_1930:A07+a08")).toEqual({ tripId: "gcn_1930", seats: ["A07", "A08"] });
+    expect(parseBusOptionId("gcn_1930:")).toEqual({ tripId: "gcn_1930", seats: [] });
+    expect(parseBusOptionId("../x")).toBeNull();
+  });
+
+  it("giường hợp lệ: đủ số, tầng dưới, cạnh nhau, trong ngân sách", () => {
+    expect(err(["A07", "A08"])).toBeNull();
+  });
+
+  it("chặn: thiếu số giường, trùng, không có trên xe, đã bán, khác tầng, cách lối đi, vượt ngân sách", () => {
+    expect(err(["A07"])).toMatch(/2 vé/);
+    expect(err(["A07", "A07"])).toMatch(/hai lần/);
+    expect(err(["Z99", "A07"])).toMatch(/không có trên xe/);
+    expect(err(["A01", "A02"])).toMatch(/đã có người đặt/);
+    expect(err(["B07", "B08"])).toMatch(/tầng/);
+    expect(err(["A08", "A09"])).toMatch(/không nằm cạnh nhau/);
+    expect(err(["A07", "A08"], { ...sample, budget: { op: "lt", amountVnd: 840_000 } })).toMatch(/vượt ngân sách/);
+  });
+
+  it("tạo đơn từ giường người dùng chọn; giường sai thì báo lỗi, không tạo đơn", async () => {
+    const m = busMandate();
+    const ok = await busApi.buildOrder(fakeTx(), m, "gcn_1930:A10+A11");
+    expect("error" in ok ? ok.error : (ok.details as BusOrderDetails).seats).toEqual(["A10", "A11"]);
+    const bad = await busApi.buildOrder(fakeTx(), m, "gcn_1930:A08+A09");
+    expect(bad).toMatchObject({ error: expect.stringMatching(/không nằm cạnh nhau/) });
+    // Giường vừa có người đặt trong phiên (seat_bookings) cũng bị từ chối
+    const taken = await busApi.buildOrder(fakeTx([{ showId: `gcn_1930@${DATE}`, seatCode: "A10" }]), m, "gcn_1930:A10+A11");
+    expect(taken).toMatchObject({ error: expect.stringMatching(/đã có người đặt/) });
   });
 });

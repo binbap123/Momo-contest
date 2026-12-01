@@ -8,7 +8,7 @@ import {
   type Seat, type Trip, DECK_LABEL, isAdjacentGroup, layoutById, operatorById, seatLabel, seatOf,
   showIdOf, tripById, trips,
 } from "./data";
-import { type BusConditions, type BusSearch, type TripOption, searchBus, seatGroups } from "./search";
+import { type BusConditions, type BusSearch, type TripOption, checkBusSeatChoice, parseBusOptionId, searchBus, seatGroups } from "./search";
 import type { BusOrderDetails } from "./rules";
 
 /** Kết quả tìm chuyến: thêm chuyến phải hỏi và chuyến bị loại kèm lý do để giao diện cho xem. */
@@ -180,14 +180,19 @@ export const busApi: ServiceApi = {
     const c = busCond(mandate);
     if (!c) return { error: "Giấy ủy quyền không phải vé xe." };
     const r = searchBus(c, await bookedSeats(tx, mandate.sessionId, c.date, trips.map((t) => t.id)), new Date());
-    // Chỉ tạo đơn từ lựa chọn nằm trong kết quả tìm phía máy chủ, không tin mã client gửi lên.
-    const opt = r.options.find((o) => o.id === optionId);
-    if (!opt) {
-      return { error: r.escalated.some((o) => o.id === optionId)
+    // Chỉ tạo đơn từ chuyến nằm trong kết quả tìm phía máy chủ, không tin mã client gửi lên.
+    const picked = parseBusOptionId(optionId);
+    const opt = picked && r.options.find((o) => o.tripId === picked.tripId);
+    if (!picked || !opt) {
+      return { error: picked && r.escalated.some((o) => o.tripId === picked.tripId)
         ? "Chuyến này chạm điều kiện bạn dặn phải hỏi. Hãy sửa và xác nhận lại giấy ủy quyền trước."
         : "Lựa chọn này không nằm trong kết quả phù hợp (giường có thể vừa được đặt). Hãy tìm lại." };
     }
-    return orderFor(tripById(opt.tripId)!, c.date, opt.seats);
+    // Người dùng có thể đổi giường AI gợi ý trên sơ đồ: kiểm lại từng giường theo giấy ủy quyền.
+    const trip = tripById(opt.tripId)!;
+    const check = checkBusSeatChoice(c, trip, new Set(opt.seatMap.taken), picked.seats);
+    if ("error" in check) return check;
+    return orderFor(trip, c.date, check.seats.map((s) => s.code).sort());
   },
 
   applyPreset,

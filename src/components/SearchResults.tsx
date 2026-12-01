@@ -6,9 +6,10 @@ import { vnd } from "./format";
 import { Badge, Button, Notice } from "./ui";
 import { Icon } from "./icons";
 import { SeatPicker, seatProblem, type SeatPickData } from "./SeatPicker";
+import { BusSeatPicker, busSeatProblem, busSeatTotal, type BusSeatMapData } from "./BusSeatPicker";
 import { DataPackagePicker } from "./DataPackagePicker";
 
-/** Vé phim: mã lựa chọn "<suất>:<ghế>+<ghế>"; người dùng đổi ghế thì mã đổi theo. */
+/** Vé phim / vé xe: mã lựa chọn "<suất|chuyến>:<ghế>+<ghế>"; người dùng đổi ghế, giường thì mã đổi theo. */
 const showOf = (id: string | null) => (id ? id.split(":")[0] : null);
 const seatsOf = (id: string | null) => (id?.split(":")[1] ? id.split(":")[1].split("+") : []);
 
@@ -27,10 +28,13 @@ export function SearchResults({ service, result, selected, onSelect, onCreate, b
     return <DataPackagePicker result={result} selected={selected} onSelect={onSelect} onCreate={onCreate} busy={busy} ordered={ordered} locked={locked} />;
   }
   const selectable = result.status === "found" || result.status === "choose";
-  const isSelected = (o: SearchOption) => (service === "movie" ? showOf(selected) === String(o.data.showId) : selected === o.id);
+  const isSelected = (o: SearchOption) => (service === "movie" ? showOf(selected) === String(o.data.showId)
+    : service === "bus" ? showOf(selected) === String(o.data.tripId) : selected === o.id);
   const selectedOpt = result.options.find(isSelected);
+  const busMap = (o: SearchOption) => (service === "bus" && o.data.seatMap ? (o.data.seatMap as BusSeatMapData) : null);
   const seatError = service === "movie" && selectedOpt && selectedOpt.data.layout
-    ? seatProblem(selectedOpt.data as unknown as SeatPickData, seatsOf(selected)) : null;
+    ? seatProblem(selectedOpt.data as unknown as SeatPickData, seatsOf(selected))
+    : selectedOpt && busMap(selectedOpt) ? busSeatProblem(busMap(selectedOpt)!, seatsOf(selected)) : null;
   const st = STATUS[result.status];
   const canPick = selectable && !ordered && !locked;
   return (
@@ -47,8 +51,11 @@ export function SearchResults({ service, result, selected, onSelect, onCreate, b
               extra={service === "movie" && isSelected(o) && Array.isArray(o.data.layout) ? (
                 <SeatPicker data={o.data as unknown as SeatPickData} picked={seatsOf(selected)} disabled={!canPick}
                   onChange={(seats) => onSelect(`${String(o.data.showId)}:${seats.join("+")}`)} />
+              ) : isSelected(o) && busMap(o) ? (
+                <BusSeatPicker data={busMap(o)!} picked={seatsOf(selected)} disabled={!canPick}
+                  onChange={(seats) => onSelect(`${String(o.data.tripId)}:${[...seats].sort().join("+")}`)} />
               ) : null}
-              pickedSeats={service === "movie" && isSelected(o) ? seatsOf(selected) : null} />
+              pickedSeats={(service === "movie" || busMap(o)) && isSelected(o) ? seatsOf(selected) : null} />
           ))}
         </ul>
       )}
@@ -98,7 +105,7 @@ export function SearchResults({ service, result, selected, onSelect, onCreate, b
           <p className={`text-sm sm:mr-auto ${seatError ? "text-warning" : "text-ink-3"}`} role={seatError ? "status" : undefined}>
             {locked ? "Xác nhận lại giấy ủy quyền để tìm theo điều kiện mới." : seatError ?? "Nhà cung cấp sẽ gửi đơn cuối cho lựa chọn này để ví đối chiếu. Chưa trừ tiền."}
           </p>
-          <Button size="lg" busy={busy} disabled={!selected || !!seatError || !!locked} onClick={onCreate} iconEnd="arrowRight">Tạo đơn cuối</Button>
+          <Button size="lg" className="shrink-0 whitespace-nowrap" busy={busy} disabled={!selected || !!seatError || !!locked} onClick={onCreate} iconEnd="arrowRight">Tạo đơn cuối</Button>
         </div>
       )}
     </div>
@@ -110,9 +117,11 @@ function OptionCard({ service, option, selectable, disabled, selected, onSelect,
   recommended?: boolean; badge?: ReactNode; extra?: ReactNode; pickedSeats?: string[] | null;
 }) {
   const d = option.data;
-  // Vé phim: hiện ghế người dùng đang chọn thay cho ghế AI gợi ý.
+  // Vé phim / vé xe: hiện ghế, giường người dùng đang chọn thay cho gợi ý của AI.
+  const pickedTotal = pickedSeats && (service === "bus" && d.seatMap
+    ? busSeatTotal(d.seatMap as BusSeatMapData, pickedSeats) : pickedSeats ? pickedSeats.length * Number(d.priceVnd) : 0);
   const shown = pickedSeats
-    ? { ...option, data: { ...d, seats: pickedSeats, seatLabels: null, totalVnd: pickedSeats.length * Number(d.priceVnd) } }
+    ? { ...option, data: { ...d, seats: pickedSeats, seatLabels: null, totalVnd: pickedTotal } }
     : option;
   const body = renderOption(service, shown);
   const cls = selected ? "border-brand-500 bg-brand-50/50 shadow-e4" : "border-stroke bg-surface";

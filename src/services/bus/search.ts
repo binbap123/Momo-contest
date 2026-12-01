@@ -4,8 +4,8 @@ import type { z } from "zod";
 import type { BusCond } from "@/core/mandate";
 import { formatVnd } from "@/core/normalize";
 import {
-  type Layout, type Seat, type Trip, DECK_LABEL, POSITION_LABEL, ZONE_LABEL, arrivalLabel, cityById, isAdjacentGroup,
-  layoutById, operatorById, positionsOf, resolveCity, resolveOperator, SALES_CUTOFF_MIN, salesClosed, salesClosedReason, seatLabel, tripLabel, trips, zoneOf,
+  type Deck, type Layout, type Seat, type Trip, DECK_LABEL, POSITION_LABEL, ZONE_LABEL, arrivalLabel, cityById, isAdjacentGroup,
+  layoutById, operatorById, positionsOf, resolveCity, resolveOperator, SALES_CUTOFF_MIN, salesClosed, salesClosedReason, seatLabel, seatOf, tripLabel, trips, zoneOf,
 } from "./data";
 
 export type BusConditions = z.infer<typeof BusCond>;
@@ -158,6 +158,21 @@ export type TripOption = {
   seatLabels: string[];
   totalVnd: number;
   escalate: string[];    // mốc "phải hỏi" mà chuyến chạm (rỗng = không cần hỏi)
+  /** Sơ đồ giường để người dùng đổi giường AI gợi ý; máy chủ kiểm lại lựa chọn khi tạo đơn (checkBusSeatChoice). */
+  seatMap: BusSeatMap;
+};
+
+/** Dữ liệu sơ đồ giường gửi xuống giao diện: bố trí, giường đã bán, giá theo tầng và điều kiện cần đạt. */
+export type BusSeatMap = {
+  seats: Seat[];
+  taken: string[];
+  priceVnd: Record<Deck, number>;
+  quantity: number;
+  seatsAdjacent: boolean;
+  deck: BusConditions["deck"];
+  zone: NonNullable<BusConditions["zone"]> | "any";
+  position: NonNullable<BusConditions["position"]> | "any";
+  budget: BusConditions["budget"];
 };
 
 export type BusSearch = {
@@ -167,6 +182,39 @@ export type BusSearch = {
 };
 
 export const optionIdOf = (tripId: string, seats: string[]) => `${tripId}:${seats.join("+")}`;
+
+/** "<chuyến>:<giường>+<giường>" -> chuyến và giường (người dùng có thể đổi giường AI gợi ý trên sơ đồ). */
+export function parseBusOptionId(id: string): { tripId: string; seats: string[] } | null {
+  const m = id.match(/^([a-z0-9_]+):([A-Za-z0-9+]*)$/);
+  if (!m) return null;
+  return { tripId: m[1], seats: m[2] ? m[2].split("+").map((x) => x.toUpperCase()) : [] };
+}
+
+/**
+ * Kiểm tra giường người dùng tự chọn trên sơ đồ: đủ số vé, giường có trên xe, còn trống, không trùng, đúng tầng (B7),
+ * cạnh nhau nếu đã dặn (B8), đúng khu vực (B13), cửa sổ / lối đi (B14) và tổng trong ngân sách (C2).
+ * Cùng bộ quy tắc với lúc AI chọn và lúc ví kiểm tra đơn cuối. Trả lỗi tiếng Việt hoặc danh sách giường.
+ */
+export function checkBusSeatChoice(c: BusConditions, trip: Trip, taken: Set<string>, codes: string[]): { error: string } | { seats: Seat[] } {
+  const layout = layoutById(trip.layoutId)!;
+  if (codes.length !== c.quantity) return { error: `Giấy ủy quyền là ${c.quantity} vé, bạn đang chọn ${codes.length} giường.` };
+  if (new Set(codes).size !== codes.length) return { error: "Một giường bị chọn hai lần." };
+  const seats: Seat[] = [];
+  for (const code of codes) {
+    const s = seatOf(layout, code);
+    if (!s) return { error: `Giường ${code} không có trên xe này.` };
+    if (taken.has(s.code)) return { error: `Giường ${s.code} đã có người đặt. Hãy chọn giường khác.` };
+    seats.push(s);
+  }
+  const bad = seatMismatches(c, layout, seats);
+  if (bad.length) return { error: bad[0].reason };
+  const total = seats.reduce((a, s) => a + trip.priceVnd[s.deck], 0);
+  const b = c.budget;
+  if (!(b.op === "lte" ? total <= b.amountVnd : total < b.amountVnd)) {
+    return { error: `${seats.length} giường hết ${formatVnd(total)}, vượt ngân sách ${b.op === "lte" ? "≤" : "<"} ${formatVnd(b.amountVnd)}.` };
+  }
+  return { seats };
+}
 
 /**
  * Lọc danh mục chuyến theo giấy ủy quyền.
@@ -207,6 +255,8 @@ export function searchBus(c: BusConditions, booked: Record<string, string[]> = {
       id: optionIdOf(trip.id, seats), tripId: trip.id, label: `${label} · ${seats.join(", ")} · ${formatVnd(total)}`,
       operatorName: operatorById(trip.operatorId)?.name ?? trip.operatorId, departAt: trip.departAt,
       arrival: arrivalLabel(trip), seats, seatLabels: best.map(seatLabel), totalVnd: total, escalate: escalateHits(c, trip),
+      seatMap: { seats: layoutById(trip.layoutId)!.seats, taken: [...taken], priceVnd: trip.priceVnd, quantity: c.quantity,
+        seatsAdjacent: c.seatsAdjacent, deck: c.deck, zone: c.zone ?? "any", position: c.position ?? "any", budget: c.budget },
     };
     (opt.escalate.length ? res.escalated : res.options).push(opt);
   }
