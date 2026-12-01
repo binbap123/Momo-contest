@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   parseVnd, parseBudgetOp, budgetOp, formatVnd, todayVN, resolveDate, parseTimeRange, parseEscalate,
-  parsePeriod, parseDataNeed, normalizeParsed, type ParsedRaw,
+  parsePeriod, parseDataNeed, normalizeParsed, findEscalate, type ParsedRaw,
 } from "@/core/normalize";
+import { resolveCity } from "@/services/bus/data";
 import { Conditions } from "@/core/mandate";
 
 // Thứ Tư 25/11/2026, 13:00 giờ Việt Nam
@@ -203,5 +204,113 @@ describe("budgetOp", () => {
     ["tối đa 300k", "câu có chữ dưới 5 người", "lte"], // budget_text đã có từ so sánh thì không đọc câu gốc
   ] as const)("budget_text %j, câu %j -> %s", (budgetText, text, op) => {
     expect(budgetOp(budgetText, text)).toBe(op);
+  });
+});
+
+// Lỗi bộ đánh giá AI phát hiện ngày 30/11 (eval/results/parse-2026-11-30.md). Các raw dưới đây dựng lại đúng đầu ra Gemini đã trả.
+describe("lỗi phát hiện bởi bộ đánh giá AI", () => {
+  it("'1 triệu 2' là 1.200.000đ; '1 triệu 25' là 1.250.000đ; dạng cũ vẫn đúng", () => {
+    expect(parseVnd("dưới 1 triệu 2")).toBe(1_200_000);
+    expect(parseVnd("1 triệu 25")).toBe(1_250_000);
+    expect(parseVnd("1tr5")).toBe(1_500_000);
+    expect(parseVnd("tối đa 900 nghìn")).toBe(900_000);
+    expect(parseVnd("1 triệu rưỡi")).toBe(1_500_000);
+  });
+
+  it("'chưa tới', 'không đến' là nhỏ hơn hẳn; hiểu cả câu không dấu", () => {
+    expect(parseBudgetOp("chưa tới 900 nghìn")).toBe("lt");
+    expect(parseBudgetOp("không đến 450 nghìn")).toBe("lt");
+    expect(parseBudgetOp("duoi 350k")).toBe("lt");
+    expect(parseBudgetOp("toi da 900k")).toBe("lte");
+    expect(budgetOp("900 nghìn", "giường tầng dưới, chưa tới 900 nghìn")).toBe("lt");
+  });
+
+  it("Gemini bỏ sót 'Sau 21 giờ thì hỏi tôi': code tìm lại trong câu gốc", () => {
+    expect(parseEscalate(findEscalate("Tìm 2 vé tối thứ Sáu, tối đa 900.000đ. Sau 21 giờ thì hỏi tôi."))).toEqual(["after:21:00"]);
+    expect(parseEscalate(findEscalate("vé xe tối mai, quá 21h thì hỏi lại mình"))).toEqual(["after:21:00"]);
+    expect(findEscalate("Đặt 1 vé ngày mai sau 20h, tối đa 500k")).toBeNull(); // khung giờ, không phải lời dặn hỏi
+    expect(findEscalate("đi thứ Sáu 27/11 thì hỏi giá")).toBeNull();      // "sáu" bỏ dấu là "sau" nhưng không có giờ
+    const raw: ParsedRaw = { service: "bus", origin: "TP.HCM", destination: "Đà Lạt", date_text: "thứ Sáu", time_text: "tối", quantity: 2,
+      budget_text: "tối đa 900.000đ", seat_text: "giường tầng dưới cạnh nhau", missing: [] };
+    const text = "Tìm 2 vé từ TP.HCM đi Đà Lạt tối thứ Sáu, hai giường tầng dưới cạnh nhau, tối đa 900.000đ cả hai vé. Sau 21 giờ thì hỏi tôi.";
+    expect(normalizeParsed(raw, { now: NOW, text }).conditions.escalateIf).toEqual(["after:21:00"]);
+  });
+
+  it("câu gõ không dấu: tầng, cạnh nhau, thành phố, ngày", () => {
+    expect(resolveCity("sai gon")?.id).toBe("hcm");
+    expect(resolveCity("da lat")?.id).toBe("dalat");
+    const raw: ParsedRaw = { service: "bus", origin: "sai gon", destination: "da lat", date_text: "toi thu sau", time_text: "toi", quantity: 2,
+      budget_text: "toi da 900 nghin", seat_text: "giuong tang duoi canh nhau", missing: [] };
+    const d = normalizeParsed(raw, { now: NOW });
+    expect(d.conditions).toMatchObject({ origin: "TP.HCM", destination: "Đà Lạt", date: "2026-11-27", departFrom: "18:00",
+      deck: "lower", seatsAdjacent: true, budget: { op: "lte", amountVnd: 900_000 } });
+    expect(d.missing).toEqual([]);
+  });
+
+  it("phim không dấu: Gemini tự thêm dấu sai ('mùa hè') và bỏ rạp -> tìm lại trong câu gốc", () => {
+    const text = "2 ve mua he rap anh sao toi thu bay, phu de, toi da 250 nghin";
+    const raw: ParsedRaw = { service: "movie", movie_text: "mùa hè", date_text: "tối thứ bảy", time_text: "tối", quantity: 2,
+      language_text: "phụ đề", budget_text: "tối đa 250 nghin", missing: [] };
+    const d = normalizeParsed(raw, { now: NOW, text });
+    expect(d.conditions).toMatchObject({ movieId: "mua_he", cinemaIds: ["anh_sao"], date: "2026-11-28", language: "subtitled" });
+    expect(d.missing).toEqual([]);
+    expect(d.assumptions).toContain("cinemaIds"); // tô vàng: code tự tìm rạp trong câu
+  });
+
+  it("'rạp nào cũng được' mà Gemini bỏ sót cinema_text: hiểu là mọi rạp, không hỏi lại", () => {
+    const raw: ParsedRaw = { service: "movie", movie_text: "Mưa Hè", date_text: "thứ Bảy", time_text: "tối", quantity: 2,
+      format_text: "3D", budget_text: "tối đa 300k", missing: [] };
+    const d = normalizeParsed(raw, { now: NOW, text: "2 vé Mưa Hè bản 3D rạp nào cũng được tối thứ Bảy, tối đa 300k" });
+    expect(d.conditions.cinemaIds).toBeNull();
+    expect(d.missing).toEqual([]);
+  });
+
+  it("combo: 'có combo cũng được' không phải cấm combo (chữ 'combo' chứa 'bo'); 'bỏ combo' là cấm", () => {
+    const raw = (combo_text: string): ParsedRaw => ({ service: "movie", movie_text: "Mưa Hè", cinema_text: "Ánh Sao", date_text: "mai",
+      quantity: 2, budget_text: "tối đa 300k", combo_text, missing: [] });
+    expect(normalizeParsed(raw("có combo cũng được"), { now: NOW }).conditions.noCombo).toBe(false);
+    expect(normalizeParsed(raw("bỏ combo"), { now: NOW }).conditions.noCombo).toBe(true);
+    expect(normalizeParsed(raw("khong lay bap nuoc"), { now: NOW }).conditions.noCombo).toBe(true);
+  });
+});
+
+// Lỗi lượt 2 của bộ đánh giá (30/11): Gemini bỏ sót giờ cụ thể, đặt "phụ đề" vào ô định dạng, tự đặt tên trường lạ vào missing.
+describe("lỗi phát hiện bởi bộ đánh giá AI (lượt 2)", () => {
+  const movieRaw = (over: Partial<ParsedRaw>): ParsedRaw => ({ service: "movie", movie_text: "Mưa Hè", cinema_text: "Ánh Sao",
+    date_text: "tối thứ Bảy", time_text: "tối", quantity: 2, budget_text: "tối đa 250k", missing: [], ...over });
+
+  it("Gemini bỏ 'sau 20h' (chỉ còn 'tối'): giờ nói rõ trong câu thắng buổi đoán", () => {
+    const text = "Đặt 2 vé Mưa Hè ở Ánh Sao tối thứ Bảy, bản thuyết minh, sau 20h, tối đa 250k";
+    const d = normalizeParsed(movieRaw({ language_text: "thuyết minh" }), { now: NOW, text });
+    expect(d.conditions).toMatchObject({ timeFrom: "20:00", timeTo: "23:59", language: "dubbed" });
+  });
+
+  it("lời dặn phải hỏi không bị hiểu nhầm thành khung giờ", () => {
+    const text = "Tìm 2 vé tối thứ Sáu, tối đa 900k. Sau 21 giờ thì hỏi tôi.";
+    const raw: ParsedRaw = { service: "bus", origin: "TP.HCM", destination: "Đà Lạt", date_text: "thứ Sáu", time_text: "tối", quantity: 2,
+      budget_text: "tối đa 900k", missing: [] };
+    expect(normalizeParsed(raw, { now: NOW, text }).conditions).toMatchObject({ departFrom: "18:00", departTo: "23:59", escalateIf: ["after:21:00"] });
+  });
+
+  it("Gemini bỏ sót buổi: 'chiều thứ Bảy' đọc lại từ câu gốc; 'tối đa' không bị hiểu là buổi tối", () => {
+    const raw: ParsedRaw = { service: "bus", origin: "TP.HCM", destination: "Đà Lạt", date_text: "thứ Bảy", quantity: 1,
+      budget_text: "không đến 450 nghìn", missing: [] };
+    const d = normalizeParsed(raw, { now: NOW, text: "Mua 1 vé xe từ Sài Gòn đi Đà Lạt chiều thứ Bảy, không đến 450 nghìn" });
+    expect(d.conditions).toMatchObject({ departFrom: "13:00", departTo: "17:59", budget: { op: "lt", amountVnd: 450_000 } });
+    const e = normalizeParsed(raw, { now: NOW, text: "Mua 1 vé xe Sài Gòn đi Đà Lạt thứ Bảy, tối đa 450k" });
+    expect(e.conditions).toMatchObject({ departFrom: "00:00", departTo: "23:59" });
+  });
+
+  it("Gemini đặt 'phụ đề' vào ô định dạng hoặc bỏ trống: vẫn ra phụ đề", () => {
+    expect(normalizeParsed(movieRaw({ format_text: "phụ đề" }), { now: NOW }).conditions).toMatchObject({ language: "subtitled" });
+    expect(normalizeParsed(movieRaw({}), { now: NOW, text: "2 vé Mưa Hè tối mai, bản phụ đề" }).conditions.language).toBe("subtitled");
+    expect(normalizeParsed(movieRaw({ format_text: "phụ đề" }), { now: NOW }).conditions.format).toBeUndefined();
+  });
+
+  it("Gemini tự đặt tên trường lạ vào missing ('operator', 'movie'): không hỏi thừa khi đã có giá trị", () => {
+    const bus: ParsedRaw = { service: "bus", origin: "TP.HCM", destination: "Đà Lạt", date_text: "mai", time_text: "tối", quantity: 2,
+      budget_text: "tối đa 900k", missing: ["operator"] };
+    expect(normalizeParsed(bus, { now: NOW }).missing).toEqual([]);
+    expect(normalizeParsed(movieRaw({ missing: ["movie", "cinema"] }), { now: NOW }).missing).toEqual([]);
   });
 });

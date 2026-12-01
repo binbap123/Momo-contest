@@ -1,0 +1,385 @@
+{
+  "service": "movie",
+  "note": "Ngày tính theo NOW cố định của bộ đánh giá: thứ Tư 25/11/2026 13:00 giờ Việt Nam. mai = 26/11, thứ Bảy = 28/11, chủ nhật = 29/11.",
+  "cases": [
+    {
+      "id": "mov-d1",
+      "split": "dev",
+      "kind": "full",
+      "text": "Tìm 2 vé phim Mưa Hè ở rạp Ánh Sao tối thứ Bảy, bản phụ đề, hai ghế cạnh nhau, không combo, tổng tối đa 250.000đ.",
+      "expect": {
+        "movieId": "mua_he",
+        "cinemaIds": [
+          "anh_sao"
+        ],
+        "date": "2026-11-28",
+        "timeFrom": "18:00",
+        "timeTo": "23:59",
+        "quantity": 2,
+        "language": "subtitled",
+        "seatsAdjacent": true,
+        "noCombo": true,
+        "budget": {
+          "op": "lte",
+          "amountVnd": 250000
+        }
+      }
+    },
+    {
+      "id": "mov-d2",
+      "split": "dev",
+      "kind": "trap",
+      "text": "đặt 2 vé Mưa Hè rạp Ánh Sao tối thứ bảy bản phụ đề, không lấy bắp nước, dưới 300 nghìn",
+      "expect": {
+        "date": "2026-11-28",
+        "language": "subtitled",
+        "noCombo": true,
+        "budget": {
+          "op": "lt",
+          "amountVnd": 300000
+        }
+      }
+    },
+    {
+      "id": "mov-d3",
+      "split": "dev",
+      "kind": "full",
+      "text": "Đặt 2 vé Mưa Hè rạp Ánh Sao tối thứ bảy bản phụ đề 2D, hai ghế cạnh nhau ở hàng giữa, không combo, tối đa 300k",
+      "expect": {
+        "format": "2D",
+        "zone": "middle",
+        "language": "subtitled"
+      }
+    },
+    {
+      "id": "mov-d4",
+      "split": "dev",
+      "kind": "trap",
+      "text": "Đặt 2 vé Mưa Hè rạp Ánh Sao tối thứ Bảy phụ đề, ghế đôi, tối đa 300k",
+      "expect": {
+        "seatNote": {
+          "$contains": "ghế đôi"
+        }
+      }
+    },
+    {
+      "id": "mov-t1",
+      "split": "dev",
+      "kind": "full",
+      "text": "Cho mình 2 vé Mưa Hè ở rạp Ánh Sao tối thứ Bảy, bản phụ đề, ngồi cạnh nhau, không lấy combo, tối đa 250 nghìn",
+      "expect": {
+        "movieId": "mua_he",
+        "cinemaIds": [
+          "anh_sao"
+        ],
+        "date": "2026-11-28",
+        "timeFrom": "18:00",
+        "timeTo": "23:59",
+        "quantity": 2,
+        "language": "subtitled",
+        "seatsAdjacent": true,
+        "noCombo": true,
+        "budget": {
+          "op": "lte",
+          "amountVnd": 250000
+        }
+      },
+      "note": "chuyển sang dev 30/11 (lượt 2): đã dùng để sửa lỗi"
+    },
+    {
+      "id": "mov-t2",
+      "split": "test",
+      "kind": "full",
+      "text": "Đặt 3 vé phim Đường Về Biển rạp Ánh Sao tối mai bản lồng tiếng, dưới 400k",
+      "expect": {
+        "movieId": "duong_ve_bien",
+        "cinemaIds": [
+          "anh_sao"
+        ],
+        "date": "2026-11-26",
+        "quantity": 3,
+        "language": "dubbed",
+        "budget": {
+          "op": "lt",
+          "amountVnd": 400000
+        }
+      }
+    },
+    {
+      "id": "mov-t3",
+      "split": "test",
+      "kind": "full",
+      "text": "Mua 1 vé Mưa Hè suất chiều chủ nhật ở rạp Trăng Ngàn, tối đa 150k",
+      "expect": {
+        "movieId": "mua_he",
+        "cinemaIds": [
+          "trang_ngan"
+        ],
+        "date": "2026-11-29",
+        "timeFrom": "13:00",
+        "timeTo": "17:59",
+        "quantity": 1,
+        "budget": {
+          "op": "lte",
+          "amountVnd": 150000
+        }
+      }
+    },
+    {
+      "id": "mov-t4",
+      "split": "dev",
+      "kind": "full",
+      "text": "2 vé Mưa Hè bản 3D rạp nào cũng được tối thứ Bảy, tối đa 300k",
+      "expect": {
+        "movieId": "mua_he",
+        "cinemaIds": null,
+        "format": "3D",
+        "date": "2026-11-28",
+        "quantity": 2
+      },
+      "note": "chuyển sang dev 30/11: đã dùng để sửa lỗi"
+    },
+    {
+      "id": "mov-t5",
+      "split": "dev",
+      "kind": "full",
+      "text": "Đặt 2 vé Mưa Hè ở Ánh Sao tối thứ Bảy, bản thuyết minh, sau 20h, tối đa 250k",
+      "expect": {
+        "language": "dubbed",
+        "timeFrom": "20:00",
+        "timeTo": "23:59",
+        "date": "2026-11-28"
+      },
+      "note": "chuyển sang dev 30/11 (lượt 2): đã dùng để sửa lỗi"
+    },
+    {
+      "id": "mov-t6",
+      "split": "test",
+      "kind": "full",
+      "text": "Mua 2 vé Mưa Hè rạp Ánh Sao tối mai, ngồi gần màn hình, tối đa 250k",
+      "expect": {
+        "date": "2026-11-26",
+        "zone": "front",
+        "quantity": 2
+      }
+    },
+    {
+      "id": "mov-t7",
+      "split": "test",
+      "kind": "full",
+      "text": "Lấy 2 vé Mưa Hè rạp Ánh Sao tối thứ bảy bản 2D, có combo cũng được, tối đa 400 nghìn",
+      "expect": {
+        "format": "2D",
+        "noCombo": false,
+        "budget": {
+          "op": "lte",
+          "amountVnd": 400000
+        }
+      }
+    },
+    {
+      "id": "mov-t8",
+      "split": "dev",
+      "kind": "trap",
+      "note": "gõ không dấu · chuyển sang dev 30/11: đã dùng để sửa lỗi",
+      "text": "2 ve mua he rap anh sao toi thu bay, phu de, toi da 250 nghin",
+      "expect": {
+        "movieId": "mua_he",
+        "cinemaIds": [
+          "anh_sao"
+        ],
+        "date": "2026-11-28",
+        "language": "subtitled",
+        "budget": {
+          "op": "lte",
+          "amountVnd": 250000
+        }
+      }
+    },
+    {
+      "id": "mov-t9",
+      "split": "test",
+      "kind": "trap",
+      "note": "'không quá' là tối đa (≤), 'bỏ combo' là không combo",
+      "text": "Đặt 2 vé Mưa Hè rạp Ánh Sao tối thứ Bảy phụ đề, bỏ combo, không quá ba trăm nghìn",
+      "expect": {
+        "noCombo": true,
+        "budget": {
+          "op": "lte",
+          "amountVnd": 300000
+        }
+      }
+    },
+    {
+      "id": "mov-t10",
+      "split": "test",
+      "kind": "trap",
+      "note": "'cạnh lối đi' rạp chưa kiểm được, phải giữ lại để hỏi",
+      "text": "Mua 2 vé Mưa Hè rạp Ánh Sao tối mai, ghế cạnh lối đi, tối đa 250k",
+      "expect": {
+        "seatNote": {
+          "$contains": "lối đi"
+        }
+      }
+    },
+    {
+      "id": "mov-t11",
+      "split": "test",
+      "kind": "missing",
+      "text": "Đặt 2 vé phim tối thứ Bảy, tối đa 250k",
+      "expectMissing": [
+        "movieId",
+        "cinemaIds"
+      ]
+    },
+    {
+      "id": "mov-t12",
+      "split": "test",
+      "kind": "missing",
+      "text": "Mua vé Mưa Hè rạp Ánh Sao tối mai",
+      "expectMissing": [
+        "quantity",
+        "budget"
+      ]
+    },
+    {
+      "id": "mov-t13",
+      "split": "test",
+      "kind": "missing",
+      "text": "2 vé Mưa Hè tối mai tối đa 250k",
+      "expectMissing": [
+        "cinemaIds"
+      ]
+    },
+    {
+      "id": "mov-t14",
+      "split": "test",
+      "kind": "ambiguous",
+      "text": "2 vé Mưa Hè rạp Ánh Sao cuối tuần, tối đa 250k",
+      "expectMissing": [
+        "date"
+      ]
+    },
+    {
+      "id": "mov-t15",
+      "split": "test",
+      "kind": "ambiguous",
+      "note": "phim không có trong danh mục",
+      "text": "2 vé phim Bão Lửa rạp Ánh Sao tối mai, tối đa 250k",
+      "expectMissing": [
+        "movieId"
+      ]
+    },
+    {
+      "id": "mov-t16",
+      "split": "test",
+      "kind": "ambiguous",
+      "note": "ngày đã qua",
+      "text": "Mua 2 vé Mưa Hè rạp Ánh Sao ngày 20/11/2026, tối đa 250k",
+      "expectMissing": [
+        "date"
+      ]
+    },
+    {
+      "id": "mov-t17",
+      "split": "dev",
+      "kind": "full",
+      "note": "câu mới 30/11: mọi rạp diễn đạt khác · chuyển sang dev 30/11 (lượt 2): đã dùng để sửa lỗi",
+      "text": "2 vé Mưa Hè tối mai, rạp nào gần cũng được, bản phụ đề, tối đa 300k",
+      "expect": {
+        "movieId": "mua_he",
+        "cinemaIds": null,
+        "date": "2026-11-26",
+        "language": "subtitled"
+      }
+    },
+    {
+      "id": "mov-t18",
+      "split": "test",
+      "kind": "trap",
+      "note": "câu mới 30/11: gõ không dấu",
+      "text": "dat 2 ve duong ve bien rap trang ngan toi chu nhat, long tieng, duoi 350k",
+      "expect": {
+        "movieId": "duong_ve_bien",
+        "cinemaIds": [
+          "trang_ngan"
+        ],
+        "date": "2026-11-29",
+        "language": "dubbed",
+        "budget": {
+          "op": "lt",
+          "amountVnd": 350000
+        }
+      }
+    },
+    {
+      "id": "mov-t19",
+      "split": "test",
+      "kind": "trap",
+      "note": "câu mới 30/11: 'chưa tới' là nhỏ hơn hẳn",
+      "text": "Mua 2 vé Mưa Hè rạp Trăng Ngàn tối thứ Bảy bản 2D, chưa tới 250k",
+      "expect": {
+        "cinemaIds": [
+          "trang_ngan"
+        ],
+        "format": "2D",
+        "budget": {
+          "op": "lt",
+          "amountVnd": 250000
+        }
+      }
+    },
+    {
+      "id": "mov-t20",
+      "split": "test",
+      "kind": "full",
+      "note": "câu mới 30/11 (lượt 2): ngôn ngữ diễn đạt khác",
+      "text": "Mình muốn 2 vé Mưa Hè rạp Ánh Sao tối thứ Bảy, xem bản có phụ đề tiếng Việt, ghế liền nhau, tối đa 250k",
+      "expect": {
+        "movieId": "mua_he",
+        "cinemaIds": [
+          "anh_sao"
+        ],
+        "date": "2026-11-28",
+        "language": "subtitled",
+        "seatsAdjacent": true,
+        "budget": {
+          "op": "lte",
+          "amountVnd": 250000
+        }
+      }
+    },
+    {
+      "id": "mov-t21",
+      "split": "test",
+      "kind": "full",
+      "note": "câu mới 30/11 (lượt 2): giờ cụ thể trong câu",
+      "text": "Đặt 3 vé Mưa Hè ở Trăng Ngàn tối mai, suất từ 19h30 trở đi, lồng tiếng, tối đa 330k",
+      "expect": {
+        "cinemaIds": [
+          "trang_ngan"
+        ],
+        "date": "2026-11-26",
+        "timeFrom": "19:30",
+        "timeTo": "23:59",
+        "language": "dubbed",
+        "quantity": 3
+      }
+    },
+    {
+      "id": "mov-t22",
+      "split": "test",
+      "kind": "full",
+      "note": "câu mới 30/11 (lượt 2): mọi rạp, không ngôn ngữ",
+      "text": "Mua 2 vé Đường Về Biển chiều chủ nhật, rạp nào cũng được, tối đa 220k",
+      "expect": {
+        "movieId": "duong_ve_bien",
+        "cinemaIds": null,
+        "date": "2026-11-29",
+        "timeFrom": "13:00",
+        "timeTo": "17:59",
+        "language": "any"
+      }
+    }
+  ]
+}

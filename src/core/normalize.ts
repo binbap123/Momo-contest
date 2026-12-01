@@ -2,8 +2,9 @@
 import type { Service } from "./mandate";
 import { findContactByAlias, subscribersOf, findCarrier, maskMsisdn } from "@/services/mobile/data";
 import { places, resolvePlace } from "@/services/utility/data";
+import { accentDateWords, deaccent } from "./text";
 import { cities, meansAnyOperator, operators, resolveCity, resolveOperators } from "@/services/bus/data";
-import { cinemas, meansAnyCinema, movies, resolveCinema, resolveMovie } from "@/services/movie/data";
+import { cinemas, findCinemaInText, findMovieInText, meansAnyCinema, movies, resolveCinema, resolveMovie } from "@/services/movie/data";
 
 export const VN_TZ = "Asia/Ho_Chi_Minh";
 
@@ -15,30 +16,34 @@ const UNIT: Record<string, number> = { k: 1e3, "nghìn": 1e3, "ngàn": 1e3, nghi
 
 export function parseVnd(text: string): number | null {
   const s = text.normalize("NFC").toLowerCase().replace(/đồng|vnđ|vnd|đ/g, " ").trim();
-  const m = s.match(/(\d+(?:[.,]\d+)*)\s*(triệu|trieu|tr|nghìn|nghin|ngàn|ngan|k|củ)?(\d)?\s*(rưỡi|ruoi)?/);
+  const m = s.match(/(\d+(?:[.,]\d+)*)\s*(triệu|trieu|tr|nghìn|nghin|ngàn|ngan|k|củ)?\s?(\d{1,3}(?![\d.,]))?\s*(rưỡi|ruoi)?/);
   if (!m) return null;
   const digits = m[1].replace(/[.,](?=\d{3}(\D|$))/g, "").replace(",", "."); // 900.000 -> 900000; 1,5 -> 1.5
   const unit = m[2] ? UNIT[m[2]] : 1;
   let n = parseFloat(digits) * unit;
-  if (m[2] && m[3]) n += (Number(m[3]) / 10) * unit;                           // "1tr5" = 1.500.000
+  if (m[2] && m[3]) n += (Number(m[3]) / 10 ** m[3].length) * unit;           // "1tr5", "1 triệu 2" = 1.200.000, "1 triệu 25" = 1.250.000
   if (m[4]) n += 0.5 * unit;                                                    // "1 triệu rưỡi"
   return Number.isFinite(n) && n > 0 ? Math.round(n) : null;
 }
 
+// So không dấu để hiểu cả câu gõ không dấu. "chưa tới", "không đến" là nhỏ hơn hẳn (<), như "dưới".
+const LT_WORDS = "duoi|nho hon|it hon|thap hon|chua toi|chua den|khong toi|khong den|khong toi muc";
+const LTE_WORDS = "toi da|khong qua|nhieu nhat|trong vong|max|tro xuong|do lai";
+
 export function parseBudgetOp(text: string): "lte" | "lt" {
-  return /dưới|nhỏ hơn|ít hơn/.test(text.normalize("NFC").toLowerCase()) ? "lt" : "lte";
+  return new RegExp(LT_WORDS).test(deaccent(text)) ? "lt" : "lte";
 }
 
-const OP_WORD = /dưới|nhỏ hơn|ít hơn|tối đa|không quá|nhiều nhất|trong vòng|max/;
+const OP_WORD = new RegExp(`${LT_WORDS}|${LTE_WORDS}`);
 
 /**
  * Phép so sánh ngân sách. Đọc từ budget_text; nếu LLM bỏ mất từ so sánh ("300 nghìn" thay vì "dưới 300 nghìn")
  * thì tìm trong câu gốc một từ so sánh đứng ngay trước một con số. Không xét "dưới" lẻ ("tầng dưới") để tránh nhầm.
  */
 export function budgetOp(budgetText: string | null | undefined, userText?: string): "lte" | "lt" {
-  const b = (budgetText ?? "").normalize("NFC").toLowerCase();
+  const b = deaccent(budgetText ?? "");
   if (OP_WORD.test(b) || !userText) return parseBudgetOp(b);
-  const m = userText.normalize("NFC").toLowerCase().match(/(dưới|nhỏ hơn|ít hơn|tối đa|không quá|nhiều nhất)\s*(?:là\s*)?\d/);
+  const m = deaccent(userText).match(new RegExp(`(${LT_WORDS}|${LTE_WORDS})\\s*(?:la\\s*)?\\d`));
   return m ? parseBudgetOp(m[1]) : "lte";
 }
 
@@ -161,20 +166,36 @@ export function parseTimeRange(text: string | null | undefined): TimeRange | nul
   return null;
 }
 
+/**
+ * Lời dặn "phải hỏi" trong câu gốc, dùng khi LLM bỏ sót escalate_text: "Sau 21 giờ thì hỏi tôi", "quá 21h thì hỏi lại mình".
+ * Phải có giờ và chữ "hỏi"/"báo" trong cùng một vế (không qua dấu phẩy), để "sau 20h, tối đa 500k" không bị hiểu nhầm.
+ */
+export function findEscalate(text: string | null | undefined): string | null {
+  if (!text) return null;
+  // Bắt buộc có đơn vị giờ (h / giờ / :) ngay sau số, để "thứ Sáu 27/11" (bỏ dấu là "sau 27") không bị hiểu nhầm.
+  const re = /(sau|muon hon|tre hon|qua)\s*\d{1,2}\s*(?:h|gio|:)\s*\d{0,2}[^,.;!?]*?(?:hoi|bao)\b/;
+  const m = deaccent(text).match(re);
+  if (!m) return null;
+  return accentDateWords(m[0]); // "sau 21 gio thi hoi" -> "sau 21 giờ thi hoi" để đọc được giờ
+}
+
 /** "Sau 21 giờ thì hỏi tôi" -> ["after:21:00"]; cụm khác giữ nguyên để hiển thị và hỏi lại. */
 export function parseEscalate(text: string | null | undefined): string[] {
   if (!text) return [];
   const r = parseTimeRange(text);
-  if (r && /sau|muộn hơn/.test(text.toLowerCase())) return [`after:${r.from}`];
+  if (r && /(^|\s)(sau|muon hon|tre hon|qua)\s/.test(` ${deaccent(text)} `)) return [`after:${r.from}`];
   return [text.trim()];
 }
 
 // ---------------------------------------------------------------- Vị trí ghế / giường
 
-const ZONE_WORDS: { zone: "front" | "middle" | "back"; bus: RegExp; movie: RegExp }[] = [
-  { zone: "front", bus: /đầu xe|phía trước|hàng đầu|gần tài xế|gần cửa lên/, movie: /hàng đầu|hàng trước|phía trước|gần màn hình/ },
-  { zone: "middle", bus: /giữa xe|khoảng giữa/, movie: /hàng giữa|giữa rạp|giữa phòng|chính giữa|trung tâm/ },
-  { zone: "back", bus: /cuối xe|phía sau|hàng cuối|đuôi xe/, movie: /hàng cuối|hàng sau|phía sau|cuối rạp|cuối phòng/ },
+const ZONE_WORDS: { zone: "front" | "middle" | "back"; bus: RegExp; movie: RegExp; busAscii: RegExp; movieAscii: RegExp }[] = [
+  { zone: "front", bus: /đầu xe|phía trước|hàng đầu|gần tài xế|gần cửa lên/, movie: /hàng đầu|hàng trước|phía trước|gần màn hình/,
+    busAscii: /dau xe|hang dau|gan tai xe/, movieAscii: /hang dau|hang truoc|gan man hinh/ },
+  { zone: "middle", bus: /giữa xe|khoảng giữa/, movie: /hàng giữa|giữa rạp|giữa phòng|chính giữa|trung tâm/,
+    busAscii: /giua xe/, movieAscii: /hang giua|giua rap|giua phong|chinh giua/ },
+  { zone: "back", bus: /cuối xe|phía sau|hàng cuối|đuôi xe/, movie: /hàng cuối|hàng sau|phía sau|cuối rạp|cuối phòng/,
+    busAscii: /cuoi xe|hang cuoi|duoi xe/, movieAscii: /hang cuoi|hang sau|cuoi rap|cuoi phong/ },
 ];
 
 /** Lời dặn vị trí máy chưa kiểm được: giữ nguyên để giấy ủy quyền hỏi lại thay vì bỏ qua. */
@@ -190,11 +211,12 @@ export function parseSeatPrefs(text: string | null | undefined, service: "bus" |
   const s = (text ?? "").normalize("NFC").toLowerCase();
   if (!s) return {};
   const out: ReturnType<typeof parseSeatPrefs> = {};
-  const zone = ZONE_WORDS.find((z) => (service === "bus" ? z.bus : z.movie).test(s));
+  const a = deaccent(s); // câu gõ không dấu
+  const zone = ZONE_WORDS.find((z) => (service === "bus" ? z.bus : z.movie).test(s) || (service === "bus" ? z.busAscii : z.movieAscii).test(a));
   if (zone) out.zone = zone.zone;
   if (service === "bus") {
-    if (/cửa sổ/.test(s)) out.position = "window";
-    else if (/(cạnh|gần|sát) lối đi/.test(s)) out.position = "aisle";
+    if (/cua so/.test(a)) out.position = "window";
+    else if (/(canh|gan|sat) loi di/.test(a)) out.position = "aisle";
   }
   const unsupported = s.match(UNSUPPORTED_SEAT) ?? (service === "movie" && s.match(/(cạnh|gần|sát) lối đi|cửa sổ/));
   if (unsupported) out.seatNote = unsupported[0];
@@ -260,6 +282,36 @@ export type Draft = {
 
 /** Gộp đầu ra thô của LLM thành điều kiện ứng viên. Zod kiểm tra lại ở route.
  * Bí danh (địa điểm, liên hệ, phim, rạp, thành phố) tra trong danh mục của từng dịch vụ qua services/*. */
+const ADJACENT = /canh nhau|lien nhau|ke nhau|sat nhau|ngoi chung|gan nhau/;
+
+/** Buổi trong ngày có trong một cụm ("tối thứ Bảy" -> "tối"), để ghép với giờ cụ thể ("tối … sau 8h" = 20:00). */
+function part(text: string | null | undefined): string {
+  const m = deaccent(text ?? "").match(/\b(sang|trua|chieu|toi|dem)\b(?!\s*da)/);
+  return m ? accentDateWords(m[1]) : "";
+}
+
+/**
+ * Giờ cụ thể nói rõ trong câu gốc: "sau 20h", "từ 18h đến 21h", "trước 22 giờ". Bỏ qua cụm là lời dặn phải hỏi
+ * ("sau 21 giờ thì hỏi tôi") vì đó không phải khung giờ.
+ */
+export function findTimePhrase(text: string | null | undefined): string | null {
+  if (!text) return null;
+  const a = deaccent(text);
+  const re = /(sau|tu|truoc|khong qua|muon nhat)\s*\d{1,2}\s*(?:h|gio|:)\s*\d{0,2}(?:\s*(?:den|toi|-)\s*\d{1,2}\s*(?:h|gio|:)?\s*\d{0,2})?/g;
+  for (const m of a.matchAll(re)) {
+    const clause = a.slice(m.index!).split(/[,.;!?]/)[0];
+    if (/\b(hoi|bao)\b/.test(clause)) continue; // lời dặn phải hỏi, không phải khung giờ
+    return accentDateWords(m[0]);
+  }
+  return null;
+}
+
+/** Buổi đi liền ngày trong câu gốc: "chiều thứ Bảy", "tối mai", "sáng chủ nhật" -> "chiều" (không nhầm "tối đa"). */
+function partNearDate(text: string | null | undefined): string {
+  const m = deaccent(text ?? "").match(/\b(sang|trua|chieu|toi|dem)\s+(nay|mai|thu|chu nhat|ngay|cuoi tuan)\b/);
+  return m ? accentDateWords(m[1]) : "";
+}
+
 export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date; text?: string }): Draft {
   const missing: string[] = [];
   const assumptions: string[] = [];
@@ -277,7 +329,7 @@ export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date; text?: string 
     if (parsed === null) assumptions.push("budget.amountVnd");
     c.budget = { op: budgetOp(raw.budget_text, ctx.text), amountVnd };
   }
-  c.escalateIf = parseEscalate(raw.escalate_text);
+  c.escalateIf = parseEscalate(raw.escalate_text || findEscalate(ctx.text));
 
   const dateAndTime = (fromKey: string, toKey: string, opts: { rejectPast?: boolean } = {}) => {
     // LLM đôi khi chép "tối thứ Bảy" vào time_text và để date_text null: thử lấy ngày từ time_text.
@@ -286,17 +338,32 @@ export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date; text?: string 
       const fromTime = resolveDate(raw.time_text, ctx.now);
       if (fromTime.date) d = fromTime;
     }
+    // Câu gõ không dấu ("toi thu bay"): thử lại sau khi thêm dấu cho các từ ngày giờ.
+    const dateSrc = raw.date_text ?? raw.time_text;
+    if (!d.date && dateSrc) { // "cuối tuần" thêm dấu xong vẫn mơ hồ nên vẫn hỏi lại
+      const retry = resolveDate(accentDateWords(dateSrc), ctx.now);
+      if (retry.date) d = retry;
+    }
     // Ngày đã qua (vd "25/11/2026" khi hôm nay là 30/11): không nhận, hỏi lại ngày thay vì để bước tìm bán vé ngày cũ.
     if (d.date && opts.rejectPast && d.date < todayVN(ctx.now)) {
       missing.push("date");
       choices.date = [{ id: todayVN(ctx.now), label: `Hôm nay (${todayVN(ctx.now).split("-").reverse().join("/")})` }];
     } else if (d.date) c.date = d.date;
     else missing.push("date");
-    const t = parseTimeRange(raw.time_text ?? raw.date_text);
+    const timeSrc = raw.time_text ?? raw.date_text;
+    let t = parseTimeRange(timeSrc) ?? (timeSrc ? parseTimeRange(accentDateWords(timeSrc)) : null);
+    // LLM có lúc bỏ sót giờ cụ thể trong câu ("tối thứ Bảy, …, sau 20h" chỉ còn "tối"): giờ nói rõ trong câu gốc thắng buổi đoán.
+    const explicit = findTimePhrase(ctx.text);
+    if (explicit && (!t || t.assumed)) {
+      const r = parseTimeRange(`${part(timeSrc)} ${explicit}`.trim());
+      if (r) t = r;
+    }
+    // Không có giờ nào: tìm buổi đi liền ngày trong câu gốc ("chiều thứ Bảy", "tối mai").
+    if (!t) t = parseTimeRange(partNearDate(ctx.text));
     if (t) { c[fromKey] = t.from; c[toKey] = t.to; if (t.assumed) assumptions.push(fromKey, toKey); }
     else { c[fromKey] = "00:00"; c[toKey] = "23:59"; assumptions.push(fromKey, toKey); }
   };
-  const seatText = (raw.seat_text ?? "").toLowerCase();
+  const seatText = deaccent(raw.seat_text ?? ""); // so không dấu: "giuong tang duoi canh nhau" 
 
   switch (service) {
     case "bus": {
@@ -314,8 +381,8 @@ export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date; text?: string 
       }
       dateAndTime("departFrom", "departTo", { rejectPast: true });
       if (raw.quantity) c.quantity = raw.quantity; else missing.push("quantity");
-      c.seatsAdjacent = /cạnh nhau|liền nhau|kề nhau|sát nhau/.test(seatText);
-      c.deck = /tầng dưới/.test(seatText) ? "lower" : /tầng trên/.test(seatText) ? "upper" : "any";
+      c.seatsAdjacent = ADJACENT.test(seatText);
+      c.deck = /tang duoi/.test(seatText) ? "lower" : /tang tren/.test(seatText) ? "upper" : "any";
       // Nhà xe đã dặn (đặc tả 4.1). Không nói = mọi nhà xe. Có tên lạ thì hỏi lại kèm danh sách, không bỏ qua âm thầm.
       c.operatorIds = null;
       if (raw.operator_text && !meansAnyOperator(raw.operator_text)) {
@@ -331,20 +398,25 @@ export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date; text?: string 
     }
     case "movie": {
       // Phim và rạp tra trong danh mục ("Mưa Hè" -> mua_he, "Ánh Sao" -> anh_sao). Không nhận ra thì hỏi lại kèm danh sách.
-      const movie = resolveMovie(raw.movie_text);
-      if (movie) c.movieId = movie.id;
+      const movie = resolveMovie(raw.movie_text) ?? findMovieInText(ctx.text);
+      if (movie) { c.movieId = movie.id; if (!resolveMovie(raw.movie_text)) assumptions.push("movieId"); }
       else { missing.push("movieId"); choices.movieId = movies.map((m) => ({ id: m.id, label: m.name })); }
       // Phạm vi rạp (đặc tả 4.2): một rạp cụ thể, hoặc "mọi rạp" = null. Không nói rạp thì hỏi, không tự mở rộng.
-      const cinema = resolveCinema(raw.cinema_text);
-      if (cinema) c.cinemaIds = [cinema.id];
-      else if (meansAnyCinema(raw.cinema_text)) c.cinemaIds = null;
+      const cinema = resolveCinema(raw.cinema_text) ?? (raw.cinema_text ? undefined : findCinemaInText(ctx.text));
+      if (cinema) { c.cinemaIds = [cinema.id]; if (!raw.cinema_text) assumptions.push("cinemaIds"); }
+      else if (meansAnyCinema(raw.cinema_text) || (!raw.cinema_text && meansAnyCinema(ctx.text))) c.cinemaIds = null;
       else { missing.push("cinemaIds"); choices.cinemaIds = cinemas.map((x) => ({ id: x.id, label: x.name })); }
       dateAndTime("timeFrom", "timeTo", { rejectPast: true });
       if (raw.quantity) c.quantity = raw.quantity; else missing.push("quantity");
-      const lang = (raw.language_text ?? "").toLowerCase();
-      c.language = /phụ đề|vietsub/.test(lang) ? "subtitled" : /lồng tiếng|thuyết minh/.test(lang) ? "dubbed" : "any";
-      c.seatsAdjacent = /cạnh nhau|liền nhau|kề nhau|sát nhau/.test(seatText);
-      c.noCombo = /không|khỏi|bỏ/.test((raw.combo_text ?? "").toLowerCase());
+      // LLM có lúc đặt "phụ đề" vào format_text hoặc bỏ trống: xét lần lượt language_text, format_text, rồi câu gốc.
+      const langOf = (x: string | null | undefined) => {
+        const v = deaccent(x ?? "");
+        return /phu de|vietsub/.test(v) ? "subtitled" : /long tieng|thuyet minh/.test(v) ? "dubbed" : null;
+      };
+      c.language = langOf(raw.language_text) ?? langOf(raw.format_text) ?? langOf(ctx.text) ?? "any";
+      c.seatsAdjacent = ADJACENT.test(seatText);
+      // So theo từ: "bo" không được khớp trong chữ "combo" của câu "có combo cũng được".
+      c.noCombo = /(^|\s)(khong|khoi|bo|mien)(\s|$)/.test(` ${deaccent(raw.combo_text ?? "")} `);
       const fmt = (raw.format_text ?? "").toUpperCase();
       if (/3D|3 D/.test(fmt)) c.format = "3D"; else if (/2D|2 D/.test(fmt)) c.format = "2D";
       Object.assign(c, parseSeatPrefs(raw.seat_text, "movie"));
@@ -396,7 +468,9 @@ export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date; text?: string 
 
   // LLM có thể ghi "date"/"date_text" vào missing dù code đã tự tính được ngày: bỏ các mục mà điều kiện đã có giá trị.
   const resolved = (x: string) => {
-    const key = ({ date_text: "date", budget_text: "budget" } as Record<string, string>)[x] ?? x;
+    const key = ({ date_text: "date", budget_text: "budget", operator: "operatorIds", operator_text: "operatorIds", nha_xe: "operatorIds",
+      movie: "movieId", movie_text: "movieId", phim: "movieId", cinema: "cinemaIds", cinema_text: "cinemaIds", rap: "cinemaIds",
+      origin_text: "origin", destination_text: "destination" } as Record<string, string>)[x] ?? x;
     return key in c && c[key] !== undefined;
   };
   // Hóa đơn: ngân sách và kỳ không bắt buộc, bỏ nếu LLM vẫn ghi vào missing.

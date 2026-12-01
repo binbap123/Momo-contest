@@ -2,8 +2,10 @@
 // Suất chiếu lặp mỗi ngày nên "ngày vé mẫu dịch chuyển theo ngày mở phiên" (đặc tả mục 8).
 // Tên phim, rạp, giá và sơ đồ phòng đều tự đặt, không trùng dữ liệu thật.
 import type { VerifiedPayee } from "@/core/verify";
+import { deaccent, foldName, mentions } from "@/core/text";
 
-const fold = (s: string) => s.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+// So tên không phân biệt dấu: "mua he", "anh sao" vẫn ra đúng phim, rạp.
+const fold = (s: string) => foldName(s);
 
 // ---------------------------------------------------------------- Phim
 
@@ -19,7 +21,7 @@ export const movies: Movie[] = [
 export function resolveMovie(text: string | null | undefined): Movie | undefined {
   if (!text) return undefined;
   const f = fold(text);
-  return movies.find((m) => fold(m.id) === f || fold(m.name) === f || m.aliases.includes(f));
+  return movies.find((m) => fold(m.id) === f || fold(m.name) === f || m.aliases.some((a) => fold(a) === f));
 }
 
 // ---------------------------------------------------------------- Rạp
@@ -35,12 +37,24 @@ export const cinemas: Cinema[] = [
 export function resolveCinema(text: string | null | undefined): Cinema | undefined {
   if (!text) return undefined;
   const f = fold(text.replace(/\(hư cấu\)/g, ""));
-  return cinemas.find((c) => fold(c.id) === f || fold(c.name.replace(/\(hư cấu\)/g, "")) === f || c.aliases.includes(f));
+  return cinemas.find((c) => fold(c.id) === f || fold(c.name.replace(/\(hư cấu\)/g, "")) === f || c.aliases.some((a) => fold(a) === f));
 }
 
 /** Rạp nói "mọi rạp", "rạp nào cũng được": tìm ở tất cả rạp trong danh mục (cinemaIds = null). */
 export function meansAnyCinema(text: string | null | undefined): boolean {
-  return !!text && /mọi rạp|tất cả (các )?rạp|rạp nào cũng|bất kỳ rạp|rạp nào gần/.test(text.normalize("NFC").toLowerCase());
+  return !!text && /moi rap|tat ca (cac )?rap|rap nao cung|bat ky rap|rap nao gan/.test(deaccent(text));
+}
+
+/** Phim được nhắc trong câu gốc (khi LLM bỏ sót hoặc tự thêm dấu sai, vd "mua he" -> "mùa hè"). */
+export function findMovieInText(text: string | null | undefined): Movie | undefined {
+  const hits = movies.filter((m) => mentions(text, [m.name, ...m.aliases]));
+  return hits.length === 1 ? hits[0] : undefined;
+}
+
+/** Rạp được nhắc trong câu gốc (khi LLM bỏ sót cinema_text). Nhắc nhiều rạp thì không đoán. */
+export function findCinemaInText(text: string | null | undefined): Cinema | undefined {
+  const hits = cinemas.filter((c) => mentions(text, [c.name.replace(/\(hư cấu\)/g, "").replace(/^Rạp\s+/i, ""), ...c.aliases]));
+  return hits.length === 1 ? hits[0] : undefined;
 }
 
 /** Danh bạ người nhận đã xác minh (hư cấu), suy ra từ danh sách rạp. */
