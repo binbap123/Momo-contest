@@ -71,6 +71,8 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
   const [noBills, setNoBills] = useState<string | null>(null);
   const onEmpty = useCallback((key: string | null) => setNoBills(key), []);
   const [optOpen, setOptOpen] = useState(false);
+  // Điện/nước: địa điểm người dùng vừa chọn tay; khi danh sách hóa đơn của nơi đó tải xong thì tick sẵn như lúc tách lệnh.
+  const [autoPickFor, setAutoPickFor] = useState<string | null>(null);
   const [rawOpen] = useState(!confirmed); // lời dặn gốc mở sẵn khi còn là bản nháp
   // Trường lỗi của lần xác nhận gần nhất: tô đỏ tới khi người dùng sửa lại trường đó.
   const [err, setErr] = useState<{ error: string | null; fixed: Set<string> }>({ error, fixed: new Set() });
@@ -269,9 +271,11 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
         main: [
           row("placeId", (
             <select id={fid("placeId")} className="field" value={str("placeId")} onChange={(e) => {
-              // Đổi địa điểm thì danh sách hóa đơn đổi theo: bỏ các hóa đơn đã chọn của địa điểm cũ
-              setC((p) => ({ ...p, placeId: e.target.value || undefined, billCodes: undefined, period: null }));
+              // Đổi địa điểm thì danh sách hóa đơn đổi theo: bỏ các hóa đơn đã chọn của địa điểm cũ, giữ kỳ người dùng đã nói
+              // để tick sẵn hóa đơn kỳ đó (không nói kỳ thì tick mọi hóa đơn còn nợ) khi danh sách tải xong.
+              setC((p) => ({ ...p, placeId: e.target.value || undefined, billCodes: undefined }));
               setTouched((t) => new Set(t).add("placeId").add("billCodes"));
+              setAutoPickFor(e.target.value || null);
             }}>
               <option value="">Chọn…</option>
               {choicesFor("placeId", catalog.places).map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
@@ -280,6 +284,8 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
           <Field key="billCodes" fieldKey="billCodes" wide label={FIELD_LABEL.billCodes} tone={empty ? "ok" : tone("billCodes")}
             hint={empty ? undefined : "Tick từng hóa đơn muốn trả. Ví chỉ trả đúng các hóa đơn này, đúng số tiền ghi trong công nợ."}>
             <BillPicker sessionId={sessionId} service={s} placeId={str("placeId")} next={next}
+              period={typeof c.period === "string" ? c.period : null} suggest={draft.billNotice?.suggest}
+              autoPick={autoPickFor !== null && autoPickFor === str("placeId")} onAutoPicked={() => setAutoPickFor(null)}
               placeName={catalog.places.find((p) => p.id === str("placeId"))?.label.split(" · ")[0] ?? ""}
               picked={Array.isArray(c.billCodes) ? (c.billCodes as string[]) : []}
               onEmpty={onEmpty}
@@ -488,9 +494,15 @@ const fmtPeriod = (p: string) => `${p.slice(5)}/${p.slice(0, 4)}`;
 const fmtDate = (d: string) => d.split("-").reverse().join("/");
 
 /** Danh sách hóa đơn còn nợ của địa điểm (kỳ, số tiền, hạn) để tick chọn, như màn thanh toán hóa đơn của MoMo. */
-function BillPicker({ sessionId, service, placeId, placeName, picked, onChange, onEmpty, next }: {
+function BillPicker({ sessionId, service, placeId, placeName, picked, onChange, onEmpty, next, period, suggest, autoPick, onAutoPicked }: {
   sessionId: string | null; service: "electricity" | "water"; placeId: string; placeName: string; picked: string[];
   onChange: (codes: string[]) => void; onEmpty: (key: string | null) => void; next?: NextAction;
+  /** Kỳ người dùng đã nói (YYYY-MM) hoặc null. */
+  period: string | null;
+  /** Mã hóa đơn máy chủ gợi ý (mới nhất chưa trả) khi kỳ đã nói không có hóa đơn. */
+  suggest?: string;
+  /** Vừa chọn địa điểm bằng tay: tick sẵn khi danh sách tải xong. */
+  autoPick: boolean; onAutoPicked: () => void;
 }) {
   const key = sessionId && placeId ? `${sessionId}|${service}|${placeId}` : null;
   const [loaded, setLoaded] = useState<{ key: string; bills: Bill[] | null; paid: PaidBill[]; error: string | null } | null>(null);
@@ -504,6 +516,19 @@ function BillPicker({ sessionId, service, placeId, placeName, picked, onChange, 
     });
     return () => { alive = false; };
   }, [key, sessionId, service, placeId, onEmpty]);
+
+  // Chọn địa điểm bằng tay: tick sẵn hóa đơn kỳ đã nói, không nói kỳ thì mọi hóa đơn còn nợ (giống preselect ở route parse).
+  // Kỳ đã nói không có hóa đơn thì không tick gì, chỉ gợi ý hóa đơn mới nhất bên dưới.
+  const autoRef = useRef({ autoPick, period, onChange, onAutoPicked });
+  useEffect(() => { autoRef.current = { autoPick, period, onChange, onAutoPicked }; });
+  const loadedKey = loaded?.key, loadedBills = loaded?.bills;
+  useEffect(() => {
+    const a = autoRef.current;
+    if (!a.autoPick || !loadedBills || loadedKey !== key) return;
+    a.onAutoPicked();
+    const hit = a.period ? loadedBills.filter((b) => b.period === a.period) : loadedBills;
+    if (hit.length) a.onChange(hit.map((b) => b.billCode));
+  }, [loadedKey, loadedBills, key]);
 
   if (!placeId) return <p className="py-1.5 text-sm text-ink-3">Chọn địa điểm để xem các hóa đơn còn nợ.</p>;
   const current = loaded?.key === key ? loaded : null;
@@ -544,12 +569,21 @@ function BillPicker({ sessionId, service, placeId, placeName, picked, onChange, 
     );
   }
   const today = new Date().toISOString().slice(0, 10);
+  // Kỳ đã nói không có trong công nợ ("tháng này" khi hóa đơn chưa phát hành): gợi ý hóa đơn mới nhất, không tự tick.
+  const periodMissing = !!period && !bills.some((b) => b.period === period);
+  const latest = periodMissing ? (bills.find((b) => b.billCode === suggest) ?? bills[bills.length - 1]) : undefined;
   const total = bills.filter((b) => picked.includes(b.billCode)).reduce((s, b) => s + b.amountVnd, 0);
   const all = bills.every((b) => picked.includes(b.billCode));
   const toggle = (code: string, on: boolean) =>
     onChange(bills.map((b) => b.billCode).filter((c) => (c === code ? on : picked.includes(c))));
   return (
     <div className="space-y-2">
+      {latest && (
+        <p role="status" className="flex items-start gap-1.5 rounded-ctl bg-info-bg px-3 py-2 text-sm text-info">
+          <Icon name="info" className="mt-0.5 size-4" />
+          <span>Chưa có hóa đơn kỳ {fmtPeriod(period!)}. Hóa đơn mới nhất chưa trả là <b>kỳ {fmtPeriod(latest.period)}</b> ({vnd(latest.amountVnd)}). Tick nếu đó là khoản bạn muốn trả.</span>
+        </p>
+      )}
       <label className="flex min-h-9 items-center gap-2.5 text-sm font-medium text-ink-2">
         <input type="checkbox" className="size-[18px]" checked={all}
           onChange={(e) => onChange(e.target.checked ? bills.map((b) => b.billCode) : [])} />
@@ -568,6 +602,7 @@ function BillPicker({ sessionId, service, placeId, placeName, picked, onChange, 
                   <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-ink-3">
                     <span>Hạn {fmtDate(b.dueDate)}</span>
                     {overdue && <Badge tone="red" icon="clock">Quá hạn</Badge>}
+                    {latest?.billCode === b.billCode && <Badge tone="blue" icon="sparkle">Mới nhất</Badge>}
                     <span className="font-mono text-xs">{b.billCode}</span>
                   </div>
                 </div>

@@ -227,8 +227,15 @@ describe.skipIf(!TEST_DB)("điện/nước trên database thật", async () => {
     expect(paid).toMatchObject({ picked: [], nothingToPay: false });
     expect(paid.notice).toContain("kỳ 09/2026 đã được thanh toán");
     expect(paid.notice).toContain("Còn 1 hóa đơn kỳ khác chưa trả (10/2026)");
+    // Gợi ý hóa đơn mới nhất chưa trả nhưng không tự chọn
+    expect(paid.notice).toContain("Mới nhất là kỳ 10/2026, 420.000đ");
+    expect(paid.suggest).toBe("HDD-2610-004417");
     // Kỳ không có trong sổ ("tháng trước" = 11/2026)
     expect((await run({ service: "water", placeId: "place_can_ho", period: "2026-11" })).notice).toContain("Không có hóa đơn tiền nước căn hộ của tôi kỳ 11/2026");
+    // "Tháng này" khi hóa đơn chưa phát hành: báo lý do, gợi ý hóa đơn mới nhất
+    const future = await run({ service: "electricity", placeId: "place_nha_me", period: "2099-12" });
+    expect(future).toMatchObject({ picked: [], suggest: "HDD-2610-004417" });
+    expect(future.notice).toContain("thường phát hành sang tháng sau");
     // Trả hết điện nhà mẹ rồi: kỳ 10 đã trả và không còn gì cần trả
     const { o } = await orderFor(s, elec());
     expect((await pay(s, o.id, 1)).status).toBe("PAID");

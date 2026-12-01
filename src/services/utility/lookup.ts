@@ -78,7 +78,7 @@ export function preselect(list: OutstandingBill[], period: string | null | undef
 /** Kết quả chọn sẵn hóa đơn cho thẻ nháp. notice: báo kết quả tra khi không chọn sẵn được hóa đơn nào (đặc tả 4.3:
  * "không tìm thấy khoản phải trả thì báo kết quả tra cứu", "hóa đơn đã trả thì hiển thị trạng thái và dừng").
  * nothingToPay: địa điểm không còn hóa đơn nào chưa trả cho dịch vụ này. */
-export type DraftBills = { picked: string[]; notice?: string; nothingToPay?: boolean };
+export type DraftBills = { picked: string[]; notice?: string; nothingToPay?: boolean; suggest?: string };
 
 /** Chọn sẵn hóa đơn cho thẻ ủy quyền nháp điện/nước (route parse và lượt thứ hai của "điện lẫn nước"). */
 export async function preselectForDraft(tx: Tx, sessionId: string, c: Record<string, unknown>): Promise<DraftBills> {
@@ -90,8 +90,11 @@ export async function preselectForDraft(tx: Tx, sessionId: string, c: Record<str
   const picked = preselect(list, period);
   if (picked.length) return { picked };
   const label = `${SERVICE_LABEL[c.service]} ${place.name}`;
+  // Gợi ý hóa đơn mới nhất chưa trả (người hay nói "tháng này" với ý "hóa đơn mới nhất"), nhưng không tự chọn: người dùng tự tick.
+  const latest = list[list.length - 1];
   const rest = list.length
-    ? ` Còn ${list.length} hóa đơn kỳ khác chưa trả (${list.map((b) => formatPeriod(b.period)).join(", ")}): tick bên dưới nếu muốn trả.`
+    ? ` Còn ${list.length} hóa đơn kỳ khác chưa trả (${list.map((b) => formatPeriod(b.period)).join(", ")}).`
+      + ` Mới nhất là kỳ ${formatPeriod(latest.period)}, ${formatVnd(latest.amountVnd)}: tick bên dưới nếu muốn trả.`
     : " Không còn hóa đơn nào cần trả.";
   if (!period) return { picked: [], notice: `${label} không còn hóa đơn nào cần trả.`, nothingToPay: true };
   const acc = place.accounts[c.service];
@@ -99,8 +102,9 @@ export async function preselectForDraft(tx: Tx, sessionId: string, c: Record<str
     eq(bills.providerId, acc.providerId), eq(bills.customerCode, acc.customerCode), eq(bills.period, period), eq(bills.status, "paid")));
   const head = paid.length
     ? `Hóa đơn ${label.toLowerCase()} kỳ ${formatPeriod(period)} đã được thanh toán.`
-    : `Không có hóa đơn ${label.toLowerCase()} kỳ ${formatPeriod(period)} trong sổ công nợ.`;
-  return { picked: [], notice: head + rest, nothingToPay: list.length === 0 };
+    : `Không có hóa đơn ${label.toLowerCase()} kỳ ${formatPeriod(period)} trong sổ công nợ`
+      + `${period >= new Date().toISOString().slice(0, 7) ? " (hóa đơn tháng này thường phát hành sang tháng sau)" : ""}.`;
+  return { picked: [], notice: head + rest, nothingToPay: list.length === 0, ...(latest ? { suggest: latest.billCode } : {}) };
 }
 
 async function selectedRows(tx: Tx, mandate: MandateRow, cond: UtilityCond, place: Place) {
