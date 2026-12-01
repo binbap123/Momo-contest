@@ -1,0 +1,1 @@
+CREATE DATABASE vi_test;

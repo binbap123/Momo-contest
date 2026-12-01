@@ -8,6 +8,9 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
+    "db:setup": "node scripts/setup-local.mjs",
+    "db:migrate": "drizzle-kit migrate",
+    "db:down": "docker compose down",
     "db:generate": "drizzle-kit generate",
     "db:seed": "tsx --env-file=.env.local src/db/seed.ts"
   },

@@ -7,16 +7,28 @@ bộ kiểm tra bằng code đối chiếu đơn cuối, ví chỉ ghi nợ khi 
 
 Next.js (App Router) + TypeScript, PostgreSQL trên Supabase, Drizzle ORM, Zod, Gemini qua `@google/genai`, Vitest, Vercel.
 
-## Chạy trên máy
+## Chạy trên máy (không cần Supabase)
+
+Cần: **Node.js 20+**, **pnpm** (`corepack enable` hoặc `npm i -g pnpm`), **Docker Desktop** đang mở.
 
 ```bash
 pnpm install
-cp .env.example .env.local   # điền DATABASE_URL, DIRECT_URL, GEMINI_API_KEY...
-pnpm db:generate             # sinh SQL migration từ src/db/schema.ts
-pnpm drizzle-kit migrate     # áp vào Supabase (một người chạy sau mỗi lần đổi schema)
-pnpm dev
-pnpm test                    # vitest; xem tests/README.md để chạy test ghi nợ song song
+pnpm db:setup     # tạo .env.local, dựng PostgreSQL trong Docker (cổng 5434), tạo bảng
+pnpm dev          # mở http://localhost:3000
+pnpm test         # toàn bộ test, gồm cả test ghi nợ trên database test vi_test
 ```
+
+- **Không cần khóa Gemini** để thử trọn luồng: 5 câu mẫu dùng kết quả tách lệnh lưu sẵn; câu tự gõ thì app báo và chuyển sang
+  nhập điều kiện bằng tay. Muốn AI đọc câu tự do: điền `GEMINI_API_KEY` và `GEMINI_MODEL` trong `.env.local` (khóa miễn phí ở
+  Google AI Studio), rồi chạy lại `pnpm dev`.
+- Lần đầu mở trang app tạo một phiên (lưu trong trình duyệt): ví thử nghiệm 5.000.000đ cùng công nợ điện/nước mẫu; nút đặt lại phiên trả về trạng thái đầu.
+- Dừng database: `pnpm db:down` (dữ liệu giữ lại); xoá hẳn: `docker compose down -v`.
+- Bộ đánh giá AI tách lệnh và bộ kiểm tra đơn: xem `eval/README.md`.
+
+### Nhóm phát triển (Supabase)
+
+Đặt `DATABASE_URL` (pooler 6543) và `DIRECT_URL` (cổng 5432) của Supabase trong `.env.local`; khi đó `pnpm db:setup` không đụng
+tới Docker. Đổi schema: `pnpm db:generate` rồi `pnpm db:migrate` (một người chạy).
 
 ## Thanh toán qua MoMo sandbox
 
