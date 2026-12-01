@@ -58,6 +58,14 @@ export function preselect(list: OutstandingBill[], period: string | null | undef
   return hit.map((b) => b.billCode);
 }
 
+/** Chọn sẵn hóa đơn cho thẻ ủy quyền nháp điện/nước (route parse và lượt thứ hai của "điện lẫn nước").
+ * Trả về các mã hóa đơn được chọn; rỗng khi không phải điện/nước, chưa rõ địa điểm hoặc không có hóa đơn hợp. */
+export async function preselectForDraft(tx: Tx, sessionId: string, c: Record<string, unknown>): Promise<string[]> {
+  if ((c.service !== "electricity" && c.service !== "water") || typeof c.placeId !== "string") return [];
+  const list = await outstandingBills(tx, sessionId, c.service, c.placeId);
+  return list ? preselect(list, c.period as string | null) : [];
+}
+
 async function selectedRows(tx: Tx, mandate: MandateRow, cond: UtilityCond, place: Place) {
   const acc = place.accounts[cond.service];
   const codes = [...new Set(cond.billCodes)];

@@ -78,7 +78,7 @@ export const ParseSchema: Schema = {
     movie_text: str,
     cinema_text: { ...str, description: "Rạp người dùng chọn, chép nguyên; nói \"rạp nào cũng được\" thì chép đúng cụm đó." },
     language_text: str, combo_text: str,
-    place_alias: str, period_text: str,
+    place_alias: { ...str, description: "Tiền điện/nước: địa điểm đã lưu, chép nguyên cụm (vd 'nhà mẹ', 'căn hộ của tôi')" }, period_text: str,
     contact_alias: str, data_text: str, renew_text: str,
     escalate_text: { ...str, description: "Điều người dùng dặn phải hỏi lại trước khi chọn, chép nguyên: \"Sau 21 giờ thì hỏi tôi\", \"quá 22h thì báo mình\"." },
     missing: { type: Type.ARRAY, items: { type: Type.STRING } },
@@ -103,8 +103,11 @@ Quy tắc:
 - Liệt kê vào missing các thông tin bắt buộc còn thiếu hoặc mơ hồ (vd "cuối tuần" không rõ ngày).
 - Gói data: contact_alias là người nhận trong danh bạ ("mẹ", "bố") hoặc chép nguyên số điện thoại nếu người dùng đọc số.
 - budget_vnd_guess là số tiền VND nếu người dùng nói bằng chữ.
-- Tiền điện/nước: người dùng chọn từng hóa đơn còn nợ trên thẻ, số tiền là tổng hóa đơn. Không ghi budget hay period vào missing.
-- Nếu lệnh yêu cầu nhiều dịch vụ cùng lúc, chọn dịch vụ đầu tiên và ghi "multiple_services" vào missing.`;
+- Tiền điện/nước: place_alias là địa điểm đã lưu, chép nguyên cụm người dùng nói ("nhà mẹ", "căn hộ của tôi", "nhà tôi");
+  KHÔNG đặt vào contact_alias (contact_alias chỉ dùng cho gói data). Người dùng chọn từng hóa đơn còn nợ trên thẻ,
+  số tiền là tổng hóa đơn. Không ghi budget hay period vào missing.
+- Nếu lệnh yêu cầu nhiều dịch vụ cùng lúc (vd "đóng cả điện lẫn nước"), chọn dịch vụ đầu tiên, vẫn điền place_alias, period_text cho dịch vụ đó,
+  và ghi "multiple_services" vào missing.`;
 
 // ---------------------------------------------------------------- Giới hạn lượt gọi
 

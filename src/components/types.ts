@@ -11,6 +11,8 @@ export type MandateDraft = {
   assumptions: string[];
   choices: Record<string, Choice[]>;
   rawText: string;
+  /** Lệnh có nhiều dịch vụ: lượt còn lại sau thẻ này (service null = dịch vụ khác loại, giao việc riêng). */
+  followUp?: { service: "electricity" | "water"; placeId?: string; period?: string | null } | { service: null };
 };
 
 export type Confirmed = { mandateId: string; version: number; status: string; expiresAt: string; conditions: Conditions };
@@ -70,7 +72,7 @@ export type SessionState = { sessionId: string; balanceVnd: number; receipts: Re
 
 /** Dữ liệu danh mục tĩnh do trang (server) truyền xuống: câu mẫu, danh bạ, người nhận, kịch bản sửa đơn. */
 export type Catalog = {
-  samples: { service: Service; label: string; text: string }[];
+  samples: { service: Service; label: string; text: string; icon?: string }[];
   services: Service[];                       // dịch vụ đã cắm vào /api/search
   payees: Record<string, string>;            // payeeId -> tên người nhận đã xác minh
   names: Record<string, string>;             // mã đơn vị thu, nhà mạng, liên hệ -> tên hiển thị

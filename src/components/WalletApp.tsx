@@ -44,6 +44,9 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
   const [ordering, setOrdering] = useState(false);
   const [orderError, setOrderError] = useState<string | null>(null);
 
+  // Lệnh "đóng cả điện lẫn nước" (đặc tả 4.3): mỗi giấy ủy quyền một dịch vụ, ví mời lập lượt thứ hai cho dịch vụ còn lại.
+  const [turn, setTurn] = useState<{ index: 1 | 2; next?: MandateDraft["followUp"]; text: string } | null>(null);
+
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   // ------------------------------------------------------------ Phiên
@@ -93,6 +96,7 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
     setResetting(false);
     if ("error" in (r as object)) { setSessionError((r as { error: string }).error); return; }
     clearFlow();
+    setTurn(null);
     await refresh(sessionId);
   }
 
@@ -107,6 +111,7 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
     if ("error" in r) { setParseError({ message: r.error, manual: r.fallback === "manual" }); return; }
     clearFlow();
     setDraft(r);
+    setTurn(r.followUp ? { index: 1, next: r.followUp, text: text.trim() } : null);
   }
 
   async function manual(service: Service) {
@@ -118,7 +123,26 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
     setParseError(null);
     clearFlow();
     setDraft(r);
+    setTurn(null);
   }
+
+  /** Lượt 2/2 của lệnh điện + nước: cùng địa điểm và kỳ, hóa đơn chọn sẵn; không gọi Gemini lần nữa. */
+  async function nextTurn() {
+    const next = turn?.next;
+    if (!sessionId || !turn || !next || next.service === null) return;
+    setParsing(true);
+    const r = await api<MandateDraft>("/api/mandate/manual", { sessionId, service: next.service, text: turn.text,
+      prefill: { placeId: next.placeId, period: next.period ?? null } });
+    setParsing(false);
+    if ("error" in r) { setParseError({ message: r.error, manual: true }); return; }
+    setParseError(null);
+    clearFlow();
+    setDraft(r);
+    setTurn({ index: 2, text: turn.text });
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  const pendingNext = turn?.index === 1 && turn.next?.service ? turn.next.service : null;
 
   async function confirm(conditions: Conditions) {
     if (!sessionId || !draft) return;
@@ -190,10 +214,10 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
                 className="field resize-none text-base leading-relaxed" />
               <div className="flex flex-wrap gap-2">
                 {catalog.samples.map((s) => (
-                  <button key={s.service} type="button" title={s.text}
+                  <button key={s.label} type="button" title={s.text}
                     onClick={() => { setText(s.text); inputRef.current?.focus(); }}
                     className="rounded-full border border-zinc-200 bg-zinc-50 px-3 py-1 text-xs font-medium text-zinc-700 transition hover:border-brand-500 hover:bg-brand-50 hover:text-brand-700">
-                    {SERVICE_ICON[s.service]} {s.label}
+                    {s.icon ?? SERVICE_ICON[s.service]} {s.label}
                   </button>
                 ))}
               </div>
@@ -219,6 +243,7 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
 
           {draft && sessionId && (
             <Card step={2} title="Giấy ủy quyền" aside={service && <span className="text-sm text-zinc-500">{SERVICE_ICON[service]} {SERVICE_LABEL[service]}</span>}>
+              {turn && <TurnNotice turn={turn} service={draft.conditions.service as Service | undefined} busy={parsing} onNext={nextTurn} />}
               <MandateCard key={`${flow}-${draft.mandateId}`} draft={draft} confirmed={confirmed} catalog={catalog} sessionId={sessionId}
                 busy={confirming} error={confirmError} onConfirm={confirm} />
             </Card>
@@ -242,8 +267,11 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
           {order && service && sessionId && (
             <Card step={4} title="Đơn cuối và duyệt chi">
               <OrderPanel key={order.id} sessionId={sessionId} initial={order} service={service} catalog={catalog} onWalletChange={walletChange} />
-              <div className="mt-4 flex justify-end border-t border-zinc-100 pt-4">
-                <Button variant="secondary" onClick={() => { clearFlow(); setText(""); window.scrollTo({ top: 0, behavior: "smooth" }); inputRef.current?.focus(); }}>
+              <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-zinc-100 pt-4">
+                {pendingNext && (
+                  <Button busy={parsing} onClick={nextTurn}>{SERVICE_ICON[pendingNext]} Lập lượt 2/2: {SERVICE_LABEL[pendingNext]}</Button>
+                )}
+                <Button variant="secondary" onClick={() => { clearFlow(); setTurn(null); setText(""); window.scrollTo({ top: 0, behavior: "smooth" }); inputRef.current?.focus(); }}>
                   Giao việc mới
                 </Button>
               </div>
@@ -290,5 +318,43 @@ function HowItWorks() {
         </div>
       ))}
     </section>
+  );
+}
+
+/** Báo lệnh có nhiều dịch vụ và mời lập lượt còn lại (đặc tả 4.3: mỗi lượt duyệt chi một dịch vụ). */
+function TurnNotice({ turn, service, busy, onNext }: {
+  turn: { index: 1 | 2; next?: MandateDraft["followUp"] }; service: Service | undefined; busy: boolean; onNext: () => void;
+}) {
+  const label = service ? SERVICE_LABEL[service].toLowerCase() : "dịch vụ này";
+  if (turn.index === 2) {
+    return (
+      <div className="mb-4"><Notice tone="blue">
+        <b>Lượt 2/2:</b> {label} cho cùng địa điểm và kỳ đã nói ở lượt trước. Kiểm tra hóa đơn được chọn sẵn rồi xác nhận.
+      </Notice></div>
+    );
+  }
+  const next = turn.next;
+  if (!next) return null;
+  if (next.service === null) {
+    return (
+      <div className="mb-4"><Notice tone="amber">
+        Lệnh của bạn có nhiều dịch vụ. Mỗi giấy ủy quyền chỉ trả một dịch vụ: thẻ này lập cho <b>{label}</b>.
+        Phần còn lại, hãy giao việc riêng sau khi xong lượt này.
+      </Notice></div>
+    );
+  }
+  return (
+    <div className="mb-4"><Notice tone="amber">
+      <div>
+        Lệnh của bạn có cả <b>{label}</b> và <b>{SERVICE_LABEL[next.service].toLowerCase()}</b>. Mỗi giấy ủy quyền chỉ trả một dịch vụ,
+        nên ví tách thành <b>hai lượt duyệt chi riêng</b>, mỗi lượt kiểm tra và ghi nợ riêng. Đây là <b>lượt 1/2</b>;
+        trả xong, bấm nút lập lượt 2/2 ở cuối đơn.
+      </div>
+      <div className="mt-2">
+        <Button size="sm" variant="secondary" busy={busy} onClick={onNext}>
+          {SERVICE_ICON[next.service]} Không trả lượt này, chuyển sang lượt 2/2: {SERVICE_LABEL[next.service]}
+        </Button>
+      </div>
+    </Notice></div>
   );
 }
