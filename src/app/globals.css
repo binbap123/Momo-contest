@@ -1,22 +1,84 @@
 @import "tailwindcss";
 
+/* Design token theo tinh thần Fluent 2 (bề mặt trung tính, viền nhẹ, đổ bóng có mục đích, chuyển động ngắn)
+   kết hợp nhận diện hồng của ví. Mọi màu, bo góc, đổ bóng và nhịp chuyển động của giao diện lấy từ đây. */
+
 :root {
   /* Giao diện chỉ có bản sáng: giữ nguyên màu khi máy bật chế độ tối */
   color-scheme: light;
-  --background: #f5f3f6;
-  --foreground: #1f1a24;
+  --background: #f6f4f5;
+  --foreground: #1c191b;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+
+  /* Thương hiệu: brand-600 là màu hành động chính */
   --color-brand-50: #fdf2f8;
   --color-brand-100: #fce7f3;
   --color-brand-200: #fbcfe8;
+  --color-brand-300: #f29ccb;
   --color-brand-500: #c2187a;
   --color-brand-600: #a50064;
   --color-brand-700: #86004f;
+  --color-brand-800: #66003c;
+
+  /* Bề mặt và nét trung tính (hơi ấm) */
+  --color-surface: #ffffff;
+  --color-surface-2: #faf8f9;
+  --color-surface-3: #f2eff1;
+  --color-stroke: #e7e2e5;
+  --color-stroke-strong: #c9c2c7;
+  --color-ink: #1c191b;
+  --color-ink-2: #45404a;
+  --color-ink-3: #625c63;
+
+  /* Trạng thái: xanh = hợp lệ, vàng = cần chú ý, đỏ = chặn/lỗi, lam = thông tin */
+  --color-success: #0b6a3d;
+  --color-success-bg: #ecf8f1;
+  --color-success-stroke: #a7dcbf;
+  --color-warning: #8a4b00;
+  --color-warning-bg: #fff7e6;
+  --color-warning-stroke: #f3cf8a;
+  --color-danger: #b0171f;
+  --color-danger-bg: #fdf0f0;
+  --color-danger-stroke: #f1b5b8;
+  --color-info: #0f5a8f;
+  --color-info-bg: #eef6fc;
+  --color-info-stroke: #b3d6ef;
+
+  /* Bo góc: control 8px, control lớn 10px, thẻ 16px */
+  --radius-ctl: 0.5rem;
+  --radius-ctl-lg: 0.625rem;
+  --radius-card: 1rem;
+
+  /* Độ nổi (Fluent elevation 2/4/8/16/28) */
+  --shadow-e2: 0 0 2px rgb(0 0 0 / 0.1), 0 1px 2px rgb(0 0 0 / 0.12);
+  --shadow-e4: 0 0 2px rgb(0 0 0 / 0.1), 0 2px 4px rgb(0 0 0 / 0.12);
+  --shadow-e8: 0 0 2px rgb(0 0 0 / 0.1), 0 4px 8px rgb(0 0 0 / 0.12);
+  --shadow-e16: 0 0 2px rgb(0 0 0 / 0.1), 0 8px 16px rgb(0 0 0 / 0.14);
+  --shadow-e28: 0 0 8px rgb(0 0 0 / 0.12), 0 14px 28px rgb(0 0 0 / 0.16);
+
+  /* Chuyển động: 150–220ms, đường cong Fluent */
+  --ease-fluent: cubic-bezier(0.33, 0, 0.67, 1);
+  --ease-decel: cubic-bezier(0.1, 0.9, 0.2, 1);
+  --default-transition-duration: 150ms;
+  --default-transition-timing-function: var(--ease-fluent);
+
   --font-sans: var(--font-be-vietnam), ui-sans-serif, system-ui, sans-serif;
+
+  --animate-fade-in: fade-in 200ms var(--ease-decel);
+  --animate-rise-in: rise-in 220ms var(--ease-decel);
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes rise-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
 }
 
 body {
@@ -25,7 +87,32 @@ body {
   font-family: var(--font-sans);
 }
 
-/* Ô nhập dùng chung trên thẻ ủy quyền và bảng nhà cung cấp */
+/* Vòng focus rõ cho bàn phím, không hiện khi bấm chuột */
+:focus-visible {
+  outline: 2px solid var(--color-brand-600);
+  outline-offset: 2px;
+}
+
+/* Ô nhập dùng chung: cao 40px, nền trắng, viền dưới đậm hơn như Fluent; chữ 16px trên mobile để iOS không phóng to */
 .field {
-  @apply w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-sm outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-100 disabled:bg-zinc-100 disabled:text-zinc-500;
+  @apply min-h-10 w-full rounded-ctl border border-stroke-strong border-b-ink-3/60 bg-surface px-3 py-2 text-base text-ink outline-none transition sm:text-sm;
+  @apply hover:border-ink-3/70 focus:border-brand-600 focus:shadow-[inset_0_-1px_0_var(--color-brand-600)] focus-visible:outline-none;
+  @apply disabled:cursor-not-allowed disabled:border-stroke disabled:bg-surface-3 disabled:text-ink-3;
+  @apply aria-invalid:border-danger-stroke aria-invalid:border-b-danger;
+}
+textarea.field { @apply min-h-24; }
+
+/* Checkbox và radio dùng màu thương hiệu, đủ lớn để chạm */
+input[type="checkbox"], input[type="radio"] { accent-color: var(--color-brand-600); }
+
+/* Tiền luôn thẳng cột */
+.money { font-variant-numeric: tabular-nums; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import type { SearchOption, SearchResult, Service } from "./types";
 import { vnd } from "./format";
 import { Badge, Button, Notice } from "./ui";
+import { Icon } from "./icons";
 import { SeatPicker, seatProblem, type SeatPickData } from "./SeatPicker";
 import { DataPackagePicker } from "./DataPackagePicker";
 
@@ -11,32 +12,40 @@ import { DataPackagePicker } from "./DataPackagePicker";
 const showOf = (id: string | null) => (id ? id.split(":")[0] : null);
 const seatsOf = (id: string | null) => (id?.split(":")[1] ? id.split(":")[1].split("+") : []);
 
-const STATUS_TONE = { found: "green", choose: "blue", none: "zinc", stop: "amber" } as const;
+const STATUS = {
+  found: { tone: "green", title: "Đã tìm thấy" }, choose: { tone: "blue", title: "Cần bạn chọn" },
+  none: { tone: "zinc", title: "Không có lựa chọn phù hợp" }, stop: { tone: "amber", title: "Ví dừng lại" },
+} as const;
 
-export function SearchResults({ service, result, selected, onSelect, onCreate, busy, ordered }: {
+export function SearchResults({ service, result, selected, onSelect, onCreate, busy, ordered, locked }: {
   service: Service; result: SearchResult; selected: string | null; onSelect: (id: string) => void;
   onCreate: () => void; busy: boolean; ordered: boolean;
+  /** Lý do tạm khóa chọn/tạo đơn (vd giấy ủy quyền vừa bị sửa, chưa xác nhận lại). */
+  locked?: string | null;
 }) {
   if (service === "mobile_data") {
-    return <DataPackagePicker result={result} selected={selected} onSelect={onSelect} onCreate={onCreate} busy={busy} ordered={ordered} />;
+    return <DataPackagePicker result={result} selected={selected} onSelect={onSelect} onCreate={onCreate} busy={busy} ordered={ordered} locked={locked} />;
   }
   const selectable = result.status === "found" || result.status === "choose";
   const isSelected = (o: SearchOption) => (service === "movie" ? showOf(selected) === String(o.data.showId) : selected === o.id);
   const selectedOpt = result.options.find(isSelected);
   const seatError = service === "movie" && selectedOpt && selectedOpt.data.layout
     ? seatProblem(selectedOpt.data as unknown as SeatPickData, seatsOf(selected)) : null;
+  const st = STATUS[result.status];
+  const canPick = selectable && !ordered && !locked;
   return (
     <div className="space-y-4">
-      <Notice tone={STATUS_TONE[result.status]}>{result.message}</Notice>
+      <Notice tone={st.tone} title={st.title} live="polite">{result.message}</Notice>
+      {locked && <Notice tone="amber" icon="edit" title="Kết quả theo điều kiện cũ">{locked}</Notice>}
 
       {result.options.length > 0 && (
-        <ul className="space-y-2">
+        <ul role={selectable ? "radiogroup" : undefined} aria-label="Các lựa chọn phù hợp" className="space-y-2.5">
           {result.options.map((o) => (
             <OptionCard key={o.id} service={service} option={o} recommended={result.recommendedId === o.id}
-              selectable={selectable && !ordered} selected={isSelected(o)}
+              selectable={selectable} disabled={!canPick} selected={isSelected(o)}
               onSelect={() => { if (!isSelected(o)) onSelect(o.id); }}
               extra={service === "movie" && isSelected(o) && Array.isArray(o.data.layout) ? (
-                <SeatPicker data={o.data as unknown as SeatPickData} picked={seatsOf(selected)} disabled={ordered || !selectable}
+                <SeatPicker data={o.data as unknown as SeatPickData} picked={seatsOf(selected)} disabled={!canPick}
                   onChange={(seats) => onSelect(`${String(o.data.showId)}:${seats.join("+")}`)} />
               ) : null}
               pickedSeats={service === "movie" && isSelected(o) ? seatsOf(selected) : null} />
@@ -45,30 +54,37 @@ export function SearchResults({ service, result, selected, onSelect, onCreate, b
       )}
 
       {result.escalated && result.escalated.length > 0 && (
-        <div className="space-y-2">
-          <h3 className="text-sm font-semibold text-amber-800">Phương án cần bạn quyết định (chạm điều kiện “phải hỏi”)</h3>
-          <ul className="space-y-2">
+        <section className="space-y-2.5" aria-label="Phương án cần bạn quyết định">
+          <h3 className="flex items-center gap-2 text-sm font-semibold text-warning"><Icon name="question" className="size-[18px]" />Cần bạn quyết định (chạm điều kiện “phải hỏi”)</h3>
+          <ul className="space-y-2.5">
             {result.escalated.map((o) => (
               <OptionCard key={o.id} service={service} option={o} selectable={false} selected={false} onSelect={() => {}}
-                badge={<Badge tone="amber">Phải hỏi: {(o.data.escalate as string[] | undefined)?.map((e) => e.replace("after:", "sau ")).join(", ")}</Badge>} />
+                badge={<Badge tone="amber" icon="question">Phải hỏi: {(o.data.escalate as string[] | undefined)?.map((e) => e.replace("after:", "sau ")).join(", ")}</Badge>} />
             ))}
           </ul>
-          <p className="text-xs text-zinc-500">AI không tự nới điều kiện. Muốn chọn {service === "movie" ? "suất" : "chuyến"} này, hãy sửa giờ “dặn phải hỏi” trên thẻ ủy quyền và xác nhận lại.</p>
-        </div>
+          <p className="text-sm text-ink-3">AI không tự nới điều kiện. Muốn chọn {service === "movie" ? "suất" : "chuyến"} này, hãy sửa giờ “dặn phải hỏi” trên giấy ủy quyền và xác nhận lại.</p>
+        </section>
       )}
 
       {result.excluded && result.excluded.length > 0 && (
-        <details className="group rounded-xl border border-zinc-200 bg-zinc-50/60">
-          <summary className="cursor-pointer select-none px-3.5 py-2.5 text-sm font-medium text-zinc-700">
+        <details className="group rounded-ctl-lg border border-stroke bg-surface-2">
+          <summary className="flex cursor-pointer list-none items-center gap-2 px-3.5 py-3 text-sm font-medium text-ink-2 [&::-webkit-details-marker]:hidden">
+            <Icon name="chevronRight" className="size-4 transition-transform group-open:rotate-90" />
             {result.excluded.length} lựa chọn bị loại và lý do
           </summary>
-          <ul className="space-y-2 px-3.5 pb-3">
+          <ul className="space-y-2 px-3.5 pb-3.5">
             {result.excluded.map((e) => (
-              <li key={e.id ?? e.tripId ?? e.showId ?? e.label}className="rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm">
-                <div className="font-medium text-zinc-800">{e.label}</div>
-                <ul className="mt-1 space-y-0.5 text-xs text-zinc-600">
+              <li key={e.id ?? e.tripId ?? e.showId ?? e.label} className="rounded-ctl border border-stroke bg-surface px-3.5 py-2.5 text-sm">
+                <div className="font-medium text-ink">{e.label}</div>
+                <ul className="mt-1.5 space-y-1.5">
                   {e.reasons.map((r, i) => (
-                    <li key={i}><Badge>{r.rule}</Badge> {r.reason} <span className="text-zinc-400">(cần {r.expected}, thực tế {r.actual})</span></li>
+                    <li key={i} className="flex gap-2">
+                      <Icon name="block" className="mt-0.5 size-4 text-danger" />
+                      <div className="min-w-0">
+                        <div className="text-ink">{r.reason}</div>
+                        <div className="text-ink-3">Cần {r.expected} · thực tế {r.actual} · <span className="font-mono text-xs">{r.rule}</span></div>
+                      </div>
+                    </li>
                   ))}
                 </ul>
               </li>
@@ -78,18 +94,20 @@ export function SearchResults({ service, result, selected, onSelect, onCreate, b
       )}
 
       {selectable && !ordered && (
-        <div className="flex items-center justify-end gap-3 border-t border-zinc-100 pt-4">
-          <span className="text-xs text-zinc-500">{seatError ?? "Nhà cung cấp sẽ gửi đơn cuối cho lựa chọn này để ví đối chiếu."}</span>
-          <Button busy={busy} disabled={!selected || !!seatError} onClick={onCreate}>Tạo đơn cuối</Button>
+        <div className="flex flex-col gap-3 border-t border-stroke pt-4 sm:flex-row sm:items-center sm:justify-end">
+          <p className={`text-sm sm:mr-auto ${seatError ? "text-warning" : "text-ink-3"}`} role={seatError ? "status" : undefined}>
+            {locked ? "Xác nhận lại giấy ủy quyền để tìm theo điều kiện mới." : seatError ?? "Nhà cung cấp sẽ gửi đơn cuối cho lựa chọn này để ví đối chiếu. Chưa trừ tiền."}
+          </p>
+          <Button size="lg" busy={busy} disabled={!selected || !!seatError || !!locked} onClick={onCreate} iconEnd="arrowRight">Tạo đơn cuối</Button>
         </div>
       )}
     </div>
   );
 }
 
-function OptionCard({ service, option, selectable, selected, onSelect, recommended, badge, extra, pickedSeats }: {
-  service: Service; option: SearchOption; selectable: boolean; selected: boolean; onSelect: () => void; recommended?: boolean; badge?: ReactNode;
-  extra?: ReactNode; pickedSeats?: string[] | null;
+function OptionCard({ service, option, selectable, disabled, selected, onSelect, recommended, badge, extra, pickedSeats }: {
+  service: Service; option: SearchOption; selectable: boolean; disabled?: boolean; selected: boolean; onSelect: () => void;
+  recommended?: boolean; badge?: ReactNode; extra?: ReactNode; pickedSeats?: string[] | null;
 }) {
   const d = option.data;
   // Vé phim: hiện ghế người dùng đang chọn thay cho ghế AI gợi ý.
@@ -97,86 +115,134 @@ function OptionCard({ service, option, selectable, selected, onSelect, recommend
     ? { ...option, data: { ...d, seats: pickedSeats, seatLabels: null, totalVnd: pickedSeats.length * Number(d.priceVnd) } }
     : option;
   const body = renderOption(service, shown);
-  const cls = selected ? "border-brand-500 ring-2 ring-brand-100 bg-brand-50/40" : "border-zinc-200 bg-white";
+  const cls = selected ? "border-brand-500 bg-brand-50/50 shadow-e4" : "border-stroke bg-surface";
   const inner = (
     <div className="flex items-start gap-3">
       {selectable && (
-        <span className={`mt-1 flex size-4 shrink-0 items-center justify-center rounded-full border-2 ${selected ? "border-brand-600" : "border-zinc-300"}`}>
-          {selected && <span className="size-2 rounded-full bg-brand-600" />}
+        <span aria-hidden className={`mt-1 flex size-5 shrink-0 items-center justify-center rounded-full border-2 ${selected ? "border-brand-600" : "border-stroke-strong"}`}>
+          {selected && <span className="size-2.5 rounded-full bg-brand-600" />}
         </span>
       )}
       <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-2">
-          {body.title}
-          {recommended && <Badge tone="brand">Đề xuất: rẻ nhất đủ yêu cầu</Badge>}
-          {d.status === "paid" && <Badge tone="amber">Đã thanh toán</Badge>}
-          {d.withinBudget === false && <Badge tone="red">Vượt ngân sách</Badge>}
+        {body.title}
+        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+          {d.status === "paid" && <Badge tone="amber" icon="check">Đã thanh toán</Badge>}
+          {d.withinBudget === false && <Badge tone="red" icon="warning">Vượt ngân sách</Badge>}
           {badge}
+          {/* Đề xuất của AI là nhãn phụ, không lấn át giá */}
+          {recommended && <Badge tone="brand" icon="sparkle">AI đề xuất: rẻ nhất đủ yêu cầu</Badge>}
         </div>
-        <div className="mt-1 text-xs text-zinc-600">{body.sub}</div>
+        {body.sub && <div className="mt-2 text-sm text-ink-2">{body.sub}</div>}
       </div>
-      <div className="shrink-0 text-right font-semibold">{body.price}</div>
+      <div className="shrink-0 text-right">
+        <div className="money text-lg font-bold text-ink">{body.price}</div>
+        {body.priceNote && <div className="text-xs text-ink-3">{body.priceNote}</div>}
+      </div>
     </div>
   );
   return (
     <li>
       {selectable
-        ? <button type="button" onClick={onSelect} className={`w-full rounded-xl border px-3.5 py-3 text-left transition hover:border-brand-500 ${cls}`}>{inner}</button>
-        : <div className={`rounded-xl border px-3.5 py-3 ${cls}`}>{inner}</div>}
+        ? (
+          <button type="button" role="radio" aria-checked={selected} disabled={disabled} onClick={onSelect}
+            className={`w-full rounded-ctl-lg border px-4 py-3.5 text-left transition-[border-color,box-shadow,background-color] hover:border-brand-500 disabled:cursor-default disabled:hover:border-stroke ${cls} ${disabled && !selected ? "opacity-80" : ""}`}>
+            {inner}
+          </button>
+        )
+        : <div className={`rounded-ctl-lg border px-4 py-3.5 ${cls}`}>{inner}</div>}
       {extra}
     </li>
   );
 }
 
-function renderOption(service: Service, o: SearchOption): { title: ReactNode; sub: ReactNode; price: ReactNode } {
+function renderOption(service: Service, o: SearchOption): { title: ReactNode; sub: ReactNode; price: ReactNode; priceNote?: ReactNode } {
   const d = o.data as Record<string, unknown>;
   const s = (k: string) => (d[k] === undefined || d[k] === null ? "" : String(d[k]));
   switch (service) {
-    case "bus":
-      return {
-        title: <span className="font-medium">{s("departAt")} · {s("operatorName")}</span>,
-        sub: <>Đến {s("arrival")} · Giường {(d.seats as string[]).join(", ")} ({(d.seatLabels as string[]).join("; ")})</>,
-        price: vnd(Number(d.totalVnd)),
-      };
-    case "movie":
+    case "bus": {
+      const seats = (d.seats as string[]) ?? [];
       return {
         title: (
-          <span className="flex flex-wrap items-center gap-2 font-medium">
-            {s("startAt")} · {s("movieName")}
-            {/* Phiên bản ngôn ngữ in đậm: đây là điều PH-01 kiểm tra */}
-            <Badge tone={d.language === "dubbed" ? "amber" : "blue"}>{s("languageLabel")} {s("format")}</Badge>
+          <div>
+            <div className="flex flex-wrap items-baseline gap-x-2">
+              <span className="money text-xl font-bold text-ink">{s("departAt")}</span>
+              <Icon name="arrowRight" className="size-4 self-center text-ink-3" />
+              <span className="money text-base font-medium text-ink-2">{s("arrival")}</span>
+            </div>
+            <div className="mt-0.5 font-medium text-ink">{s("operatorName")}</div>
+          </div>
+        ),
+        sub: (
+          <span className="flex items-start gap-1.5">
+            <Icon name="ticket" className="mt-0.5 size-4 text-ink-3" />
+            <span>Giường <b className="text-ink">{seats.join(", ")}</b>{Array.isArray(d.seatLabels) ? <> · {(d.seatLabels as string[]).join("; ")}</> : null}</span>
           </span>
         ),
-        sub: <>{s("cinemaName")} · {s("roomName")} · Ghế {(d.seats as string[]).join(", ") || "chưa chọn"}{Array.isArray(d.seatLabels) ? ` (${(d.seatLabels as string[]).join("; ")})` : ""} · {vnd(Number(d.priceVnd))}/ghế</>,
         price: vnd(Number(d.totalVnd)),
+        priceNote: `${seats.length} vé`,
       };
+    }
+    case "movie": {
+      const seats = (d.seats as string[]) ?? [];
+      return {
+        title: (
+          <div>
+            <div className="flex flex-wrap items-baseline gap-x-2">
+              <span className="money text-xl font-bold text-ink">{s("startAt")}</span>
+              <span className="text-base font-semibold text-ink">{s("movieName")}</span>
+            </div>
+            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+              {/* Phiên bản ngôn ngữ in rõ: đây là điều PH-01 kiểm tra */}
+              <Badge tone={d.language === "dubbed" ? "amber" : "blue"}>{s("languageLabel")}</Badge>
+              {s("format") && <Badge>{s("format")}</Badge>}
+            </div>
+          </div>
+        ),
+        sub: (
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-1.5"><Icon name="location" className="size-4 text-ink-3" />{s("cinemaName")} · {s("roomName")}</div>
+            <div className="flex items-center gap-1.5"><Icon name="ticket" className="size-4 text-ink-3" />
+              Ghế <b className="text-ink">{seats.join(", ") || "chưa chọn"}</b>{Array.isArray(d.seatLabels) ? ` (${(d.seatLabels as string[]).join("; ")})` : ""}
+            </div>
+          </div>
+        ),
+        price: vnd(Number(d.totalVnd)),
+        priceNote: `${vnd(Number(d.priceVnd))}/ghế`,
+      };
+    }
     case "electricity":
     case "water": {
-        const bills = (Array.isArray(d.bills) ? d.bills : []) as { billCode: string; period: string; amountVnd: number; dueDate: string; status: string }[];
-        return {
-          title: <span className="font-medium">{s("placeName")} · {bills.length} hóa đơn</span>,
-          sub: (
-            <>
-              {s("providerName")} · Mã khách {s("customerCode")} · {s("address")}
-              <ul className="mt-1.5 divide-y divide-zinc-100 rounded-lg border border-zinc-200 bg-white">
-                {bills.map((b) => (
-                  <li key={b.billCode} className="flex items-center gap-2 px-2.5 py-1.5">
-                    <span className="font-medium text-zinc-800">Kỳ {b.period.split("-").reverse().join("/")}</span>
-                    <span className="text-zinc-500">hạn {b.dueDate.split("-").reverse().join("/")}</span>
-                    <span className="font-mono text-zinc-400">{b.billCode}</span>
-                    {b.status === "paid" && <Badge tone="amber">Đã thanh toán</Badge>}
-                    <span className="ml-auto font-semibold tabular-nums text-zinc-800">{vnd(b.amountVnd)}</span>
-                  </li>
-                ))}
-              </ul>
-            </>
-          ),
-          price: vnd(Number(d.totalVnd)),
-        };
-      }
+      const bills = (Array.isArray(d.bills) ? d.bills : []) as { billCode: string; period: string; amountVnd: number; dueDate: string; status: string }[];
+      return {
+        title: (
+          <div>
+            <div className="text-base font-semibold text-ink">{s("placeName")}</div>
+            <div className="text-sm text-ink-2">{s("providerName")} · Mã khách {s("customerCode")}</div>
+          </div>
+        ),
+        sub: (
+          <>
+            <div className="flex items-center gap-1.5 text-ink-3"><Icon name="location" className="size-4" />{s("address")}</div>
+            <ul className="mt-2 divide-y divide-stroke rounded-ctl border border-stroke bg-surface">
+              {bills.map((b) => (
+                <li key={b.billCode} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
+                  <span className="font-semibold text-ink">Kỳ {b.period.split("-").reverse().join("/")}</span>
+                  <span className="text-ink-3">Hạn {b.dueDate.split("-").reverse().join("/")}</span>
+                  <span className="font-mono text-xs text-ink-3">{b.billCode}</span>
+                  {b.status === "paid" ? <Badge tone="amber" icon="check">Đã thanh toán</Badge> : <Badge tone="zinc">Chưa trả</Badge>}
+                  <span className="money ml-auto font-semibold text-ink">{vnd(b.amountVnd)}</span>
+                </li>
+              ))}
+            </ul>
+          </>
+        ),
+        price: vnd(Number(d.totalVnd)),
+        priceNote: `${bills.length} hóa đơn`,
+      };
+    }
     case "mobile_data":
       return {
-        title: <span className="font-medium">{s("name")} <span className="text-zinc-400">({s("id")})</span></span>,
+        title: <span className="font-semibold text-ink">{s("name")} <span className="font-normal text-ink-3">({s("id")})</span></span>,
         sub: <>{s("carrierName")} · {s("quota")} · {s("network").toUpperCase()} · {d.autoRenew ? "Tự gia hạn" : "Mua một lần"} · điều khoản {s("termsVersion")}</>,
         price: vnd(Number(d.priceVnd)),
       };

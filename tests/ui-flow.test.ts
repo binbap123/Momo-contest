@@ -1,0 +1,97 @@
+// Trạng thái bốn bước và bản tóm tắt điều kiện trên giao diện (src/components/flow.ts, conditions.ts).
+// Bảo đảm: không nhảy qua bước xác nhận, kết quả cũ không hiện như đã khớp điều kiện mới,
+// và điều kiện người dùng đã nêu luôn có trong bản tóm tắt kể cả khi ô sửa nằm trong phần thu gọn.
+import { describe, expect, it } from "vitest";
+import { flowView, reachable, type FlowInput } from "@/components/flow";
+import { OPTIONAL_KEYS, conditionSummary } from "@/components/conditions";
+import type { Conditions } from "@/components/types";
+
+const base: FlowInput = { hasDraft: false, confirmed: false, dirty: false, hasResults: false, hasOrder: false, paid: false };
+
+describe("bốn bước của luồng", () => {
+  it("chưa giao việc: chỉ bước 1 mở được", () => {
+    const v = flowView(base);
+    expect(v.current).toBe(1);
+    expect([2, 3, 4].map((n) => reachable(v.states[n as 2 | 3 | 4]))).toEqual([false, false, false]);
+  });
+
+  it("có bản nháp chưa xác nhận: đang ở bước 2, chưa tới được bước 3 và 4", () => {
+    const v = flowView({ ...base, hasDraft: true });
+    expect(v.current).toBe(2);
+    expect(v.states).toMatchObject({ 1: "done", 2: "active", 3: "todo", 4: "todo" });
+    expect(v.note[2]).toBe("Chưa xác nhận");
+  });
+
+  it("đã xác nhận: sang bước 3; có đơn: sang bước 4; đã trả: bước 4 xong", () => {
+    expect(flowView({ ...base, hasDraft: true, confirmed: true, hasResults: true }).current).toBe(3);
+    const ordered = flowView({ ...base, hasDraft: true, confirmed: true, hasResults: true, hasOrder: true });
+    expect(ordered.current).toBe(4);
+    expect(ordered.states).toMatchObject({ 1: "done", 2: "done", 3: "done", 4: "active" });
+    expect(flowView({ ...base, hasDraft: true, confirmed: true, hasResults: true, hasOrder: true, paid: true }).states[4]).toBe("done");
+  });
+
+  it("sửa điều kiện sau khi xác nhận: quay về bước 2, kết quả và đơn cũ bị đánh dấu cũ (không phải xong/đang làm)", () => {
+    const v = flowView({ ...base, hasDraft: true, confirmed: true, dirty: true, hasResults: true, hasOrder: true });
+    expect(v.current).toBe(2);
+    expect(v.states[2]).toBe("active");
+    expect(v.note[2]).toMatch(/cần xác nhận lại/);
+    expect(v.states[3]).toBe("stale");
+    expect(v.states[4]).toBe("stale");
+  });
+});
+
+const catalog = {
+  places: [{ id: "nha_me", label: "Nhà mẹ · 12 đường Hoa Sứ" }],
+  subscribers: [{ id: "sub_me", contactId: "me", carrierId: "mobifone", label: "Mẹ: MobiFone, số 090***123" }],
+  operators: [{ id: "op_gcn", label: "Nhà xe Gió Cao Nguyên" }, { id: "op_bxl", label: "Nhà xe Biển Xanh Lam" }],
+  movies: [{ id: "mua_he", label: "Mưa Hè" }],
+  cinemas: [{ id: "anh_sao", label: "Rạp Ánh Sao" }],
+};
+const values = (c: Conditions) => Object.fromEntries(conditionSummary(c, catalog).map((i) => [i.key, i.value]));
+
+describe("bản tóm tắt điều kiện", () => {
+  it("giữ phân biệt “tối đa” và “dưới”", () => {
+    expect(values({ service: "bus", budget: { op: "lte", amountVnd: 900_000 } }).budget).toBe("Tối đa 900.000đ");
+    expect(values({ service: "bus", budget: { op: "lt", amountVnd: 900_000 } }).budget).toBe("Dưới 900.000đ");
+  });
+
+  it("vé xe: có tuyến, giờ, điều kiện phải hỏi; bỏ giá trị mặc định “sao cũng được”", () => {
+    const v = values({ service: "bus", origin: "TP.HCM", destination: "Đà Lạt", date: "2026-12-04", departFrom: "18:00", departTo: "23:59",
+      quantity: 2, deck: "lower", seatsAdjacent: true, operatorIds: ["op_gcn"], escalateIf: ["after:21:00"] });
+    expect(v).toMatchObject({ route: "TP.HCM → Đà Lạt", date: "Thứ Sáu, 04/12/2026", departFrom: "18:00–23:59", quantity: "2 vé",
+      deck: "Tầng dưới", seatsAdjacent: "Các giường cạnh nhau", operatorIds: "Nhà xe Gió Cao Nguyên", escalateIf: "Sau 21:00 thì hỏi tôi" });
+    const plain = values({ service: "bus", deck: "any", departFrom: "00:00", departTo: "23:59", operatorIds: null, seatsAdjacent: false });
+    expect(plain).not.toHaveProperty("deck");
+    expect(plain).not.toHaveProperty("departFrom");
+    expect(plain).not.toHaveProperty("operatorIds");
+    expect(plain).not.toHaveProperty("seatsAdjacent");
+  });
+
+  it("vé phim: phiên bản phụ đề, mọi rạp, không combo", () => {
+    expect(values({ service: "movie", movieId: "mua_he", cinemaIds: null, language: "subtitled", noCombo: true, format: "2D" }))
+      .toMatchObject({ movieId: "Mưa Hè", cinemaIds: "Mọi rạp trong danh mục", language: "Phụ đề", noCombo: "Không mua combo", format: "2D" });
+    expect(values({ service: "movie", cinemaIds: ["anh_sao"] }).cinemaIds).toBe("Rạp Ánh Sao");
+  });
+
+  it("điện/nước và gói data", () => {
+    expect(values({ service: "electricity", placeId: "nha_me", billCodes: ["HDD-1", "HDD-2"], period: "2026-10" }))
+      .toMatchObject({ placeId: "Nhà mẹ", billCodes: "2 hóa đơn (HDD-1, HDD-2)", period: "10/2026" });
+    expect(values({ service: "mobile_data", subscriberId: "tel:0912345678", gb: 2, allocation: "daily", days: 7, autoRenew: false }))
+      .toMatchObject({ subscriberId: "Số nhập tay 0912345678", gb: "2 GB mỗi ngày", days: "7 ngày", autoRenew: "Mua một lần, không tự gia hạn" });
+  });
+
+  it("mọi trường trong nhóm “Tùy chọn bổ sung” đều có mặt trong bản tóm tắt khi người dùng đã nêu", () => {
+    const stated: Record<string, Conditions> = {
+      bus: { service: "bus", deck: "upper", seatsAdjacent: true, zone: "front", position: "window", operatorIds: ["op_bxl"],
+        seatNote: "gần cửa lên xuống", escalateIf: ["after:21:00"] },
+      movie: { service: "movie", format: "3D", zone: "middle", seatNote: "ghế đôi", seatsAdjacent: true, noCombo: true },
+      electricity: { service: "electricity", budget: { op: "lte", amountVnd: 600_000 } },
+      water: { service: "water", budget: { op: "lte", amountVnd: 300_000 } },
+      mobile_data: { service: "mobile_data", network: "5g" },
+    };
+    for (const [service, keys] of Object.entries(OPTIONAL_KEYS)) {
+      const shown = conditionSummary(stated[service], catalog).map((i) => i.key);
+      for (const k of keys) expect(shown, `${service}.${k}`).toContain(k);
+    }
+  });
+});
