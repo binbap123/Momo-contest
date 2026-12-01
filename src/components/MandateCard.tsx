@@ -13,6 +13,8 @@ import {
   conditionSummary, type Opt,
 } from "./conditions";
 import { detectCarrier, formatMsisdn, normalizeMsisdn } from "@/services/mobile/carriers";
+import { remainingLabel, validity } from "./flow";
+import { useNow } from "./useNow";
 
 /** Câu hỏi làm rõ cho từng trường còn thiếu. */
 const QUESTION: Record<string, string> = {
@@ -88,6 +90,10 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
   const missing = new Set(draft.missing.map(topKey).filter((k) => !touched.has(k)));
   const assumed = new Set(draft.assumptions.map(topKey).filter((k) => !touched.has(k)));
   const dirty = confirmed !== null && stable(confirmed.conditions) !== stable(c);
+  // Hạn hiệu lực: đếm ngược; hết hạn thì cho xác nhận lại cùng điều kiện để gia hạn (route confirm giữ phiên bản, tính lại hạn).
+  const now = useNow();
+  const valid = confirmed && now !== null ? validity(confirmed.expiresAt, now) : null;
+  const expired = !!valid?.expired && !dirty;
   const empty = (service === "electricity" || service === "water") && typeof c.placeId === "string"
     && noBills === `${service}|${c.placeId}`;
 
@@ -381,9 +387,14 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
     <div ref={rootRef} className="space-y-5">
       <div className="flex flex-wrap items-center gap-2">
         {!confirmed && <Badge icon="document">Bản nháp · chưa xác nhận</Badge>}
-        {confirmed && !dirty && <Badge tone="green" icon="checkCircle">Đã xác nhận · phiên bản {confirmed.version}</Badge>}
+        {confirmed && !dirty && !expired && <Badge tone="green" icon="checkCircle">Đã xác nhận · phiên bản {confirmed.version}</Badge>}
         {confirmed && dirty && <Badge tone="amber" icon="edit">Đã sửa · cần xác nhận lại</Badge>}
-        {confirmed && <span className="text-sm text-ink-3">Hiệu lực đến {dateTime(confirmed.expiresAt)}</span>}
+        {expired && <Badge tone="red" icon="clock">Đã hết hạn · cần xác nhận lại</Badge>}
+        {confirmed && valid && (
+          <span className={`text-sm ${valid.expired ? "text-danger" : valid.soon ? "font-medium text-warning" : "text-ink-3"}`} aria-live="polite">
+            {valid.expired ? `Hết hạn lúc ${dateTime(confirmed.expiresAt)}` : `Hiệu lực đến ${dateTime(confirmed.expiresAt)} (${remainingLabel(valid)})`}
+          </span>
+        )}
       </div>
 
       <details open={rawOpen} className="group rounded-ctl-lg border border-stroke bg-surface-2">
@@ -476,9 +487,11 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
         <Legend />
         <div className="hidden flex-1 sm:block" />
         <div className="flex flex-col gap-1.5 sm:items-end">
-          <Button size="lg" busy={busy} icon={empty ? undefined : dirty || !confirmed ? "lock" : "checkCircle"}
-            disabled={!service || empty || (confirmed !== null && !dirty)} onClick={() => onConfirm(c)}>
-            {empty ? "Không có hóa đơn cần trả" : confirmed ? (dirty ? `Xác nhận lại (phiên bản ${confirmed.version + 1})` : "Đã xác nhận") : "Xác nhận ủy quyền"}
+          <Button size="lg" busy={busy} icon={empty ? undefined : dirty || !confirmed ? "lock" : expired ? "refresh" : "checkCircle"}
+            disabled={!service || empty || (confirmed !== null && !dirty && !expired)} onClick={() => onConfirm(c)}>
+            {empty ? "Không có hóa đơn cần trả" : confirmed
+              ? (dirty ? `Xác nhận lại (phiên bản ${confirmed.version + 1})` : expired ? "Xác nhận lại để gia hạn" : "Đã xác nhận")
+              : "Xác nhận ủy quyền"}
           </Button>
           {!empty && <p className="text-xs text-ink-3">Xác nhận chưa trừ tiền. Ví chỉ trả khi bạn duyệt ở bước cuối.</p>}
         </div>

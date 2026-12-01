@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { mandates } from "@/db/schema";
-import { Conditions } from "@/core/mandate";
+import { Conditions, sameConditions } from "@/core/mandate";
 import { jsonError, readBody } from "@/core/http";
 
 /** Thời gian hiệu lực của giấy ủy quyền sau khi xác nhận (đặc tả không quy định con số). 60 phút: đủ cho một lượt
@@ -21,8 +21,9 @@ export async function POST(req: Request) {
   if (!m) return jsonError("Không tìm thấy giấy ủy quyền.", 404);
   if (m.status === "used" || m.status === "expired") return jsonError("Giấy ủy quyền đã dùng hoặc đã hết hạn, hãy tạo lệnh mới.", 409);
 
-  // Sửa điều kiện sau khi đã xác nhận -> tăng phiên bản (đặc tả mục 3, bước 3).
-  const changed = JSON.stringify(m.conditions) !== JSON.stringify(conditions);
+  // Sửa điều kiện sau khi đã xác nhận -> tăng phiên bản (đặc tả mục 3, bước 3). So không phụ thuộc thứ tự khóa:
+  // xác nhận lại đúng điều kiện cũ (gia hạn khi hết hạn) giữ nguyên phiên bản.
+  const changed = sameConditions(m.conditions, conditions) === false;
   const version = m.status === "confirmed" && changed ? m.version + 1 : m.version;
   const expiresAt = new Date(Date.now() + MANDATE_TTL_MINUTES * 60_000);
 

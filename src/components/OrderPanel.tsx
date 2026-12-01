@@ -9,10 +9,12 @@ import { Icon, ServiceIcon } from "./icons";
 
 type Compare = { before: Order; after: Order; note: string };
 
-export function OrderPanel({ sessionId, initial, service, catalog, onWalletChange, mandateDirty = false }: {
+export function OrderPanel({ sessionId, initial, service, catalog, onWalletChange, mandateDirty = false, mandateExpired = false }: {
   sessionId: string; initial: Order; service: Service; catalog: Catalog; onWalletChange: () => void;
   /** Người dùng đang sửa giấy ủy quyền (chưa xác nhận lại): kết quả kiểm tra hiện tại theo điều kiện cũ, chưa cho duyệt. */
   mandateDirty?: boolean;
+  /** Giấy ủy quyền đã hết hạn: ví sẽ chặn (C1) nên chưa cho duyệt, mời xác nhận lại ở bước 2. */
+  mandateExpired?: boolean;
 }) {
   const [order, setOrder] = useState<Order>(initial);          // bản ví đang nhìn thấy
   const [check, setCheck] = useState<VerifyResponse | null>(null);
@@ -128,8 +130,9 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
 
   const verdict = check?.verdict;
   const stale = check !== null && check.orderVersion !== order.version;
-  const canApprove = verdict === "MATCH" && !stale && !checking && !mandateDirty;
+  const canApprove = verdict === "MATCH" && !stale && !checking && !mandateDirty && !mandateExpired;
   const payBlockedReason = mandateDirty ? "Bạn đang sửa giấy ủy quyền. Xác nhận lại (hoặc trả về như cũ) trước khi duyệt."
+    : mandateExpired ? "Giấy ủy quyền đã hết hạn. Mở bước 2 và bấm “Xác nhận lại để gia hạn”."
     : checking || stale ? "Đang kiểm tra đơn…"
     : verdict !== "MATCH" ? "Chỉ duyệt được khi kết quả kiểm tra là KHỚP." : null;
   const closeSupplier = useCallback(() => setSupplierOpen(false), []);
@@ -164,10 +167,16 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
           <VerdictBanner verdict={verdict}>
             {verdict === "MATCH" && (mandateDirty
               ? "Đơn khớp giấy ủy quyền đã xác nhận trước đó, chưa đối chiếu với điều kiện bạn vừa sửa."
+              : mandateExpired ? "Đơn khớp điều kiện, nhưng giấy ủy quyền đã hết hạn nên chưa duyệt được."
               : "Đơn khớp giấy ủy quyền. Bạn có thể duyệt thanh toán bên dưới.")}
             {verdict === "CLARIFY" && "Đơn thiếu dữ kiện hoặc chạm điều kiện phải hỏi. Ví dừng lại, không trả tiền."}
             {verdict === "BLOCK" && "Đơn vi phạm giấy ủy quyền. Ví giữ nguyên số dư."}
           </VerdictBanner>
+        )}
+        {mandateExpired && !mandateDirty && !paid && (
+          <Notice tone="red" icon="clock" title="Giấy ủy quyền đã hết hạn">
+            Ví sẽ không trả đơn này (quy tắc C1). Mở bước 2 và bấm “Xác nhận lại để gia hạn”, ví sẽ tìm và kiểm tra lại.
+          </Notice>
         )}
         {mandateDirty && verdict && !stale && (
           <Notice tone="amber" icon="edit" title="Kết quả này theo điều kiện cũ">
@@ -216,7 +225,7 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
           </div>
           {payBlockedReason && (
             <p className="mt-2.5 flex items-center gap-1.5 text-sm text-ink-2">
-              <Icon name={mandateDirty ? "edit" : checking || stale ? "clock" : "lock"} className="size-4 text-ink-3" />{payBlockedReason}
+              <Icon name={mandateDirty ? "edit" : mandateExpired || checking || stale ? "clock" : "lock"} className="size-4 text-ink-3" />{payBlockedReason}
             </p>
           )}
         </section>
