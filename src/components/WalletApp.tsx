@@ -11,7 +11,8 @@ import { OrderPanel } from "./OrderPanel";
 import { HistoryPanel } from "./HistoryPanel";
 import { Badge, Button, Drawer, Notice, Spinner, StepDot, StepSection, scrollToEl } from "./ui";
 import { Icon, ServiceIcon, servicesOfIcon } from "./icons";
-import { STEP_TITLES, flowView, reachable, type StepId } from "./flow";
+import { STEP_TITLES, flowView, reachable, remainingLabel, validity, type StepId } from "./flow";
+import { useNow } from "./useNow";
 import { conditionSummary } from "./conditions";
 
 const SESSION_KEY = "vi-uy-quyen:session";
@@ -228,6 +229,8 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
   // ------------------------------------------------------------ Trình bày
 
   const paid = !!order && !!state?.receipts.some((r) => r.orderId === order.id);
+  const now = useNow();
+  const mandateExpired = !!confirmed && now !== null && validity(confirmed.expiresAt, now).expired;
   const view = flowView({ hasDraft: !!draft, confirmed: !!confirmed, dirty: mandateDirty, hasResults: !!confirmed, hasOrder: !!order, paid });
   const toggle = (n: StepId) => setOpen((o) => ({ ...o, [n]: !o[n] }));
   const staleNote = confirmed && mandateDirty
@@ -384,7 +387,7 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
           {order && service && sessionId && (
             <StepSection step={4} title={STEP_TITLES[4]} state={view.states[4]} open={open[4]}>
               <OrderPanel key={order.id} sessionId={sessionId} initial={order} service={service} catalog={catalog}
-                onWalletChange={walletChange} mandateDirty={mandateDirty} />
+                onWalletChange={walletChange} mandateDirty={mandateDirty} mandateExpired={mandateExpired} />
               <div className="mt-5 flex flex-col-reverse gap-2.5 border-t border-stroke pt-4 sm:flex-row sm:justify-end">
                 <Button variant="secondary" icon="add" onClick={newTask}>Giao việc mới</Button>
                 {pendingNext && (
@@ -444,11 +447,15 @@ function Stepper({ view, onGo }: { view: ReturnType<typeof flowView>; onGo: (n: 
 
 function ConfirmedSummary({ confirmed, catalog }: { confirmed: Confirmed; catalog: Catalog }) {
   const items = conditionSummary(confirmed.conditions, catalog);
+  const now = useNow();
+  const v = now === null ? null : validity(confirmed.expiresAt, now);
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
-        <Badge tone="green" icon="checkCircle">Đã xác nhận · phiên bản {confirmed.version}</Badge>
-        <span className="text-ink-3">Hiệu lực đến {dateTime(confirmed.expiresAt)}</span>
+        {v?.expired
+          ? <Badge tone="red" icon="clock">Đã hết hạn lúc {dateTime(confirmed.expiresAt)} · mở để xác nhận lại</Badge>
+          : <Badge tone="green" icon="checkCircle">Đã xác nhận · phiên bản {confirmed.version}</Badge>}
+        {!v?.expired && <span className={v?.soon ? "font-medium text-warning" : "text-ink-3"}>Hiệu lực đến {dateTime(confirmed.expiresAt)}{v ? ` (${remainingLabel(v)})` : ""}</span>}
       </div>
       <ul className="flex flex-wrap gap-1.5" aria-label="Điều kiện đã xác nhận">
         {items.map((i) => (

@@ -50,3 +50,11 @@ export const Conditions = z.discriminatedUnion("service", [BusCond, MovieCond, E
 export type Conditions = z.infer<typeof Conditions>;
 export type Service = Conditions["service"];
 export const SERVICES = ["bus", "movie", "electricity", "water", "mobile_data"] as const satisfies readonly Service[];
+
+/** So hai bộ điều kiện theo giá trị, không phụ thuộc thứ tự khóa (bỏ qua khóa undefined). */
+export function sameConditions(a: unknown, b: unknown): boolean {
+  const norm = (v: unknown): unknown => Array.isArray(v) ? v.map(norm)
+    : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).filter((k) => (v as Record<string, unknown>)[k] !== undefined).sort()
+      .map((k) => [k, norm((v as Record<string, unknown>)[k])])) : v;
+  return JSON.stringify(norm(a)) === JSON.stringify(norm(b));
+}

@@ -2,7 +2,7 @@
 // Bảo đảm: không nhảy qua bước xác nhận, kết quả cũ không hiện như đã khớp điều kiện mới,
 // và điều kiện người dùng đã nêu luôn có trong bản tóm tắt kể cả khi ô sửa nằm trong phần thu gọn.
 import { describe, expect, it } from "vitest";
-import { flowView, reachable, type FlowInput } from "@/components/flow";
+import { flowView, reachable, remainingLabel, validity, type FlowInput } from "@/components/flow";
 import { OPTIONAL_KEYS, conditionSummary } from "@/components/conditions";
 import type { Conditions } from "@/components/types";
 
@@ -93,5 +93,23 @@ describe("bản tóm tắt điều kiện", () => {
       const shown = conditionSummary(stated[service], catalog).map((i) => i.key);
       for (const k of keys) expect(shown, `${service}.${k}`).toContain(k);
     }
+  });
+});
+
+describe("hạn hiệu lực giấy ủy quyền", () => {
+  const exp = new Date("2026-12-01T10:00:00Z");
+  const at = (min: number) => new Date(exp.getTime() - min * 60_000);
+  it("còn bao lâu, sắp hết dưới 10 phút, đã hết", () => {
+    expect(validity(exp, at(42))).toEqual({ expired: false, minutesLeft: 42, soon: false });
+    expect(validity(exp, at(10)).soon).toBe(true);
+    expect(validity(exp, at(0))).toMatchObject({ expired: true, minutesLeft: 0, soon: false });
+    expect(validity(exp, at(-5)).expired).toBe(true);
+  });
+  it("nhãn đếm ngược", () => {
+    expect(remainingLabel(validity(exp, at(42)))).toBe("còn 42 phút");
+    expect(remainingLabel(validity(exp, at(65)))).toBe("còn 1 giờ 5 phút");
+    expect(remainingLabel(validity(exp, at(60)))).toBe("còn 1 giờ");
+    expect(remainingLabel(validity(exp, at(0.5)))).toBe("còn dưới 1 phút");
+    expect(remainingLabel(validity(exp, at(-1)))).toBe("đã hết hạn");
   });
 });

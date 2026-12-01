@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { commonRules, decide, verify, sumLines, unapprovedFees, isVerifiedPayee, type Rule } from "@/core/verify";
 import { NOW, busConditions, mandate, order } from "./fixtures";
+import { sameConditions } from "@/core/mandate";
 
 const [C1, C2, C3, C4, C5] = commonRules;
 const ctx = (m = mandate(), o = order()) => ({ mandate: m, order: o, now: NOW });
@@ -73,5 +74,15 @@ describe("verify()", () => {
     expect(verify(ctx(), [clarify]).verdict).toBe("CLARIFY");
     expect(verify(ctx(), [clarify, block]).verdict).toBe("BLOCK");
     expect(decide([])).toBe("MATCH");
+  });
+});
+
+describe("xác nhận lại giấy ủy quyền", () => {
+  it("cùng điều kiện khác thứ tự khóa thì không tính là sửa (gia hạn giữ phiên bản)", () => {
+    const a = { service: "bus", budget: { op: "lte", amountVnd: 900_000 }, quantity: 2, zone: undefined };
+    const b = { quantity: 2, budget: { amountVnd: 900_000, op: "lte" }, service: "bus" };
+    expect(sameConditions(a, b)).toBe(true);
+    expect(sameConditions(a, { ...b, quantity: 3 })).toBe(false);
+    expect(sameConditions({ ids: ["a", "b"] }, { ids: ["b", "a"] })).toBe(false); // thứ tự trong mảng vẫn có nghĩa
   });
 });

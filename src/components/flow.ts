@@ -39,5 +39,22 @@ export function flowView(f: FlowInput): FlowView {
   return { current: 4, states, note };
 }
 
+/** Hạn hiệu lực của giấy ủy quyền đã xác nhận: còn bao nhiêu phút, sắp hết (dưới 10 phút) hay đã hết. */
+export type Validity = { expired: boolean; minutesLeft: number; soon: boolean };
+
+export function validity(expiresAt: string | Date, now: Date | number): Validity {
+  const ms = new Date(expiresAt).getTime() - new Date(now).getTime();
+  const minutesLeft = Math.max(0, Math.ceil(ms / 60_000));
+  return { expired: ms <= 0, minutesLeft, soon: ms > 0 && minutesLeft <= 10 };
+}
+
+/** "còn 42 phút", "còn 1 giờ 5 phút", "còn dưới 1 phút" */
+export function remainingLabel(v: Validity): string {
+  if (v.expired) return "đã hết hạn";
+  if (v.minutesLeft <= 1) return "còn dưới 1 phút";
+  const h = Math.floor(v.minutesLeft / 60), m = v.minutesLeft % 60;
+  return `còn ${h ? `${h} giờ${m ? ` ${m} phút` : ""}` : `${m} phút`}`;
+}
+
 /** Chỉ mở lại được bước đã tới (không nhảy qua bước xác nhận bắt buộc). */
 export const reachable = (s: StepState) => s !== "todo";
