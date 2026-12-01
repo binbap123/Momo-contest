@@ -518,3 +518,15 @@ describe("vé xe: người dùng tự chọn giường trên sơ đồ", () => {
     expect(taken).toMatchObject({ error: expect.stringMatching(/đã có người đặt/) });
   });
 });
+
+describe("vì sao phù hợp (đặc tả 7.3)", () => {
+  it("chuyến đề xuất kèm lý do: tuyến, giờ trong khung, giường đúng lời dặn, tổng trong ngân sách, chưa chạm mốc phải hỏi", () => {
+    const [o] = searchBus(sample, {}, NOW).options;
+    const by = Object.fromEntries(o.fits.map((f) => [f.key, f.detail]));
+    expect(by.route).toContain("TP.HCM → Đà Lạt");
+    expect(by.time).toBe("19:30, trong khung 18:00–23:59");
+    expect(by.seats).toBe("A04, A05: tầng dưới, cạnh nhau, còn trống");
+    expect(by.total).toBe("840.000đ ≤ ngân sách 900.000đ");
+    expect(by.escalate).toBe("19:30 trước mốc 21:00, không cần hỏi lại");
+  });
+});

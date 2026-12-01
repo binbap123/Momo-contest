@@ -6,7 +6,7 @@
 import { useId, useState, type KeyboardEvent } from "react";
 import type { Mismatch, SearchResult } from "./types";
 import { vnd } from "./format";
-import { Badge, Button, Notice } from "./ui";
+import { Badge, Button, FitList, Notice, type FitItem } from "./ui";
 import { Icon } from "./icons";
 import { carrierInfo } from "@/services/mobile/carriers";
 
@@ -14,6 +14,7 @@ type Pkg = {
   id: string; code: string; name: string; priceVnd: number; gb: number; allocation: "daily" | "total";
   duration: string; quota: string; network: "4g" | "5g"; region: "domestic" | "international"; autoRenew: boolean;
   group: string; groupLabel: string; hot: boolean; scope: string | null; perk: string | null; note: string | null; termsVersion: string;
+  fits?: FitItem[];
 };
 type Item = { pkg: Pkg; eligible: boolean; reasons: Mismatch[] };
 
@@ -214,6 +215,7 @@ function Detail({ item, chosen, canPick }: { item: Item; chosen: boolean; canPic
       </div>
       <div className="mt-1.5 text-ink-2">{p.quota} · {p.network.toUpperCase()} · {p.autoRenew ? "Tự gia hạn" : "Mua một lần"}{p.perk ? ` · ${p.perk}` : ""}</div>
       {p.note && <div className="mt-1.5 border-t border-stroke pt-1.5 text-ink-2">{p.note}</div>}
+      {item.eligible && p.fits && <FitList fits={p.fits} />}
       {!item.eligible && (
         <ul className="mt-2 space-y-1 border-t border-danger-stroke pt-2 text-danger">
           <li className="font-semibold">AI không chọn gói này vì không khớp giấy ủy quyền:</li>

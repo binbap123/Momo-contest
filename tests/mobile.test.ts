@@ -275,3 +275,13 @@ describe("gói data: dự phòng từ câu gốc khi Gemini bỏ sót", () => {
     expect(normalizeParsed({ ...base, data_text: "4G hoặc 5G đều được, 5GB 30 ngày tổng" }, { now: NOW }).conditions.network).toBe("any");
   });
 });
+
+describe("vì sao phù hợp (đặc tả 7.3)", () => {
+  it("gói đạt đủ điều kiện kèm lý do; gói bị loại không có", () => {
+    const r = searchDataPackage(dataConditions);
+    if (r.status !== "OK") throw new Error("không tìm được");
+    const fits = r.options[0].fits!;
+    expect(fits.map((f) => f.key)).toEqual(["carrier", "eligible", "quota", "days", "renew", "total"]);
+    expect(r.excluded.every((e) => e.option.fits === undefined)).toBe(true);
+  });
+});

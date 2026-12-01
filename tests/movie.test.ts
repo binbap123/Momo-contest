@@ -478,3 +478,12 @@ describe("suất đã bắt đầu chiếu", () => {
     expect(d.choices?.date?.[0].id).toBe("2026-11-25");
   });
 });
+
+describe("vì sao phù hợp (đặc tả 7.3)", () => {
+  it("suất đề xuất kèm lý do: phim, rạp, giờ, phiên bản phụ đề, ghế cạnh nhau, không combo, ngân sách", () => {
+    const [o] = searchMovie(sample, {}, NOW).options;
+    const keys = o.fits.map((f) => f.key);
+    expect(keys).toEqual(expect.arrayContaining(["movie", "cinema", "time", "language", "seats", "combo", "total"]));
+    expect(o.fits.find((f) => f.key === "language")?.detail).toBe("Phụ đề, đúng yêu cầu");
+  });
+});

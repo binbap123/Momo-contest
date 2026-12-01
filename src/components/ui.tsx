@@ -257,6 +257,27 @@ export function Drawer({ open, onClose, title, icon, description, children, desk
   );
 }
 
+export type FitItem = { key: string; label: string; detail: string; problem?: boolean };
+
+/** "Vì sao phù hợp" (đặc tả 7.3): mỗi điều kiện đã dặn mà lựa chọn đạt, kèm giá trị thực tế. Do máy chủ sinh khi tìm. */
+export function FitList({ fits, note }: { fits: FitItem[]; note?: ReactNode }) {
+  if (!fits.length) return null;
+  return (
+    <div className="mt-3 rounded-ctl-lg border border-success-stroke bg-success-bg/60 px-3.5 py-2.5 text-sm">
+      <div className="mb-1.5 flex items-center gap-1.5 font-semibold text-success"><Icon name="shield" className="size-4" />Vì sao phù hợp</div>
+      <ul className="space-y-1">
+        {fits.map((f, i) => (
+          <li key={`${f.key}-${i}`} className="flex gap-2">
+            <Icon name={f.problem ? "warning" : "check"} className={`mt-0.5 size-4 ${f.problem ? "text-warning" : "text-success"}`} />
+            <span className="min-w-0"><span className="text-ink-3">{f.label}:</span> <span className="text-ink">{f.detail}</span></span>
+          </li>
+        ))}
+      </ul>
+      {note && <div className="mt-1.5 text-xs text-ink-3">{note}</div>}
+    </div>
+  );
+}
+
 /** Tiêu đề mục nhỏ trong thẻ. */
 export function SectionTitle({ children, icon, aside }: { children: ReactNode; icon?: IconName; aside?: ReactNode }) {
   return (
