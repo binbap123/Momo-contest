@@ -237,8 +237,9 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
     ? `Bạn vừa sửa giấy ủy quyền. Kết quả bên dưới theo phiên bản ${confirmed.version} đã xác nhận trước đó; hãy xác nhận lại để ví tìm theo điều kiện mới.`
     : null;
   const showOf = (id: string | null) => (id ? id.split(":")[0] : null);
-  const selectedOpt = search?.options.find((o) => (service === "movie" ? showOf(selected) === String(o.data.showId) : o.id === selected));
-  const movieSeats = service === "movie" && selected?.includes(":") ? selected.split(":")[1].split("+").join(", ") : "";
+  const selectedOpt = search?.options.find((o) => (service === "movie" ? showOf(selected) === String(o.data.showId)
+    : service === "bus" ? showOf(selected) === String(o.data.tripId) : o.id === selected));
+  const movieSeats = (service === "movie" || service === "bus") && selected?.includes(":") ? selected.split(":")[1].split("+").join(", ") : "";
   const receipts = state?.receipts.length ?? 0;
   const blocks = state?.blocks.length ?? 0;
   const closeHistory = useCallback(() => setHistoryOpen(false), []);
@@ -364,7 +365,8 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
               aside={search && !order && <Button size="sm" variant="subtle" icon="refresh" busy={searching} onClick={() => runSearch(confirmed.mandateId)}>Tìm lại</Button>}
               summary={selectedOpt && (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span className="font-medium text-ink">{selectedOpt.label}{movieSeats ? ` · ghế ${movieSeats}` : ""}</span>
+                  <span className="font-medium text-ink">{service === "bus" ? selectedOpt.label.split(" · ").slice(0, -2).join(" · ") : selectedOpt.label}
+                    {movieSeats ? ` · ${service === "bus" ? "giường" : "ghế"} ${movieSeats}` : ""}</span>
                   {order && <span className="money text-ink-2">Đơn cuối {vnd(order.totalVnd)}</span>}
                 </div>
               )}>
