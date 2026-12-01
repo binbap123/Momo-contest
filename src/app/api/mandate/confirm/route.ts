@@ -6,8 +6,9 @@ import { mandates } from "@/db/schema";
 import { Conditions } from "@/core/mandate";
 import { jsonError, readBody } from "@/core/http";
 
-/** Thời gian hiệu lực của giấy ủy quyền sau khi xác nhận. TODO: chốt con số với nhóm. */
-export const MANDATE_TTL_MINUTES = 30;
+/** Thời gian hiệu lực của giấy ủy quyền sau khi xác nhận (đặc tả không quy định con số). 60 phút: đủ cho một lượt
+ * tìm, chọn, xem đơn và duyệt, kể cả khi quay video demo; hết hạn thì C1 chặn và người dùng xác nhận lại. */
+export const MANDATE_TTL_MINUTES = 60;
 
 const Body = z.object({ sessionId: z.uuid(), mandateId: z.uuid(), conditions: Conditions });
 

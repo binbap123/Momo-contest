@@ -47,12 +47,19 @@ export function sumLines(lines: OrderLine[]): number {
   return lines.reduce((s, l) => s + l.amountVnd, 0);
 }
 
+/** Giờ Việt Nam dễ đọc cho lý do chặn: "16:52 ngày 01/12/2026". */
+export function vnTime(d: Date): string {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit",
+    day: "2-digit", month: "2-digit", year: "numeric", hourCycle: "h23" }).formatToParts(d).map((x) => [x.type, x.value]));
+  return `${p.hour}:${p.minute} ngày ${p.day}/${p.month}/${p.year}`;
+}
+
 export const commonRules: Rule[] = [
   // C1: ủy quyền còn hiệu lực
   ({ mandate, now }) => {
     const expired = mandate.expiresAt !== null && mandate.expiresAt < now;
     if (mandate.status === "confirmed" && !expired) return null;
-    const actual = expired ? `hết hạn lúc ${mandate.expiresAt!.toISOString()}` : mandate.status;
+    const actual = expired ? `hết hạn lúc ${vnTime(mandate.expiresAt!)}` : mandate.status;
     return { rule: "C1", level: "BLOCK", field: "mandate", expected: "ủy quyền còn hiệu lực", actual,
       reason: expired ? "Giấy ủy quyền đã hết hạn." : `Giấy ủy quyền đang ở trạng thái "${mandate.status}", không dùng để trả tiền được.` };
   },

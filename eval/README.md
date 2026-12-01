@@ -46,4 +46,16 @@ tập `test` thêm câu diễn đạt mới cùng loại. Sau khi sửa (3 lư�
 
 Phần B: vé xe 14/14 và vé phim 14/14 ca gian lận bị chặn, **bỏ lọt 0**, **chặn nhầm 0** trên 11 ca hợp lệ.
 
+### Chạy lại 01/12/2026 sau khi đổi lời dặn (PR #17: địa điểm điện/nước, lệnh nhiều dịch vụ)
+
+3 lượt, cùng model. Không tụt câu nào; ca vé phim hỏi thừa "format" không còn. Chi tiết: `eval/results/parse-2026-12-01.md`,
+`eval/results/verify-2026-12-01.md`.
+
+| Dịch vụ | Câu test | Trích đúng trường | Hỏi lại đúng | Câu đủ mà hỏi thừa |
+|---|---:|---:|---:|---:|
+| Vé xe | 23 | 100% (198/198) | 100% (24/24) | 0 |
+| Vé phim | 17 | 100% (144/144) | 100% (18/18) | 0 |
+
+Phần B: vé xe 14/14 và vé phim 14/14 ca gian lận bị chặn, **bỏ lọt 0**, **chặn nhầm 0** trên 11 ca hợp lệ.
+
 `eval/debug-raw.ts`: in JSON thô Gemini trả cho vài câu, dùng khi phân tích lỗi (`pnpm tsx --env-file=.env.local eval/debug-raw.ts "câu"`).
