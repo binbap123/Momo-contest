@@ -13,7 +13,7 @@ describe("C1 ủy quyền còn hiệu lực", () => {
   it("chặn khi hết hạn", () => {
     const v = C1(ctx(mandate({ expiresAt: new Date("2026-11-25T05:00:00Z") })));
     expect(v).toMatchObject({ rule: "C1", level: "BLOCK" });
-    expect(v?.actual).toContain("hết hạn");
+    expect(v?.actual).toBe("hết hạn lúc 12:00 ngày 25/11/2026"); // 05:00 UTC = 12:00 giờ Việt Nam, không in ISO
   });
 });
 
