@@ -1,7 +1,7 @@
 // Chuẩn hoá: LLM chỉ trả văn bản thô, code đổi ra giá trị (ngày theo giờ Việt Nam, tiền VND nguyên, khung giờ...).
 import type { Service } from "./mandate";
 import { findContactByAlias, subscribersOf, findCarrier, maskMsisdn } from "@/services/mobile/data";
-import { places, resolvePlace } from "@/services/utility/data";
+import { places, resolvePlace, type Place } from "@/services/utility/data";
 import { accentDateWords, deaccent } from "./text";
 import { cities, meansAnyOperator, operators, resolveCity, resolveOperators } from "@/services/bus/data";
 import { cinemas, findCinemaInText, findMovieInText, meansAnyCinema, movies, resolveCinema, resolveMovie } from "@/services/movie/data";
@@ -312,6 +312,13 @@ export function findPlaceInText(text: string | null | undefined): ReturnType<typ
   return rivals.length === 0 ? { kind: "one", place: scored[0].p } : { kind: "many", places: [scored[0].p, ...rivals.map((x) => x.p)] };
 }
 
+/** Danh bạ chỉ có đúng một địa điểm có mã khách cho dịch vụ này -> địa điểm đó (người dùng chỉ lưu một nhà), ngược lại null.
+ * Lấy từ danh bạ chứ không để AI suy ra; vẫn tô vàng "AI tự hiểu" để người dùng kiểm tra trước khi xác nhận. */
+export function solePlaceFor(service: "electricity" | "water", list: Pick<Place, "id" | "accounts">[] = places) {
+  const xs = list.filter((p) => p.accounts[service]);
+  return xs.length === 1 ? xs[0] : null;
+}
+
 /** Gộp đầu ra thô của LLM thành điều kiện ứng viên. Zod kiểm tra lại ở route.
  * Bí danh (địa điểm, liên hệ, phim, rạp, thành phố) tra trong danh mục của từng dịch vụ qua services/*. */
 const ADJACENT = /canh nhau|lien nhau|ke nhau|sat nhau|ngoi chung|gan nhau/;
@@ -465,7 +472,10 @@ export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date; text?: string 
       let match = resolvePlace(raw.place_alias);
       if (match.kind === "none") match = resolvePlace(raw.contact_alias);
       if (match.kind === "none") match = findPlaceInText(ctx.text);
+      // Câu không nhắc địa điểm mà danh bạ chỉ có một nơi cho dịch vụ này: điền nơi đó, đánh dấu để kiểm tra lại.
+      const sole = match.kind === "none" ? solePlaceFor(service) : null;
       if (match.kind === "one") c.placeId = match.place.id;
+      else if (sole) { c.placeId = sole.id; assumptions.push("placeId"); }
       else {
         missing.push("placeId");
         choices.placeId = (match.kind === "many" ? match.places : places).map((p) => ({ id: p.id, label: `${p.name} · ${p.address}` }));

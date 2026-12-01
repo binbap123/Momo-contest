@@ -1,7 +1,7 @@
 // Điện/nước: quy tắc thuần và tra bí danh địa điểm (không cần database).
 import { describe, expect, it } from "vitest";
 import { verify } from "@/core/verify";
-import { normalizeParsed } from "@/core/normalize";
+import { normalizeParsed, solePlaceFor } from "@/core/normalize";
 import type { Conditions } from "@/core/mandate";
 import { resolvePlace, maskCode, dueDateOf } from "@/services/utility/data";
 import { preselect } from "@/services/utility/lookup";
@@ -174,6 +174,20 @@ describe("chuẩn hoá lệnh điện/nước", () => {
     expect(d.missing).toContain("placeId");
     expect(d.conditions.period).toBe("2026-10");
     expect(d.choices?.placeId.map((c) => c.id)).toEqual(["place_nha_me", "place_can_ho"]);
+    expect(d.assumptions).not.toContain("placeId");
+  });
+
+  it("danh bạ chỉ có một nơi cho dịch vụ đó thì dùng luôn nơi đó (vẫn tô vàng để kiểm tra), nhiều nơi thì hỏi", () => {
+    const acc = { providerId: "p", customerCode: "c" };
+    const one = { id: "p1", accounts: { electricity: acc, water: acc } };
+    const two = { id: "p2", accounts: { electricity: acc, water: acc } };
+    const noWater = { id: "p3", accounts: { electricity: acc } as never };
+    expect(solePlaceFor("electricity", [one])?.id).toBe("p1");
+    expect(solePlaceFor("electricity", [one, two])).toBeNull();
+    expect(solePlaceFor("water", [one, noWater])?.id).toBe("p1"); // chỉ đếm nơi có mã khách cho dịch vụ đó
+    expect(solePlaceFor("electricity", [])).toBeNull();
+    // Dữ liệu mẫu có hai địa điểm nên "tiền điện tháng này" vẫn phải hỏi
+    expect(solePlaceFor("electricity")).toBeNull();
   });
 });
 

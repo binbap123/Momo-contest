@@ -50,5 +50,5 @@ export async function POST(req: Request) {
   return Response.json({ mandateId: row.id, conditions: check.success ? check.data : draft.conditions,
     missing, assumptions: draft.assumptions, choices: draft.choices ?? {}, rawText: text,
     ...(draft.followUp ? { followUp: draft.followUp } : {}),
-    ...(bills.notice ? { billNotice: { message: bills.notice, nothingToPay: !!bills.nothingToPay } } : {}) });
+    ...(bills.notice ? { billNotice: { message: bills.notice, nothingToPay: !!bills.nothingToPay, ...(bills.suggest ? { suggest: bills.suggest } : {}) } } : {}) });
 }

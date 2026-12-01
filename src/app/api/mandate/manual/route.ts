@@ -21,14 +21,14 @@ export async function POST(req: Request) {
   if (service === "mobile_data") Object.assign(conditions, { autoRenew: false, scope: null });
   if (service === "bus") conditions.operatorIds = null;
   const assumptions: string[] = [];
-  let billNotice: { message: string; nothingToPay: boolean } | undefined;
+  let billNotice: { message: string; nothingToPay: boolean; suggest?: string } | undefined;
   try {
     if ((service === "electricity" || service === "water") && prefill) {
       if (prefill.placeId && placeById(prefill.placeId)) conditions.placeId = prefill.placeId;
       conditions.period = prefill.period ?? null;
       const bills = await db.transaction((tx) => preselectForDraft(tx, sessionId, conditions));
       if (bills.picked.length) { conditions.billCodes = bills.picked; assumptions.push("billCodes"); }
-      if (bills.notice) billNotice = { message: bills.notice, nothingToPay: !!bills.nothingToPay };
+      if (bills.notice) billNotice = { message: bills.notice, nothingToPay: !!bills.nothingToPay, ...(bills.suggest ? { suggest: bills.suggest } : {}) };
     }
     const check = Conditions.safeParse(conditions);
     const missing = check.success ? [] : [...new Set(check.error.issues.map((i) => i.path.join(".")))];
