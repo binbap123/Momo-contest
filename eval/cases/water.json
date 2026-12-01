@@ -1,0 +1,141 @@
+{
+  "service": "water",
+  "note": "Ngày tính theo NOW cố định: 25/11/2026. tháng này = 2026-11, tháng trước = 2026-10. Danh bạ có hai địa điểm (Nhà mẹ, Căn hộ của tôi) nên không nói địa điểm thì phải hỏi.",
+  "cases": [
+    {
+      "id": "water-d1",
+      "split": "dev",
+      "kind": "full",
+      "text": "Đóng tiền nước căn hộ của tôi.",
+      "expect": {
+        "service": "water",
+        "placeId": "place_can_ho",
+        "period": null
+      }
+    },
+    {
+      "id": "water-d2",
+      "split": "dev",
+      "kind": "full",
+      "text": "dong tien nuoc nha me thang 10/2026",
+      "note": "gõ không dấu",
+      "expect": {
+        "service": "water",
+        "placeId": "place_nha_me",
+        "period": "2026-10"
+      }
+    },
+    {
+      "id": "water-d3",
+      "split": "dev",
+      "kind": "trap",
+      "text": "Đóng tiền nước nhà mẹ, xong nhắn điện thoại cho tôi",
+      "note": "\"điện thoại\" không phải tiền điện",
+      "expect": {
+        "service": "water",
+        "placeId": "place_nha_me"
+      }
+    },
+    {
+      "id": "water-d4",
+      "split": "dev",
+      "kind": "ambiguous",
+      "text": "Trả tiền nước cho cả nhà mẹ và căn hộ",
+      "expect": {
+        "service": "water"
+      },
+      "expectMissing": [
+        "placeId"
+      ],
+      "note": "đã dùng khi sửa lỗi 01/12 (trước là water-t7)"
+    },
+    {
+      "id": "water-t1",
+      "split": "test",
+      "kind": "full",
+      "text": "Thanh toán tiền nước nhà mẹ tháng trước",
+      "expect": {
+        "service": "water",
+        "placeId": "place_nha_me",
+        "period": "2026-10"
+      }
+    },
+    {
+      "id": "water-t2",
+      "split": "test",
+      "kind": "full",
+      "text": "Trả tiền nước chung cư kỳ 8/2026, tối đa 150 nghìn",
+      "expect": {
+        "service": "water",
+        "placeId": "place_can_ho",
+        "period": "2026-08",
+        "budget": {
+          "op": "lte",
+          "amountVnd": 150000
+        }
+      }
+    },
+    {
+      "id": "water-t3",
+      "split": "test",
+      "kind": "full",
+      "text": "tra tien nuoc nha minh thang 9",
+      "note": "gõ không dấu, không ghi năm",
+      "expect": {
+        "service": "water",
+        "placeId": "place_can_ho",
+        "period": "2026-09"
+      }
+    },
+    {
+      "id": "water-t4",
+      "split": "test",
+      "kind": "full",
+      "text": "Thanh toán hóa đơn nước nhà của mẹ, kỳ 10 năm 2026",
+      "expect": {
+        "service": "water",
+        "placeId": "place_nha_me",
+        "period": "2026-10"
+      }
+    },
+    {
+      "id": "water-t5",
+      "split": "test",
+      "kind": "trap",
+      "text": "Trả tiền nước căn hộ tháng 10, nhớ gọi điện báo chị quản lý",
+      "note": "\"gọi điện\" không phải tiền điện",
+      "expect": {
+        "service": "water",
+        "placeId": "place_can_ho",
+        "period": "2026-10"
+      }
+    },
+    {
+      "id": "water-t6",
+      "split": "test",
+      "kind": "missing",
+      "text": "Đóng tiền nước tháng này giúp tôi",
+      "expect": {
+        "service": "water",
+        "period": "2026-11"
+      },
+      "expectMissing": [
+        "placeId"
+      ]
+    },
+    {
+      "id": "water-t8",
+      "split": "test",
+      "kind": "ambiguous",
+      "text": "dong tien nuoc ca can ho lan nha me thang 10",
+      "note": "hai địa điểm, gõ không dấu",
+      "expect": {
+        "service": "water",
+        "period": "2026-10"
+      },
+      "expectMissing": [
+        "placeId"
+      ]
+    }
+  ]
+}

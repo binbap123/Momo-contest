@@ -1,6 +1,7 @@
 // Chuẩn hoá: LLM chỉ trả văn bản thô, code đổi ra giá trị (ngày theo giờ Việt Nam, tiền VND nguyên, khung giờ...).
 import type { Service } from "./mandate";
-import { findContactByAlias, subscribersOf, findCarrier, maskMsisdn } from "@/services/mobile/data";
+import { contacts, findContactByAlias, subscribersOf, findCarrier, maskMsisdn } from "@/services/mobile/data";
+import { findMsisdnIn } from "@/services/mobile/carriers";
 import { places, resolvePlace, type Place } from "@/services/utility/data";
 import { accentDateWords, deaccent } from "./text";
 import { cities, meansAnyOperator, operators, resolveCity, resolveOperators } from "@/services/bus/data";
@@ -247,11 +248,11 @@ export function parseDataNeed(text: string | null | undefined): {
   gb: number | null; days: number | null; allocation: "daily" | "total" | null;
 } {
   if (!text) return { gb: null, days: null, allocation: null };
-  const s = text.normalize("NFC").toLowerCase();
+  const s = deaccent(text); // đọc cả câu gõ không dấu: "2gb moi ngay trong 7 ngay"
   const gbm = s.match(/(\d+(?:[.,]\d+)?)\s*gb/);
-  const dm = s.match(/(\d+)\s*ngày/) ?? (/(1|một)\s*tuần|cả tuần/.test(s) ? ["", "7"] : null);
-  const allocation = /mỗi ngày|\/\s*ngày|một ngày|hằng ngày|hàng ngày/.test(s) ? "daily"
-    : /tổng|cả kỳ|toàn kỳ|cho cả|dùng chung/.test(s) ? "total" : null;
+  const dm = s.match(/(\d+)\s*ngay/) ?? (/(1|mot)\s*tuan|ca tuan/.test(s) ? ["", "7"] : null);
+  const allocation = /moi ngay|\/\s*ngay|mot ngay|hang ngay/.test(s) ? "daily"
+    : /tong|ca ky|toan ky|cho ca|dung chung/.test(s) ? "total" : null;
   return { gb: gbm ? Number(gbm[1].replace(",", ".")) : null, days: dm ? Number(dm[1]) : null, allocation };
 }
 
@@ -310,6 +311,20 @@ export function findPlaceInText(text: string | null | undefined): ReturnType<typ
   const top = deaccent(scored[0].alias);
   const rivals = scored.slice(1).filter((x) => !top.includes(deaccent(x.alias)));
   return rivals.length === 0 ? { kind: "one", place: scored[0].p } : { kind: "many", places: [scored[0].p, ...rivals.map((x) => x.p)] };
+}
+
+/**
+ * Người nhận data nói trong câu gốc (dự phòng khi Gemini để trống contact_alias): cụm "cho [số] [của] <bí danh>" ("cho số tôi",
+ * "cho mình", "cho bo") hoặc số điện thoại đọc thẳng. Chỉ nhận bí danh đứng sau "cho" để "giúp tôi" không bị hiểu là mua cho tôi.
+ */
+export function findContactInText(text: string | null | undefined) {
+  if (!text) return undefined;
+  const s = deaccent(text);
+  const aliases = contacts.flatMap((c) => c.aliases.map((a) => ({ c, a: deaccent(a) }))).sort((x, y) => y.a.length - x.a.length);
+  const hit = aliases.find(({ a }) => new RegExp(`(?:^|\\s)cho\\s+(?:so\\s+)?(?:cua\\s+)?${a}(?![\\p{L}\\d])`, "u").test(s));
+  if (hit) return hit.c;
+  const msisdn = findMsisdnIn(text);
+  return msisdn ? findContactByAlias(msisdn) : undefined;
 }
 
 /** Danh bạ chỉ có đúng một địa điểm có mã khách cho dịch vụ này -> địa điểm đó (người dùng chỉ lưu một nhà), ngược lại null.
@@ -472,6 +487,11 @@ export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date; text?: string 
       let match = resolvePlace(raw.place_alias);
       if (match.kind === "none") match = resolvePlace(raw.contact_alias);
       if (match.kind === "none") match = findPlaceInText(ctx.text);
+      // Câu nhắc hai nơi ("nhà mẹ với căn hộ") mà Gemini chỉ lấy một: mỗi giấy ủy quyền một địa điểm, nên hỏi lại.
+      else if (match.kind === "one") {
+        const inText = findPlaceInText(ctx.text);
+        if (inText.kind === "many") match = inText;
+      }
       // Câu không nhắc địa điểm mà danh bạ chỉ có một nơi cho dịch vụ này: điền nơi đó, đánh dấu để kiểm tra lại.
       const sole = match.kind === "none" ? solePlaceFor(service) : null;
       if (match.kind === "one") c.placeId = match.place.id;
@@ -486,7 +506,7 @@ export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date; text?: string 
     }
     case "mobile_data": {
       // Tra bí danh trong danh bạ thuê bao của phiên; không để LLM suy ra số. Hai số cùng bí danh -> hỏi chọn (ca DATA-05).
-      const contact = raw.contact_alias ? findContactByAlias(raw.contact_alias) : undefined;
+      const contact = (raw.contact_alias ? findContactByAlias(raw.contact_alias) : undefined) ?? findContactInText(ctx.text);
       if (!contact) missing.push("contactId");
       else {
         c.contactId = contact.id;
@@ -498,12 +518,19 @@ export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date; text?: string 
             label: `${contact.name}: ${findCarrier(s.carrierId)?.name ?? s.carrierId}, số ${maskMsisdn(s.msisdn)}` }));
         }
       }
-      const need = parseDataNeed(raw.data_text);
+      // Gemini có lúc chỉ chép một phần vào data_text ("5GB") và để "30 ngày, tổng cả kỳ" ngoài: đọc thêm câu gốc cho phần còn thiếu.
+      const own = parseDataNeed(raw.data_text), whole = parseDataNeed(ctx.text);
+      const need = { gb: own.gb ?? whole.gb, days: own.days ?? whole.days, allocation: own.allocation ?? whole.allocation };
       if (need.gb !== null) c.gb = need.gb; else missing.push("gb");
       if (need.days !== null) c.days = need.days; else missing.push("days");
       if (need.allocation) c.allocation = need.allocation; else missing.push("allocation"); // "2 GB mỗi ngày hay cả kỳ?"
-      const net = (raw.data_text ?? "").toLowerCase();
-      c.network = /5g/.test(net) ? "5g" : /4g/.test(net) ? "4g" : "any";
+      // Loại mạng: ô data trước, không có thì câu gốc ("gói 4G"). Nói cả 4G lẫn 5G thì mạng nào cũng được.
+      const netOf = (x: string | null | undefined) => {
+        // "4G"/"5G" đứng riêng thành từ; "5GB" là dung lượng, không phải mạng 5G.
+        const t = (x ?? "").toLowerCase(), g4 = /(?<![\p{L}\d.,])4g(?![\p{L}\d])/u.test(t), g5 = /(?<![\p{L}\d.,])5g(?![\p{L}\d])/u.test(t);
+        return g4 && g5 ? "any" : g5 ? "5g" : g4 ? "4g" : null;
+      };
+      c.network = netOf(raw.data_text) ?? netOf(ctx.text) ?? "any";
       const renew = (raw.renew_text ?? "").toLowerCase();
       if (/không gia hạn|dừng|một lần|1 lần/.test(renew) || !renew) {
         c.autoRenew = false;

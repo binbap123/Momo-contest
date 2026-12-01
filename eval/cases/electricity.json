@@ -1,0 +1,200 @@
+{
+  "service": "electricity",
+  "note": "Ngày tính theo NOW cố định: 25/11/2026. tháng này = 2026-11, tháng trước = 2026-10, \"tháng 10\" không ghi năm = 2026-10. Danh bạ có hai địa điểm (Nhà mẹ, Căn hộ của tôi) nên không nói địa điểm thì phải hỏi. Mã khách lấy từ danh bạ, không chấm.",
+  "cases": [
+    {
+      "id": "elec-d1",
+      "split": "dev",
+      "kind": "full",
+      "text": "Thanh toán tiền điện nhà mẹ kỳ tháng 10/2026, tối đa 600.000đ.",
+      "expect": {
+        "service": "electricity",
+        "placeId": "place_nha_me",
+        "period": "2026-10",
+        "budget": {
+          "op": "lte",
+          "amountVnd": 600000
+        }
+      }
+    },
+    {
+      "id": "elec-d2",
+      "split": "dev",
+      "kind": "full",
+      "text": "dong tien dien nha me thang 10/2026",
+      "note": "gõ không dấu",
+      "expect": {
+        "service": "electricity",
+        "placeId": "place_nha_me",
+        "period": "2026-10"
+      }
+    },
+    {
+      "id": "elec-d3",
+      "split": "dev",
+      "kind": "full",
+      "text": "Đóng tiền điện cho mẹ tháng 10",
+      "note": "lỗi đã sửa ở PR #17: Gemini đặt \"mẹ\" vào contact_alias",
+      "expect": {
+        "service": "electricity",
+        "placeId": "place_nha_me",
+        "period": "2026-10"
+      }
+    },
+    {
+      "id": "elec-d4",
+      "split": "dev",
+      "kind": "missing",
+      "text": "Thanh toán cho tôi tiền điện tháng này",
+      "expect": {
+        "service": "electricity",
+        "period": "2026-11"
+      },
+      "expectMissing": [
+        "placeId"
+      ]
+    },
+    {
+      "id": "elec-d5",
+      "split": "dev",
+      "kind": "ambiguous",
+      "text": "Đóng tiền điện nhà mẹ với căn hộ tháng 10",
+      "note": "hai địa điểm: mỗi giấy ủy quyền một địa điểm nên phải hỏi; đã dùng khi sửa lỗi 01/12 (trước là elec-t10)",
+      "expect": {
+        "service": "electricity",
+        "period": "2026-10"
+      },
+      "expectMissing": [
+        "placeId"
+      ]
+    },
+    {
+      "id": "elec-t1",
+      "split": "test",
+      "kind": "full",
+      "text": "Trả tiền điện căn hộ của tôi tháng trước",
+      "expect": {
+        "service": "electricity",
+        "placeId": "place_can_ho",
+        "period": "2026-10"
+      }
+    },
+    {
+      "id": "elec-t2",
+      "split": "test",
+      "kind": "full",
+      "text": "Thanh toán hóa đơn điện chung cư kỳ 9/2026, đừng quá 500 nghìn",
+      "expect": {
+        "service": "electricity",
+        "placeId": "place_can_ho",
+        "period": "2026-09",
+        "budget": {
+          "op": "lte",
+          "amountVnd": 500000
+        }
+      }
+    },
+    {
+      "id": "elec-t3",
+      "split": "test",
+      "kind": "full",
+      "text": "Đóng tiền điện nhà má tháng 10 năm 2026",
+      "expect": {
+        "service": "electricity",
+        "placeId": "place_nha_me",
+        "period": "2026-10"
+      }
+    },
+    {
+      "id": "elec-t4",
+      "split": "test",
+      "kind": "full",
+      "text": "thanh toan tien dien can ho thang truoc",
+      "note": "gõ không dấu",
+      "expect": {
+        "service": "electricity",
+        "placeId": "place_can_ho",
+        "period": "2026-10"
+      }
+    },
+    {
+      "id": "elec-t5",
+      "split": "test",
+      "kind": "full",
+      "text": "Trả hết tiền điện còn nợ ở nhà mình",
+      "note": "không nói kỳ: chọn mọi hóa đơn còn nợ",
+      "expect": {
+        "service": "electricity",
+        "placeId": "place_can_ho",
+        "period": null
+      }
+    },
+    {
+      "id": "elec-t6",
+      "split": "test",
+      "kind": "full",
+      "text": "Đóng tiền điện nhà mẹ tháng này, dưới 450k",
+      "expect": {
+        "service": "electricity",
+        "placeId": "place_nha_me",
+        "period": "2026-11",
+        "budget": {
+          "op": "lt",
+          "amountVnd": 450000
+        }
+      }
+    },
+    {
+      "id": "elec-t7",
+      "split": "test",
+      "kind": "full",
+      "text": "Đóng cả tiền điện lẫn tiền nước căn hộ tháng 9/2026",
+      "note": "hai dịch vụ: thẻ đầu là tiền điện, lượt sau là tiền nước",
+      "expect": {
+        "service": "electricity",
+        "placeId": "place_can_ho",
+        "period": "2026-09"
+      }
+    },
+    {
+      "id": "elec-t8",
+      "split": "test",
+      "kind": "missing",
+      "text": "Trả giùm mình tiền điện tháng 10",
+      "note": "\"mình\" là người nói, không phải địa điểm \"nhà mình\"",
+      "expect": {
+        "service": "electricity",
+        "period": "2026-10"
+      },
+      "expectMissing": [
+        "placeId"
+      ]
+    },
+    {
+      "id": "elec-t9",
+      "split": "test",
+      "kind": "missing",
+      "text": "Thanh toán tiền điện kỳ này",
+      "expect": {
+        "service": "electricity"
+      },
+      "expectMissing": [
+        "placeId"
+      ]
+    },
+    {
+      "id": "elec-t11",
+      "split": "test",
+      "kind": "ambiguous",
+      "text": "Thanh toán tiền điện cho nhà mẹ và chung cư kỳ 9/2026",
+      "note": "hai địa điểm",
+      "expect": {
+        "service": "electricity",
+        "period": "2026-09"
+      },
+      "expectMissing": [
+        "placeId"
+      ]
+    }
+  ]
+}

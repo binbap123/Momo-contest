@@ -3,7 +3,8 @@
 //
 // Chạy:  pnpm eval:parse                      (mọi dịch vụ có trong eval/cases, 1 lượt)
 //        pnpm eval:parse -- --runs=3          (chạy 3 lượt, báo trung bình; Gemini mỗi lần có thể trả lời hơi khác)
-//        pnpm eval:parse -- --service=bus     (một dịch vụ)    --split=test (chỉ tập kiểm tra)
+//        pnpm eval:parse -- --service=bus     (một hoặc vài dịch vụ: --service=electricity,water)    --split=test (chỉ tập kiểm tra)
+//        Chạy một phần thì báo cáo mang tên các dịch vụ (parse-<ngày>-<dịch vụ>.md) để không ghi đè báo cáo đủ bộ.
 // Cần GEMINI_API_KEY và GEMINI_MODEL trong .env.local. Mỗi câu tốn 1 lượt gọi Gemini.
 import { readdirSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -153,7 +154,7 @@ function report(all: { service: string; runs: CaseResult[][] }[], model: string,
 async function main() {
   const arg = (name: string) => process.argv.find((a) => a.startsWith(`--${name}=`))?.split("=")[1];
   const runs = Number(arg("runs") ?? 1);
-  const onlyService = arg("service");
+  const onlyServices = arg("service")?.split(",");
   const onlySplit = arg("split");
   const delayMs = Number(arg("delay") ?? 5000); // gói miễn phí: 15 lượt/phút/model -> giãn 5 giây mỗi câu
   const dir = join(process.cwd(), "eval", "cases");
@@ -162,7 +163,7 @@ async function main() {
 
   for (const f of files) {
     const data = JSON.parse(readFileSync(join(dir, f), "utf-8")) as CaseFile;
-    if (onlyService && data.service !== onlyService) continue;
+    if (onlyServices && !onlyServices.includes(data.service)) continue;
     const cases = data.cases.filter((c) => !onlySplit || c.split === onlySplit);
     const perRun: CaseResult[][] = [];
     for (let i = 0; i < runs; i++) {
@@ -182,7 +183,7 @@ async function main() {
   const md = report(all, process.env.GEMINI_MODEL ?? "?", runs);
   const out = join(process.cwd(), "eval", "results");
   mkdirSync(out, { recursive: true });
-  const file = join(out, `parse-${new Date().toISOString().slice(0, 10)}.md`);
+  const file = join(out, `parse-${new Date().toISOString().slice(0, 10)}${onlyServices ? `-${onlyServices.join("-")}` : ""}.md`);
   writeFileSync(file, md, "utf-8");
   console.log("\n" + md.split("\n## ")[0]);
   console.log(`Đã ghi báo cáo: ${file}`);

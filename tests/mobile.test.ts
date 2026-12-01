@@ -1,5 +1,6 @@
 // Gói data 4G/5G: các ca nghiệm thu DATA-01 đến DATA-06 (phần không cần database).
 import { describe, expect, it } from "vitest";
+import { findContactInText } from "@/core/normalize";
 import type { Conditions } from "@/core/mandate";
 import type { OrderRow } from "@/db/schema";
 import { verify } from "@/core/verify";
@@ -246,5 +247,31 @@ describe("nhà mạng theo đầu số, gói theo giờ, số nhập tay", () =>
     const r = searchDataPackage({ ...dataConditions, contactId: "tel:0912345678", subscriberId: "tel:0912345678" });
     expect(r.status === "OK" && r.recommendedId).toBe("VNP_DT90");
     expect(findSubscriber("tel:0991234567")).toBeUndefined();
+  });
+});
+
+// Lỗi bộ đánh giá tìm ra 01/12: Gemini để trống contact_alias hoặc chỉ chép một phần vào data_text.
+describe("gói data: dự phòng từ câu gốc khi Gemini bỏ sót", () => {
+  it("người nhận đứng sau \"cho\": số tôi, mình, bố gõ không dấu, số đọc thẳng; \"giúp tôi\" không tính", () => {
+    expect(findContactInText("Nạp data cho số tôi 1GB mỗi ngày")?.id).toBe("contact_toi");
+    expect(findContactInText("Đăng ký cho mình gói 10GB")?.id).toBe("contact_toi");
+    expect(findContactInText("mua data cho bo 2gb moi ngay")?.id).toBe("contact_bo");
+    expect(findContactInText("Mua gói data cho số 0912345678")?.id).toBe("tel:0912345678");
+    expect(findContactInText("Mua gói data 2GB mỗi ngày giúp tôi")).toBeUndefined();
+  });
+
+  it("thiếu người nhận, ngày, cách tính, loại mạng trong ô của Gemini thì đọc câu gốc", () => {
+    const text = "Mua cho bố gói 4G 5GB dùng trong 30 ngày, tổng cả kỳ, tối đa 120k";
+    const d = normalizeParsed({ service: "mobile_data", contact_alias: null, budget_text: "tối đa 120k", data_text: "5GB", renew_text: null, missing: [] },
+      { now: NOW, text });
+    expect(d.conditions).toMatchObject({ contactId: "contact_bo", subscriberId: "sub_bo_mbf", gb: 5, days: 30, allocation: "total", network: "4g" });
+    expect(d.missing).toEqual([]);
+  });
+
+  it('"5GB" là dung lượng, không phải mạng 5G (lỗi có sẵn, bộ đánh giá tìm ra 01/12)', () => {
+    const base = { service: "mobile_data" as const, contact_alias: "bố", budget_text: "tối đa 120k", renew_text: null, missing: [] };
+    expect(normalizeParsed({ ...base, data_text: "5GB trong 30 ngày, tổng cả kỳ" }, { now: NOW }).conditions.network).toBe("any");
+    expect(normalizeParsed({ ...base, data_text: "gói 5G, 5GB trong 30 ngày, tổng cả kỳ" }, { now: NOW }).conditions.network).toBe("5g");
+    expect(normalizeParsed({ ...base, data_text: "4G hoặc 5G đều được, 5GB 30 ngày tổng" }, { now: NOW }).conditions.network).toBe("any");
   });
 });

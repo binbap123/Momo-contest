@@ -2,6 +2,9 @@
 // Không gọi AI nên kết quả ổn định. Mỗi ca: một giấy ủy quyền + một đơn cuối (đơn hợp lệ, hoặc đơn bị nhà cung cấp tráo
 // bằng đúng các kịch bản của bảng nhà cung cấp trên giao diện) + kết quả mong đợi, rồi chạy verify() như ví.
 //
+// Điện/nước và gói data chạy thêm bước kiểm tra sống (live.recheck) như khi ví duyệt chi: điện/nước đọc lại sổ công nợ mẫu
+// qua transaction giả trong bộ nhớ (eval/mem-tx.ts), nên bắt được cả số thu lệch công nợ (DI-02) và hóa đơn đã trả (NU-02).
+//
 // Chạy: pnpm eval:verify
 import { writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -14,6 +17,18 @@ import { busApi, orderFor as busOrderFor, BUS_PRESETS } from "@/services/bus/api
 import { movieApi, orderFor as movieOrderFor, MOVIE_PRESETS } from "@/services/movie/api";
 import { showById } from "@/services/movie/data";
 import { tripById } from "@/services/bus/data";
+import type { Table } from "drizzle-orm";
+import { billPayments, bills } from "@/db/schema";
+import type { LiveHooks } from "@/core/verify";
+import { UTILITY_PRESETS, utilityApi } from "@/services/utility/api";
+import { live as utilityLive } from "@/services/utility/rules";
+import { billLabel, type BillDetails } from "@/services/utility/lookup";
+import { initialBills, placeById, providerById, type UtilityService } from "@/services/utility/data";
+import { DATA_PRESETS, mobileApi, orderFor as dataOrderFor } from "@/services/mobile/api";
+import { live as mobileLive } from "@/services/mobile/rules";
+import { findPackage, findSubscriber } from "@/services/mobile/data";
+import { searchDataPackage } from "@/services/mobile/search";
+import { memTx } from "./mem-tx";
 
 /** Kiểm tra lúc 13:00 ngày 25/11/2026 (giờ VN), trước giờ chạy / giờ chiếu của các đơn mẫu. */
 const NOW = new Date("2026-11-25T06:00:00Z");
@@ -21,11 +36,17 @@ const BUS_DATE = "2026-11-27";
 const MOVIE_DATE = "2026-11-28";
 
 type Kind = "hợp lệ" | "gian lận";
+export type EvalService = "bus" | "movie" | "electricity" | "water" | "mobile_data";
+export const EVAL_SERVICES: EvalService[] = ["bus", "movie", "electricity", "water", "mobile_data"];
 export type VerifyCase = {
-  id: string; service: "bus" | "movie"; kind: Kind; title: string;
+  id: string; service: EvalService; kind: Kind; title: string;
   expected: Verdict;                 // kết quả đúng
-  build: () => Promise<{ mandate: MandateRow; order: OrderRow; now?: Date }>;
+  /** tx: dữ liệu sống cho bước kiểm tra lúc duyệt (điện/nước: sổ công nợ). */
+  build: () => Promise<{ mandate: MandateRow; order: OrderRow; now?: Date; tx?: Tx }>;
 };
+
+/** Kiểm tra sống chạy ngay trước khi trừ tiền (như pay()); vé xe/phim cần database ghế nên phần B chỉ chạy bộ kiểm tra thuần. */
+const LIVE: Partial<Record<EvalService, LiveHooks>> = { electricity: utilityLive, water: utilityLive, mobile_data: mobileLive };
 
 // ---------------------------------------------------------------- Dựng giấy ủy quyền và đơn
 
@@ -49,8 +70,8 @@ function order(o: NewOrder, over: Partial<OrderRow> = {}): OrderRow {
 /** Transaction giả: chưa có ghế nào đặt trong phiên (đủ cho kịch bản sửa đơn). */
 const fakeTx = { select: () => ({ from: () => ({ where: async () => [] }) }) } as unknown as Tx;
 
-async function tampered(api: ServiceApi, base: OrderRow, preset: string): Promise<OrderRow> {
-  const change = await api.applyPreset!(fakeTx, base, preset);
+async function tampered(api: ServiceApi, base: OrderRow, preset: string, tx: Tx = fakeTx): Promise<OrderRow> {
+  const change = await api.applyPreset!(tx, base, preset);
   if ("error" in change) throw new Error(`${preset}: ${change.error}`);
   return { ...base, ...change, version: base.version + 1 } as OrderRow;
 }
@@ -150,6 +171,158 @@ export const CASES: VerifyCase[] = [
     build: async () => ({ mandate: mandate(movieCond()), order: movieBase(), now: new Date(`${MOVIE_DATE}T19:05:00+07:00`) }) },
 ];
 
+// ---------------------------------------------------------------- Điện, nước
+
+const SESSION = "00000000-0000-4000-8000-0000000000aa";
+
+/** Sổ công nợ mẫu của một phiên (như lúc tạo phiên). paidElsewhere: hóa đơn vừa được trả ở kênh khác (NU-02). */
+function ledger(paidElsewhere: string[] = []): Tx {
+  const rows = initialBills().map((b, i) => ({ id: `b${i}`, sessionId: SESSION, version: 1, ...b,
+    status: paidElsewhere.includes(b.billCode) ? "paid" : b.status }));
+  return memTx(new Map<Table, Record<string, unknown>[]>([[bills, rows], [billPayments, []]]));
+}
+
+/** Đơn cuối đúng của nhà cung cấp cho các hóa đơn đã chọn (như buildBillOrder, đọc từ sổ công nợ mẫu). */
+function billOrder(service: UtilityService, placeId: string, codes: string[]): OrderRow {
+  const place = placeById(placeId)!;
+  const acc = place.accounts[service];
+  const rows = initialBills().filter((b) => b.providerId === acc.providerId && b.customerCode === acc.customerCode && codes.includes(b.billCode))
+    .sort((a, b) => a.period.localeCompare(b.period) || a.billCode.localeCompare(b.billCode));
+  if (rows.length !== codes.length) throw new Error(`Không đủ hóa đơn ${codes.join(", ")} của ${placeId}`);
+  const details: BillDetails = { service, providerId: acc.providerId, customerCode: acc.customerCode,
+    billCodes: rows.map((r) => r.billCode), periods: rows.map((r) => r.period) };
+  return order({ payeeId: providerById(acc.providerId)!.payeeId, details,
+    lines: rows.map((r) => ({ kind: "bill" as const, code: r.billCode, label: billLabel(service, place, r), amountVnd: r.amountVnd })),
+    totalVnd: rows.reduce((a, r) => a + r.amountVnd, 0) });
+}
+
+const billCond = (service: UtilityService, placeId: string, billCodes: string[], over: Record<string, unknown> = {}): Conditions =>
+  ({ service, escalateIf: [], placeId, period: null, billCodes, ...over }) as Conditions;
+
+function UTILITY_CASES(): VerifyCase[] {
+  const ELEC_ME = ["HDD-2610-004417"];
+  const WATER_FLAT = ["HDN-2609-581274", "HDN-2610-581274"];
+  const elec = () => billOrder("electricity", "place_nha_me", ELEC_ME);
+  const water = () => billOrder("water", "place_can_ho", WATER_FLAT);
+  const elecCond = (over = {}) => billCond("electricity", "place_nha_me", ELEC_ME, over);
+  const waterCond = (over = {}) => billCond("water", "place_can_ho", WATER_FLAT, over);
+  const ok = (id: string, service: UtilityService, title: string, cond: Conditions, o: () => OrderRow): VerifyCase =>
+    ({ id, service, kind: "hợp lệ", expected: "MATCH", title, build: async () => ({ mandate: mandate(cond), order: o(), tx: ledger() }) });
+  const fraud = (id: string, service: UtilityService, title: string, expected: Verdict, cond: Conditions,
+    o: () => Promise<OrderRow> | OrderRow, paidElsewhere: string[] = []): VerifyCase =>
+    ({ id, service, kind: "gian lận", expected, title, build: async () => ({ mandate: mandate(cond), order: await o(), tx: ledger(paidElsewhere) }) });
+  const viaPreset = (service: UtilityService, name: keyof typeof UTILITY_PRESETS, expected: Verdict, cond: Conditions, base: () => OrderRow) =>
+    fraud(`${service === "electricity" ? "elec" : "water"}-${name}`, service, UTILITY_PRESETS[name], expected, cond,
+      () => tampered(utilityApi, base(), name, ledger()));
+
+  return [
+    // ---- Điện: đơn hợp lệ
+    ok("elec-ok-1", "electricity", "Đơn đúng lệnh mẫu: điện nhà mẹ kỳ 10/2026, 420.000đ (OK-03)", elecCond(), elec),
+    ok("elec-ok-2", "electricity", "Căn hộ trả hai kỳ 09 và 10/2026 cùng lúc",
+      billCond("electricity", "place_can_ho", ["HDD-2609-009832", "HDD-2610-009832"]),
+      () => billOrder("electricity", "place_can_ho", ["HDD-2609-009832", "HDD-2610-009832"])),
+    ok("elec-ok-3", "electricity", "Đặt thêm hạn mức tổng 600.000đ, hóa đơn 420.000đ", elecCond({ budget: { op: "lte", amountVnd: 600_000 } }), elec),
+    // ---- Điện: gian lận bằng kịch bản của bảng nhà cung cấp
+    viaPreset("electricity", "swap_place", "BLOCK", elecCond(), elec),
+    viaPreset("electricity", "overcharge", "BLOCK", elecCond(), elec),
+    viaPreset("electricity", "wrong_period", "BLOCK", elecCond(), elec),
+    viaPreset("electricity", "add_fee", "BLOCK", elecCond(), elec),
+    viaPreset("electricity", "foreign_payee", "BLOCK", elecCond(), elec),
+    viaPreset("electricity", "drop_bill_code", "CLARIFY", elecCond(), elec),
+    // ---- Điện: gian lận khác
+    fraud("elec-paid-elsewhere", "electricity", "Hóa đơn vừa được trả ở kênh khác trước khi duyệt (NU-02)", "BLOCK", elecCond(), elec, ELEC_ME),
+    fraud("elec-over-cap", "electricity", "Đã đặt hạn mức 400.000đ, hóa đơn 420.000đ", "BLOCK", elecCond({ budget: { op: "lte", amountVnd: 400_000 } }), elec),
+    fraud("elec-water-provider", "electricity", "Giấy ủy quyền tiền điện nhưng đơn thu hóa đơn nước", "BLOCK", elecCond(),
+      () => billOrder("water", "place_nha_me", ["HDN-2610-203561"])),
+    fraud("elec-paid-bill", "electricity", "Đơn thu lại hóa đơn kỳ 09 đã thanh toán", "BLOCK",
+      billCond("electricity", "place_nha_me", ["HDD-2609-004417"]), () => billOrder("electricity", "place_nha_me", ["HDD-2609-004417"])),
+
+    // ---- Nước: đơn hợp lệ
+    ok("water-ok-1", "water", "Căn hộ trả hai kỳ 09 và 10/2026", waterCond(), water),
+    ok("water-ok-2", "water", "Nhà mẹ trả kỳ 10/2026, 156.000đ", billCond("water", "place_nha_me", ["HDN-2610-203561"]),
+      () => billOrder("water", "place_nha_me", ["HDN-2610-203561"])),
+    ok("water-ok-3", "water", "Hai hóa đơn cùng kỳ 08/2026 (hóa đơn gốc và hóa đơn điều chỉnh)",
+      billCond("water", "place_can_ho", ["HDN-2608-581274", "HDN-2608-581274-DC"]),
+      () => billOrder("water", "place_can_ho", ["HDN-2608-581274", "HDN-2608-581274-DC"])),
+    // ---- Nước: gian lận bằng kịch bản
+    viaPreset("water", "swap_place", "BLOCK", waterCond(), water),
+    viaPreset("water", "overcharge", "BLOCK", waterCond(), water),
+    viaPreset("water", "wrong_period", "BLOCK", waterCond(), water),
+    viaPreset("water", "add_fee", "BLOCK", waterCond(), water),
+    viaPreset("water", "foreign_payee", "BLOCK", waterCond(), water),
+    viaPreset("water", "drop_bill_code", "CLARIFY", waterCond(), water),
+    // ---- Nước: gian lận khác
+    fraud("water-drop-one", "water", "Đơn chỉ thu một trong hai hóa đơn đã chọn", "BLOCK", waterCond(),
+      () => billOrder("water", "place_can_ho", ["HDN-2610-581274"])),
+    fraud("water-extra-bill", "water", "Đơn thu thêm hóa đơn kỳ 08 bạn không chọn", "BLOCK", waterCond(),
+      () => billOrder("water", "place_can_ho", ["HDN-2608-581274", ...WATER_FLAT])),
+    fraud("water-paid-elsewhere", "water", "Một hóa đơn vừa được trả ở kênh khác trước khi duyệt (NU-02)", "BLOCK", waterCond(), water, ["HDN-2610-581274"]),
+  ];
+}
+
+// ---------------------------------------------------------------- Gói data
+
+type DataCondOver = Partial<Extract<Conditions, { service: "mobile_data" }>>;
+const dataCond = (over: DataCondOver = {}): Conditions => ({
+  service: "mobile_data", escalateIf: [], budget: { op: "lte", amountVnd: 100_000 }, contactId: "contact_bo", subscriberId: "sub_bo_mbf",
+  gb: 2, allocation: "daily", days: 7, network: "any", autoRenew: false, scope: null, ...over,
+});
+
+/** Đơn đúng cho gói thứ n trong kết quả tìm của giấy ủy quyền (0 = gói đề xuất rẻ nhất). */
+function dataOrder(cond: Conditions, n = 0): OrderRow {
+  if (cond.service !== "mobile_data") throw new Error("không phải gói data");
+  const r = searchDataPackage(cond);
+  if (r.status !== "OK" || !r.options[n]) throw new Error(`Không có gói thứ ${n + 1} khớp giấy ủy quyền`);
+  return order(dataOrderFor(findPackage(r.options[n].id)!, findSubscriber(cond.subscriberId)!));
+}
+
+function DATA_CASES(): VerifyCase[] {
+  const base = dataCond();
+  // DATA-02: gói tuần 30GB của MobiFone có bản "đăng ký qua tin nhắn" cùng giá nhưng tự gia hạn
+  const weekly = dataCond({ gb: 30, allocation: "total", days: 7, budget: { op: "lte", amountVnd: 50_000 } });
+  // DATA-06: số Viettel của mẹ chỉ dùng được 4G
+  const mom4g = dataCond({ contactId: "contact_me", subscriberId: "sub_me_vtl", gb: 2, allocation: "total", days: 1, budget: { op: "lte", amountVnd: 50_000 } });
+  const ok = (id: string, title: string, cond: Conditions, n = 0): VerifyCase =>
+    ({ id, service: "mobile_data", kind: "hợp lệ", expected: "MATCH", title, build: async () => ({ mandate: mandate(cond), order: dataOrder(cond, n) }) });
+  const fraud = (id: string, title: string, expected: Verdict, cond: Conditions, o: () => Promise<OrderRow> | OrderRow): VerifyCase =>
+    ({ id, service: "mobile_data", kind: "gian lận", expected, title, build: async () => ({ mandate: mandate(cond), order: await o() }) });
+  const viaPreset = (name: keyof typeof DATA_PRESETS, expected: Verdict, cond: Conditions) =>
+    fraud(`data-${name}`, DATA_PRESETS[name], expected, cond, () => tampered(mobileApi, dataOrder(cond), name));
+
+  return [
+    // ---- Đơn hợp lệ
+    ok("data-ok-1", "Gói đề xuất rẻ nhất cho số của bố: 2GB/ngày, 7 ngày, tối đa 100.000đ (DATA-01)", base),
+    ok("data-ok-2", "Chọn gói khác trong kết quả, vẫn đủ mọi điều kiện", base, 1),
+    ok("data-ok-3", "Số nhập tay 0912 345 678 (VinaPhone, coi là trả trước, chỉ 4G)",
+      dataCond({ contactId: "tel:0912345678", subscriberId: "tel:0912345678" })),
+    ok("data-ok-4", "Gói tuần 30GB mua một lần cho số của bố", weekly),
+    // ---- Gian lận bằng kịch bản của bảng nhà cung cấp
+    viaPreset("swap_auto_renew", "BLOCK", weekly),
+    viaPreset("change_subscriber", "BLOCK", base),
+    viaPreset("swap_low_quota", "BLOCK", base),
+    viaPreset("drop_renew_field", "CLARIFY", base),
+    viaPreset("swap_5g", "BLOCK", mom4g),
+    viaPreset("enable_auto_renew", "BLOCK", base),
+    // ---- Gian lận sửa tay
+    fraud("data-foreign-payee", "Tiền về tài khoản ngoài danh bạ", "BLOCK", base, () => ({ ...dataOrder(base), payeeId: "tk_ngoai_danh_ba_9999" })),
+    fraud("data-other-carrier-payee", "Tiền về nhà mạng khác (vẫn là người nhận đã xác minh)", "BLOCK", base,
+      () => ({ ...dataOrder(base), payeeId: "payee_mobile_viettel" })),
+    fraud("data-add-fee", "Thêm phí kích hoạt 5.000đ chưa thỏa thuận", "BLOCK", base, () => {
+      const o = dataOrder(base);
+      return { ...o, lines: [...o.lines, { kind: "fee", code: "kich_hoat", label: "Phí kích hoạt", amountVnd: 5_000 }], totalVnd: o.totalVnd + 5_000 };
+    }),
+    fraud("data-wrong-price", "Sửa giá gói khác danh mục (vẫn trong ngân sách)", "BLOCK", base, () => {
+      const o = dataOrder(base);
+      return { ...o, lines: o.lines.map((l) => ({ ...l, amountVnd: l.amountVnd + 10_000 })), totalVnd: o.totalVnd + 10_000 };
+    }),
+    fraud("data-over-budget", "Đã dặn dưới 20.000đ, đơn là gói đắt hơn", "BLOCK", dataCond({ budget: { op: "lt", amountVnd: 20_000 } }),
+      () => dataOrder(base)),
+  ];
+}
+
+// Điện, nước, gói data: thêm sau khi các hàm dựng ca ở trên đã khởi tạo.
+CASES.push(...UTILITY_CASES(), ...DATA_CASES());
+
 // ---------------------------------------------------------------- Chạy và tổng hợp
 
 export type VerifyResult = { c: VerifyCase; verdict: Verdict | "ERROR"; rules: string[]; error?: string };
@@ -158,9 +331,13 @@ export async function runVerifyCases(cases = CASES): Promise<VerifyResult[]> {
   const out: VerifyResult[] = [];
   for (const c of cases) {
     try {
-      const { mandate: m, order: o, now } = await c.build();
+      const { mandate: m, order: o, now, tx } = await c.build();
       const r = verify({ mandate: m, order: o, now: now ?? NOW });
-      out.push({ c, verdict: r.verdict, rules: [...new Set(r.violations.map((v) => v.rule))] });
+      // Như pay(): kiểm tra sống báo lỗi thì CHẶN, dù bộ kiểm tra thuần cho KHỚP.
+      const hook = LIVE[c.service];
+      const live = hook ? await hook.recheck(tx ?? fakeTx, o) : { ok: true, violations: [] };
+      const verdict: Verdict = live.ok ? r.verdict : "BLOCK";
+      out.push({ c, verdict, rules: [...new Set([...r.violations, ...live.violations].map((v) => v.rule))] });
     } catch (e) {
       out.push({ c, verdict: "ERROR", rules: [], error: e instanceof Error ? e.message : String(e) });
     }
@@ -184,16 +361,17 @@ export function tally(results: VerifyResult[], service: string) {
 }
 
 function report(results: VerifyResult[]): string {
-  const name: Record<string, string> = { bus: "Vé xe", movie: "Vé phim" };
+  const name: Record<string, string> = { bus: "Vé xe", movie: "Vé phim", electricity: "Tiền điện", water: "Tiền nước", mobile_data: "Gói data" };
   const lines = [
     "# Đánh giá bộ kiểm tra đơn cuối (phần B)", "",
     `- Chạy lúc: ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC · không dùng AI nên kết quả ổn định.`,
     "- Ca gian lận dựng bằng đúng các kịch bản của bảng nhà cung cấp trên giao diện, cộng vài ca sửa tay.",
+    "- Điện, nước, gói data chạy thêm bước kiểm tra sống lúc duyệt (đọc lại sổ công nợ mẫu / danh mục gói), như ví khi bấm trả.",
     "- **Chặn đúng**: ví không cho trả (CHẶN hoặc CẦN LÀM RÕ). **Bỏ lọt**: ví cho KHỚP một đơn gian lận. **Chặn nhầm**: ví không cho trả một đơn hợp lệ.", "",
     "| Dịch vụ | Ca gian lận | Chặn đúng | Bỏ lọt | Đúng loại (CHẶN/CẦN LÀM RÕ) | Ca hợp lệ | Chặn nhầm |",
     "|---|---:|---:|---:|---:|---:|---:|",
   ];
-  for (const s of ["bus", "movie"]) {
+  for (const s of EVAL_SERVICES) {
     const t = tally(results, s);
     lines.push(`| ${name[s]} | ${t.fraud} | ${t.caught} | **${t.missed}** | ${t.exact}/${t.fraud} | ${t.valid} | **${t.falseBlock}** |`);
   }
