@@ -35,8 +35,8 @@ export async function POST(req: Request) {
   // Điện/nước: tra công nợ của địa điểm và chọn sẵn hóa đơn (kỳ người dùng nói, hoặc mọi hóa đơn còn nợ).
   // Tô vàng để người dùng kiểm tra lại trên thẻ trước khi xác nhận.
   const dc = draft.conditions;
-  const picked = await db.transaction((tx) => preselectForDraft(tx, sessionId, dc));
-  if (picked.length) { dc.billCodes = picked; draft.assumptions.push("billCodes"); }
+  const bills = await db.transaction((tx) => preselectForDraft(tx, sessionId, dc));
+  if (bills.picked.length) { dc.billCodes = bills.picked; draft.assumptions.push("billCodes"); }
   const check = Conditions.safeParse(draft.conditions);
   const missing = [...new Set([...draft.missing, ...(check.success ? [] : check.error.issues.map((i) => i.path.join(".")))])];
 
@@ -49,5 +49,6 @@ export async function POST(req: Request) {
 
   return Response.json({ mandateId: row.id, conditions: check.success ? check.data : draft.conditions,
     missing, assumptions: draft.assumptions, choices: draft.choices ?? {}, rawText: text,
-    ...(draft.followUp ? { followUp: draft.followUp } : {}) });
+    ...(draft.followUp ? { followUp: draft.followUp } : {}),
+    ...(bills.notice ? { billNotice: { message: bills.notice, nothingToPay: !!bills.nothingToPay } } : {}) });
 }

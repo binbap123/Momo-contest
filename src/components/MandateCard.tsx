@@ -1,6 +1,6 @@
 "use client";
 // Thẻ ủy quyền (đặc tả mục 7.2): điều kiện đã hiểu, trường thiếu (đỏ), trường code tự hiểu (vàng), câu hỏi làm rõ, nút xác nhận.
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { Catalog, Choice, Conditions, Confirmed, MandateDraft, Service } from "./types";
 import { FIELD_LABEL, SERVICE_ICON, SERVICE_LABEL, dateTime, dayLabel, escalateLabel, vnd } from "./format";
 import { Badge, Button, Notice } from "./ui";
@@ -41,13 +41,19 @@ function stable(v: unknown): string {
   return JSON.stringify(v);
 }
 
-export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error, onConfirm }: {
+/** Hành động mời làm tiếp khi thẻ điện/nước không còn hóa đơn (lệnh "điện lẫn nước": kiểm tra hóa đơn nước). */
+export type NextAction = { label: string; onClick: () => void; busy: boolean };
+
+export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error, onConfirm, next }: {
   draft: MandateDraft; confirmed: Confirmed | null; catalog: Catalog; sessionId: string | null; busy: boolean; error: string | null;
-  onConfirm: (conditions: Conditions) => void;
+  onConfirm: (conditions: Conditions) => void; next?: NextAction;
 }) {
   const [c, setC] = useState<Conditions>(() => ({ ...draft.conditions }));
   const [touched, setTouched] = useState<Set<string>>(() => new Set());
   const [phone, setPhone] = useState(""); // gói data: số nhập tay
+  // Điện/nước: khoá "dịch vụ|địa điểm" mà danh sách hóa đơn vừa báo là không còn hóa đơn nào cần trả.
+  const [noBills, setNoBills] = useState<string | null>(null);
+  const onEmpty = useCallback((key: string | null) => setNoBills(key), []);
   const service = c.service as Service | undefined;
 
   const set = (key: string, value: unknown) => {
@@ -57,6 +63,8 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
   const missing = new Set(draft.missing.map(topKey).filter((k) => !touched.has(k)));
   const assumed = new Set(draft.assumptions.map(topKey).filter((k) => !touched.has(k)));
   const dirty = confirmed !== null && stable(confirmed.conditions) !== stable(c);
+  const empty = (service === "electricity" || service === "water") && typeof c.placeId === "string"
+    && noBills === `${service}|${c.placeId}`;
 
   const tone = (key: string) => (missing.has(key) || (c[key] === undefined && key !== "service") ? "missing" : assumed.has(key) ? "assumed" : "ok");
   const choicesFor = (key: string, fallback: Choice[]) => draft.choices[key]?.length ? draft.choices[key] : fallback;
@@ -213,10 +221,12 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
             {choicesFor("placeId", catalog.places).map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
           </select>
         ), "Mã khách lấy từ danh bạ địa điểm, AI không tự suy ra.", true),
-        <Field key="billCodes" wide label={FIELD_LABEL.billCodes} tone={tone("billCodes")}
-          hint="Tick từng hóa đơn muốn trả. Ví chỉ trả đúng các hóa đơn này, đúng số tiền ghi trong công nợ.">
-          <BillPicker sessionId={sessionId} service={s} placeId={str("placeId")}
+        <Field key="billCodes" wide label={FIELD_LABEL.billCodes} tone={empty ? "ok" : tone("billCodes")}
+          hint={empty ? undefined : "Tick từng hóa đơn muốn trả. Ví chỉ trả đúng các hóa đơn này, đúng số tiền ghi trong công nợ."}>
+          <BillPicker sessionId={sessionId} service={s} placeId={str("placeId")} next={next}
+            placeName={catalog.places.find((p) => p.id === str("placeId"))?.label.split(" · ")[0] ?? ""}
             picked={Array.isArray(c.billCodes) ? (c.billCodes as string[]) : []}
+            onEmpty={onEmpty}
             onChange={(codes) => set("billCodes", codes.length ? codes : undefined)} />
         </Field>,
       ];
@@ -278,7 +288,11 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
     }
   }
 
-  const questions = [...missing].filter((k) => QUESTION[k]);
+  // Không chọn sẵn được hóa đơn (kỳ đã trả, kỳ không có): báo kết quả tra thay vì hỏi "trả những hóa đơn nào?".
+  // Hết hẳn hóa đơn thì danh sách hóa đơn tự báo (kèm hóa đơn đã trả), không lặp thông báo ở đây.
+  const billNotice = draft.billNotice && !draft.billNotice.nothingToPay && !empty && (service === "electricity" || service === "water")
+    ? draft.billNotice : null;
+  const questions = [...missing].filter((k) => QUESTION[k] && !((billNotice || empty) && k === "billCodes"));
   const notSupported = service && !catalog.services.includes(service);
 
   return (
@@ -294,6 +308,7 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
           <ul className="list-disc space-y-0.5 pl-5">{questions.map((k) => <li key={k}>{QUESTION[k]}</li>)}</ul>
         </Notice>
       )}
+      {billNotice && <Notice tone="blue"><div className="mb-1 font-semibold">Kết quả tra công nợ</div>{billNotice.message}</Notice>}
 
       <Field label="Dịch vụ" tone={service ? "ok" : "missing"}>
         <select className="field" value={service ?? ""} onChange={(e) => {
@@ -335,7 +350,7 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
       )}
 
       {notSupported && <Notice tone="blue">{SERVICE_LABEL[service]} đang được hoàn thiện. Bạn vẫn xác nhận được giấy ủy quyền nhưng chưa tìm được kết quả.</Notice>}
-      {error && <Notice tone="red">{error}</Notice>}
+      {error && !empty && <Notice tone="red">{error}</Notice>}
 
       <div className="flex flex-wrap items-center gap-3 border-t border-zinc-100 pt-4">
         <Legend />
@@ -343,8 +358,8 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
         {confirmed && !dirty && (
           <span className="text-xs text-zinc-500">Đã xác nhận phiên bản {confirmed.version} · hiệu lực đến {dateTime(confirmed.expiresAt)}</span>
         )}
-        <Button busy={busy} disabled={!service || (confirmed !== null && !dirty)} onClick={() => onConfirm(c)}>
-          {confirmed ? (dirty ? `Xác nhận lại (phiên bản ${confirmed.version + 1})` : "Đã xác nhận") : "Xác nhận ủy quyền"}
+        <Button busy={busy} disabled={!service || empty || (confirmed !== null && !dirty)} onClick={() => onConfirm(c)}>
+          {empty ? "Không có hóa đơn cần trả" : confirmed ? (dirty ? `Xác nhận lại (phiên bản ${confirmed.version + 1})` : "Đã xác nhận") : "Xác nhận ủy quyền"}
         </Button>
       </div>
     </div>
@@ -352,24 +367,28 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
 }
 
 type Bill = { billCode: string; period: string; amountVnd: number; dueDate: string };
+type PaidBill = { billCode: string; period: string; amountVnd: number; viaWallet: boolean };
 
 const fmtPeriod = (p: string) => `${p.slice(5)}/${p.slice(0, 4)}`;
 const fmtDate = (d: string) => d.split("-").reverse().join("/");
 
 /** Danh sách hóa đơn còn nợ của địa điểm (kỳ, số tiền, hạn) để tick chọn, như màn thanh toán hóa đơn của MoMo. */
-function BillPicker({ sessionId, service, placeId, picked, onChange }: {
-  sessionId: string | null; service: "electricity" | "water"; placeId: string; picked: string[]; onChange: (codes: string[]) => void;
+function BillPicker({ sessionId, service, placeId, placeName, picked, onChange, onEmpty, next }: {
+  sessionId: string | null; service: "electricity" | "water"; placeId: string; placeName: string; picked: string[];
+  onChange: (codes: string[]) => void; onEmpty: (key: string | null) => void; next?: NextAction;
 }) {
   const key = sessionId && placeId ? `${sessionId}|${service}|${placeId}` : null;
-  const [loaded, setLoaded] = useState<{ key: string; bills: Bill[] | null; error: string | null } | null>(null);
+  const [loaded, setLoaded] = useState<{ key: string; bills: Bill[] | null; paid: PaidBill[]; error: string | null } | null>(null);
   useEffect(() => {
     if (!key) return;
     let alive = true;
-    api<{ bills: Bill[] }>("/api/utility/bills", { sessionId, service, placeId }).then((r) => {
-      if (alive) setLoaded("error" in r ? { key, bills: null, error: r.error } : { key, bills: r.bills, error: null });
+    api<{ bills: Bill[]; paid?: PaidBill[] }>("/api/utility/bills", { sessionId, service, placeId }).then((r) => {
+      if (!alive) return;
+      setLoaded("error" in r ? { key, bills: null, paid: [], error: r.error } : { key, bills: r.bills, paid: r.paid ?? [], error: null });
+      onEmpty(!("error" in r) && r.bills.length === 0 ? `${service}|${placeId}` : null);
     });
     return () => { alive = false; };
-  }, [key, sessionId, service, placeId]);
+  }, [key, sessionId, service, placeId, onEmpty]);
 
   if (!placeId) return <p className="py-1.5 text-sm text-zinc-500">Chọn địa điểm để xem các hóa đơn còn nợ.</p>;
   const current = loaded?.key === key ? loaded : null;
@@ -379,7 +398,33 @@ function BillPicker({ sessionId, service, placeId, picked, onChange }: {
   // Hóa đơn đã chọn nhưng không còn trong danh sách (vd vừa được trả ở kênh khác)
   const stale = picked.filter((c) => !bills.some((b) => b.billCode === c));
   if (bills.length === 0) {
-    return <p className="py-1.5 text-sm text-zinc-600">Địa điểm này không còn hóa đơn nào cần trả.{stale.length ? ` Hóa đơn ${stale.join(", ")} đã được thanh toán.` : ""}</p>;
+    // Hết nợ (ngoài đời: người dùng quên là đã trả): báo rõ như một kết quả tra, liệt kê hóa đơn đã trả, không coi là lỗi.
+    const label = `${service === "electricity" ? "Tiền điện" : "Tiền nước"} ${placeName}`.trim();
+    return (
+      <div className="space-y-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2.5 text-sm">
+        <div className="font-semibold text-emerald-800">✓ {label} không còn hóa đơn nào cần trả</div>
+        {current.paid.length > 0 ? (
+          <>
+            <div className="text-xs text-emerald-900/80">Các hóa đơn gần đây đều đã được thanh toán:</div>
+            <ul className="space-y-1">
+              {current.paid.map((b) => (
+                <li key={b.billCode} className="flex flex-wrap items-center gap-2 rounded-md bg-white/70 px-2.5 py-1.5">
+                  <span className="font-medium">Kỳ {fmtPeriod(b.period)}</span>
+                  <span className="font-mono text-xs text-zinc-500">{b.billCode}</span>
+                  <span className="flex-1" />
+                  <span className="tabular-nums">{vnd(b.amountVnd)}</span>
+                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800">
+                    {b.viaWallet ? "Đã trả qua ví này" : "Đã thanh toán trước đó"}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            {current.paid.some((b) => b.viaWallet) && <div className="text-xs text-emerald-900/70">Hóa đơn trả qua ví có biên nhận ở cột bên phải.</div>}
+          </>
+        ) : <div className="text-xs text-emerald-900/80">Sổ công nợ của đơn vị thu không có khoản nào phải trả.</div>}
+        {next && <div className="pt-1"><Button size="sm" busy={next.busy} onClick={next.onClick}>{next.label}</Button></div>}
+      </div>
+    );
   }
   const today = new Date().toISOString().slice(0, 10);
   const total = bills.filter((b) => picked.includes(b.billCode)).reduce((s, b) => s + b.amountVnd, 0);

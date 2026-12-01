@@ -143,6 +143,8 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
   }
 
   const pendingNext = turn?.index === 1 && turn.next?.service ? turn.next.service : null;
+  const nextPlaceId = turn?.next?.service ? turn.next.placeId : undefined;
+  const nextPlace = nextPlaceId ? catalog.places.find((p) => p.id === nextPlaceId)?.label.split(" · ")[0] : undefined;
 
   async function confirm(conditions: Conditions) {
     if (!sessionId || !draft) return;
@@ -151,7 +153,9 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
     const r = await api<Confirmed>("/api/mandate/confirm", { sessionId, mandateId: draft.mandateId, conditions });
     setConfirming(false);
     if ("error" in r) {
-      const fields = [...new Set((r.issues ?? []).map((p) => FIELD_LABEL[p] ?? FIELD_LABEL[p.split(".")[0]] ?? p))];
+      // Zod trả đường dẫn kèm tiền tố "conditions." (body route confirm); bỏ tiền tố để ra tên trường dễ đọc.
+      const fields = [...new Set((r.issues ?? []).map((raw) => raw.replace(/^conditions\./, ""))
+        .map((p) => FIELD_LABEL[p] ?? FIELD_LABEL[p.split(".")[0]] ?? p))];
       setConfirmError(fields.length ? `Còn thiếu hoặc chưa hợp lệ: ${fields.join(", ")}.` : r.error);
       return;
     }
@@ -243,9 +247,12 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
 
           {draft && sessionId && (
             <Card step={2} title="Giấy ủy quyền" aside={service && <span className="text-sm text-zinc-500">{SERVICE_ICON[service]} {SERVICE_LABEL[service]}</span>}>
-              {turn && <TurnNotice turn={turn} service={draft.conditions.service as Service | undefined} busy={parsing} onNext={nextTurn} />}
+              {turn && <TurnNotice turn={turn} service={draft.conditions.service as Service | undefined} busy={parsing} onNext={nextTurn}
+                nothingToPay={!!draft.billNotice?.nothingToPay} />}
               <MandateCard key={`${flow}-${draft.mandateId}`} draft={draft} confirmed={confirmed} catalog={catalog} sessionId={sessionId}
-                busy={confirming} error={confirmError} onConfirm={confirm} />
+                busy={confirming} error={confirmError} onConfirm={confirm}
+                next={pendingNext ? { label: `${SERVICE_ICON[pendingNext]} Kiểm tra hóa đơn ${SERVICE_LABEL[pendingNext].toLowerCase()}${nextPlace ? ` ${nextPlace}` : ""}`,
+                  onClick: nextTurn, busy: parsing } : undefined} />
             </Card>
           )}
 
@@ -322,8 +329,9 @@ function HowItWorks() {
 }
 
 /** Báo lệnh có nhiều dịch vụ và mời lập lượt còn lại (đặc tả 4.3: mỗi lượt duyệt chi một dịch vụ). */
-function TurnNotice({ turn, service, busy, onNext }: {
+function TurnNotice({ turn, service, busy, onNext, nothingToPay }: {
   turn: { index: 1 | 2; next?: MandateDraft["followUp"] }; service: Service | undefined; busy: boolean; onNext: () => void;
+  nothingToPay: boolean;
 }) {
   const label = service ? SERVICE_LABEL[service].toLowerCase() : "dịch vụ này";
   if (turn.index === 2) {
@@ -340,6 +348,15 @@ function TurnNotice({ turn, service, busy, onNext }: {
       <div className="mb-4"><Notice tone="amber">
         Lệnh của bạn có nhiều dịch vụ. Mỗi giấy ủy quyền chỉ trả một dịch vụ: thẻ này lập cho <b>{label}</b>.
         Phần còn lại, hãy giao việc riêng sau khi xong lượt này.
+      </Notice></div>
+    );
+  }
+  if (nothingToPay) {
+    // Nút kiểm tra hóa đơn còn lại nằm ngay trong ô "Hóa đơn cần trả" bên dưới, không lặp ở đây.
+    return (
+      <div className="mb-4"><Notice tone="amber">
+        Lệnh của bạn có cả <b>{label}</b> và <b>{SERVICE_LABEL[next.service].toLowerCase()}</b>, ví trả lần lượt từng khoản.
+        Khoản 1/2 ({label}) <b>không còn hóa đơn nào cần trả</b>. Xem bên dưới và bấm kiểm tra hóa đơn {SERVICE_LABEL[next.service].toLowerCase()}.
       </Notice></div>
     );
   }

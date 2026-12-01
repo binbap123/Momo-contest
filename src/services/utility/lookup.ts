@@ -3,7 +3,7 @@
 import { and, eq, inArray } from "drizzle-orm";
 import type { z } from "zod";
 import type { Tx } from "@/db";
-import { bills, type MandateRow } from "@/db/schema";
+import { billPayments, bills, type MandateRow } from "@/db/schema";
 import type { ElecCond, WaterCond } from "@/core/mandate";
 import type { NewOrder, SearchOption, SearchResult } from "@/core/service-api";
 import { formatVnd } from "@/core/normalize";
@@ -52,18 +52,55 @@ export async function outstandingBills(tx: Tx, sessionId: string, service: Utili
   return rows.sort(byPeriod).map((b) => ({ billCode: b.billCode, period: b.period, amountVnd: b.amountVnd, dueDate: dueDateOf(b.period) }));
 }
 
+/** Hóa đơn đã thanh toán của địa điểm (kỳ mới trước), để người dùng quên là đã trả thấy ngay trạng thái.
+ * viaWallet: trả qua ví trong phiên này (có biên nhận); ngược lại là đã trả trước đó / qua kênh khác. */
+export type PaidBill = { billCode: string; period: string; amountVnd: number; viaWallet: boolean };
+
+export async function paidBills(tx: Tx, sessionId: string, service: UtilityService, placeId: string): Promise<PaidBill[] | null> {
+  const place = placeById(placeId);
+  if (!place) return null;
+  const acc = place.accounts[service];
+  const rows = await tx.select().from(bills).where(and(eq(bills.sessionId, sessionId),
+    eq(bills.providerId, acc.providerId), eq(bills.customerCode, acc.customerCode), eq(bills.status, "paid")));
+  const codes = rows.map((r) => r.billCode);
+  const viaWallet = codes.length === 0 ? [] : (await tx.select({ code: billPayments.billCode }).from(billPayments).where(and(
+    eq(billPayments.sessionId, sessionId), eq(billPayments.providerId, acc.providerId), inArray(billPayments.billCode, codes)))).map((x) => x.code);
+  return rows.sort((a, b) => b.period.localeCompare(a.period) || a.billCode.localeCompare(b.billCode))
+    .map((r) => ({ billCode: r.billCode, period: r.period, amountVnd: r.amountVnd, viaWallet: viaWallet.includes(r.billCode) }));
+}
+
 /** Chọn sẵn hóa đơn từ câu lệnh: có kỳ thì chọn hóa đơn kỳ đó, không nói kỳ thì chọn mọi hóa đơn còn nợ. */
 export function preselect(list: OutstandingBill[], period: string | null | undefined): string[] {
   const hit = period ? list.filter((b) => b.period === period) : list;
   return hit.map((b) => b.billCode);
 }
 
-/** Chọn sẵn hóa đơn cho thẻ ủy quyền nháp điện/nước (route parse và lượt thứ hai của "điện lẫn nước").
- * Trả về các mã hóa đơn được chọn; rỗng khi không phải điện/nước, chưa rõ địa điểm hoặc không có hóa đơn hợp. */
-export async function preselectForDraft(tx: Tx, sessionId: string, c: Record<string, unknown>): Promise<string[]> {
-  if ((c.service !== "electricity" && c.service !== "water") || typeof c.placeId !== "string") return [];
+/** Kết quả chọn sẵn hóa đơn cho thẻ nháp. notice: báo kết quả tra khi không chọn sẵn được hóa đơn nào (đặc tả 4.3:
+ * "không tìm thấy khoản phải trả thì báo kết quả tra cứu", "hóa đơn đã trả thì hiển thị trạng thái và dừng").
+ * nothingToPay: địa điểm không còn hóa đơn nào chưa trả cho dịch vụ này. */
+export type DraftBills = { picked: string[]; notice?: string; nothingToPay?: boolean };
+
+/** Chọn sẵn hóa đơn cho thẻ ủy quyền nháp điện/nước (route parse và lượt thứ hai của "điện lẫn nước"). */
+export async function preselectForDraft(tx: Tx, sessionId: string, c: Record<string, unknown>): Promise<DraftBills> {
+  if ((c.service !== "electricity" && c.service !== "water") || typeof c.placeId !== "string") return { picked: [] };
+  const place = placeById(c.placeId);
   const list = await outstandingBills(tx, sessionId, c.service, c.placeId);
-  return list ? preselect(list, c.period as string | null) : [];
+  if (!place || !list) return { picked: [] };
+  const period = typeof c.period === "string" ? c.period : null;
+  const picked = preselect(list, period);
+  if (picked.length) return { picked };
+  const label = `${SERVICE_LABEL[c.service]} ${place.name}`;
+  const rest = list.length
+    ? ` Còn ${list.length} hóa đơn kỳ khác chưa trả (${list.map((b) => formatPeriod(b.period)).join(", ")}): tick bên dưới nếu muốn trả.`
+    : " Không còn hóa đơn nào cần trả.";
+  if (!period) return { picked: [], notice: `${label} không còn hóa đơn nào cần trả.`, nothingToPay: true };
+  const acc = place.accounts[c.service];
+  const paid = await tx.select({ code: bills.billCode }).from(bills).where(and(eq(bills.sessionId, sessionId),
+    eq(bills.providerId, acc.providerId), eq(bills.customerCode, acc.customerCode), eq(bills.period, period), eq(bills.status, "paid")));
+  const head = paid.length
+    ? `Hóa đơn ${label.toLowerCase()} kỳ ${formatPeriod(period)} đã được thanh toán.`
+    : `Không có hóa đơn ${label.toLowerCase()} kỳ ${formatPeriod(period)} trong sổ công nợ.`;
+  return { picked: [], notice: head + rest, nothingToPay: list.length === 0 };
 }
 
 async function selectedRows(tx: Tx, mandate: MandateRow, cond: UtilityCond, place: Place) {

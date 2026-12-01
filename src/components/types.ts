@@ -13,6 +13,8 @@ export type MandateDraft = {
   rawText: string;
   /** Lệnh có nhiều dịch vụ: lượt còn lại sau thẻ này (service null = dịch vụ khác loại, giao việc riêng). */
   followUp?: { service: "electricity" | "water"; placeId?: string; period?: string | null } | { service: null };
+  /** Điện/nước: kết quả tra khi không chọn sẵn được hóa đơn (kỳ đã trả, kỳ không có, hết hóa đơn). */
+  billNotice?: { message: string; nothingToPay: boolean };
 };
 
 export type Confirmed = { mandateId: string; version: number; status: string; expiresAt: string; conditions: Conditions };
