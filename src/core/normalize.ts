@@ -228,12 +228,12 @@ export function parseSeatPrefs(text: string | null | undefined, service: "bus" |
 /** "tháng 10/2026", "10/2026", "tháng 10 năm 2026", "tháng trước", "tháng này" -> "2026-10" */
 export function parsePeriod(text: string | null | undefined, now: Date): string | null {
   if (!text) return null;
-  const s = text.normalize("NFC").toLowerCase();
+  const s = deaccent(text); // đọc cả câu gõ không dấu: "thang truoc", "thang 10 nam 2026"
   const [cy, cm] = todayVN(now).split("-").map(Number);
   const fmt = (y: number, m: number) => `${y}-${String(m).padStart(2, "0")}`;
-  if (/tháng này/.test(s)) return fmt(cy, cm);
-  if (/tháng trước/.test(s)) return cm === 1 ? fmt(cy - 1, 12) : fmt(cy, cm - 1);
-  const m = s.match(/(?:tháng\s*)?(\d{1,2})\s*(?:\/|-|năm)\s*(\d{4})/) ?? s.match(/tháng\s*(\d{1,2})/);
+  if (/thang nay/.test(s)) return fmt(cy, cm);
+  if (/thang truoc/.test(s)) return cm === 1 ? fmt(cy - 1, 12) : fmt(cy, cm - 1);
+  const m = s.match(/(?:thang\s*)?(\d{1,2})\s*(?:\/|-|nam)\s*(\d{4})/) ?? s.match(/thang\s*(\d{1,2})\b/);
   if (!m) return null;
   const month = Number(m[1]);
   if (month < 1 || month > 12) return null;
@@ -278,7 +278,39 @@ export type Draft = {
   missing: string[];      // trường thiếu hoặc mơ hồ, cần hỏi lại
   assumptions: string[];  // trường code tự hiểu, tô vàng trên thẻ để người dùng kiểm tra
   choices?: Record<string, { id: string; label: string }[]>; // trường mơ hồ -> danh sách để người dùng chọn
+  /** Lệnh có nhiều dịch vụ (đặc tả 4.3: "đóng cả điện lẫn nước" -> mời tạo hai lượt duyệt chi riêng).
+   * Thẻ này lập cho dịch vụ đầu; followUp là lượt còn lại. service null = dịch vụ khác loại, người dùng giao việc riêng. */
+  followUp?: FollowUp;
 };
+
+export type FollowUp = { service: "electricity" | "water"; placeId?: string; period?: string | null } | { service: null };
+
+const MULTI_KEYS = new Set(["multiple_services", "multi_service", "services"]);
+
+/** Câu lệnh nhắc tới tiền điện / tiền nước (đọc không dấu; "điện thoại" không tính là tiền điện).
+ * Chỉ dùng khi lệnh đã là điện/nước hoặc chưa rõ dịch vụ, nên "nước" ở đây là tiền nước. */
+export function mentionsUtility(text: string | null | undefined): { electricity: boolean; water: boolean } {
+  const a = deaccent(text ?? "");
+  return { electricity: /\bdien\b(?!\s*(thoai|may|tu))/.test(a), water: /\bnuoc\b/.test(a) };
+}
+
+/**
+ * Tìm bí danh địa điểm đã lưu trong câu gốc (dự phòng khi Gemini bỏ sót place_alias). Bí danh dài nhất thắng; hai nơi cùng khớp thì hỏi.
+ * Câu gõ không dấu chỉ so với bí danh từ hai chữ trở lên ("nha me", "can ho") để "me", "ma" không khớp nhầm "mã", "mà".
+ */
+export function findPlaceInText(text: string | null | undefined): ReturnType<typeof resolvePlace> {
+  if (!text) return { kind: "none" };
+  const plain = text.normalize("NFC").toLowerCase(), bare = deaccent(text);
+  const has = (hay: string, x: string) => new RegExp(`(?<![\\p{L}\\d])${x}(?![\\p{L}\\d])`, "u").test(hay);
+  const scored = places.map((p) => ({ p, alias: p.aliases
+    .filter((x) => has(plain, x) || (x.includes(" ") && has(bare, deaccent(x)))).sort((a, b) => b.length - a.length)[0] ?? "" }))
+    .filter((x) => x.alias).sort((a, b) => b.alias.length - a.alias.length);
+  if (!scored.length) return { kind: "none" };
+  // Bí danh dài chỉ thắng khi chứa bí danh ngắn của nơi kia (cùng một cụm chữ). Câu nhắc hai nơi riêng biệt thì phải hỏi.
+  const top = deaccent(scored[0].alias);
+  const rivals = scored.slice(1).filter((x) => !top.includes(deaccent(x.alias)));
+  return rivals.length === 0 ? { kind: "one", place: scored[0].p } : { kind: "many", places: [scored[0].p, ...rivals.map((x) => x.p)] };
+}
 
 /** Gộp đầu ra thô của LLM thành điều kiện ứng viên. Zod kiểm tra lại ở route.
  * Bí danh (địa điểm, liên hệ, phim, rạp, thành phố) tra trong danh mục của từng dịch vụ qua services/*. */
@@ -316,6 +348,8 @@ export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date; text?: string 
   const missing: string[] = [];
   const assumptions: string[] = [];
   const choices: NonNullable<Draft["choices"]> = {};
+  const both = mentionsUtility(ctx.text);
+  if (raw.service === "unknown" && both.electricity && both.water) raw = { ...raw, service: "electricity" };
   if (raw.service === "unknown") return { service: null, conditions: {}, missing: ["service"], assumptions };
   const service = raw.service;
   const c: Record<string, unknown> = { service };
@@ -426,14 +460,18 @@ export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date; text?: string 
     case "water": {
       // Bí danh địa điểm tra trong danh bạ phiên; mã khách lấy từ danh bạ, không để LLM suy ra.
       // Không nói địa điểm hoặc bí danh khớp nhiều nơi -> hỏi lại kèm danh sách địa điểm đã lưu (CH-05).
-      const match = resolvePlace(raw.place_alias);
+      // Gemini có lúc đặt "mẹ" vào contact_alias (ô của gói data) và để trống place_alias: thử contact_alias, rồi tìm bí danh
+      // trong câu gốc (kể cả gõ không dấu). Chỉ là dự phòng; bí danh vẫn phải có trong danh bạ.
+      let match = resolvePlace(raw.place_alias);
+      if (match.kind === "none") match = resolvePlace(raw.contact_alias);
+      if (match.kind === "none") match = findPlaceInText(ctx.text);
       if (match.kind === "one") c.placeId = match.place.id;
       else {
         missing.push("placeId");
         choices.placeId = (match.kind === "many" ? match.places : places).map((p) => ({ id: p.id, label: `${p.name} · ${p.address}` }));
       }
       // Kỳ chỉ dùng để chọn sẵn hóa đơn; không nói kỳ thì chọn sẵn mọi hóa đơn còn nợ (route parse điền billCodes).
-      c.period = parsePeriod(raw.period_text, ctx.now);
+      c.period = parsePeriod(raw.period_text, ctx.now) ?? (raw.period_text ? null : parsePeriod(ctx.text, ctx.now));
       break;
     }
     case "mobile_data": {
@@ -474,7 +512,17 @@ export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date; text?: string 
     return key in c && c[key] !== undefined;
   };
   // Hóa đơn: ngân sách và kỳ không bắt buộc, bỏ nếu LLM vẫn ghi vào missing.
-  const llmMissing = raw.missing.filter((x) => !resolved(x) && !(isBill && (x === "budget" || x === "budget_text" || x === "period" || x === "period_text")));
+  const llmMissing = raw.missing.filter((x) => !resolved(x) && !MULTI_KEYS.has(x)
+    && !(isBill && (x === "budget" || x === "budget_text" || x === "period" || x === "period_text")));
+
+  // Nhiều dịch vụ: không hỏi lại (không có trường nào để điền), mà mời lập lượt thứ hai sau lượt này.
+  // Điện + nước: lượt sau dùng cùng địa điểm và kỳ. Gemini báo bằng "multiple_services"; câu gốc là dự phòng khi Gemini bỏ sót.
+  let followUp: FollowUp | undefined;
+  const other = service === "electricity" ? "water" : service === "water" ? "electricity" : null;
+  if (other && both[other]) {
+    followUp = { service: other, ...(typeof c.placeId === "string" ? { placeId: c.placeId } : {}), period: (c.period as string | null) ?? null };
+  } else if (raw.missing.some((x) => MULTI_KEYS.has(x))) followUp = { service: null };
+
   return { service, conditions: c, missing: [...new Set([...llmMissing, ...missing])], assumptions,
-    ...(Object.keys(choices).length ? { choices } : {}) };
+    ...(Object.keys(choices).length ? { choices } : {}), ...(followUp ? { followUp } : {}) };
 }

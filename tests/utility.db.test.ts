@@ -203,6 +203,21 @@ describe.skipIf(!TEST_DB)("điện/nước trên database thật", async () => {
     expect(await db.transaction((tx) => utilityApi.buildOrder(tx, ok, "khac"))).toHaveProperty("error");
   });
 
+  it("điện lẫn nước: lượt 2/2 chọn sẵn hóa đơn nước cùng địa điểm và kỳ; hai lượt trả riêng, ghi nợ riêng", async () => {
+    const s = await createSession();
+    const { preselectForDraft } = await import("@/services/utility/lookup");
+    const pick = (c: Record<string, unknown>) => db.transaction((tx) => preselectForDraft(tx, s, c));
+    expect(await pick({ service: "water", placeId: "place_nha_me", period: "2026-10" })).toEqual(["HDN-2610-203561"]);
+    expect(await pick({ service: "water", placeId: "place_nha_me", period: null })).toEqual(["HDN-2609-203561", "HDN-2610-203561"]);
+    expect(await pick({ service: "water", period: "2026-10" })).toEqual([]); // chưa rõ địa điểm: người dùng chọn trên thẻ
+    expect(await pick({ service: "bus", placeId: "place_nha_me" })).toEqual([]);
+    const { o: e } = await orderFor(s, elec());
+    expect((await pay(s, e.id, 1)).status).toBe("PAID");
+    const { o: w } = await orderFor(s, water({ placeId: "place_nha_me", billCodes: ["HDN-2610-203561"] }));
+    expect((await pay(s, w.id, 1)).status).toBe("PAID");
+    expect(await balance(s)).toBe(INITIAL_BALANCE_VND - 420_000 - 156_000);
+  });
+
   it("đặt lại phiên: công nợ về trạng thái gốc và hóa đơn trả được lại", async () => {
     const s = await createSession();
     const { o } = await orderFor(s, elec());

@@ -17,7 +17,7 @@ function catalog(): Catalog {
     .flatMap((c) => c.verifiedPayees.map((p) => [p.id, p.name] as const)));
   const contactName = (id: string) => mobileData.contacts.find((c) => c.id === id)?.name ?? id;
   return {
-    samples: SAMPLES.map(({ service, label, text }) => ({ service, label, text })),
+    samples: SAMPLES.filter((x) => !x.hidden).map(({ service, label, text, icon }) => ({ service, label, text, icon })),
     services: Object.keys(serviceApis) as Service[],
     payees,
     names: Object.fromEntries([

@@ -1,9 +1,10 @@
-// Năm câu mẫu (đặc tả mục 4 và 7.1) kèm đầu ra tách lệnh lưu sẵn: bấm câu mẫu không tốn lượt gọi Gemini.
+// Câu mẫu (đặc tả mục 4 và 7.1): bốn nút trên giao diện (điện và nước gộp một nút) cùng hai câu điện, nước riêng kèm đầu ra tách lệnh lưu sẵn: bấm câu mẫu không tốn lượt gọi Gemini.
 // Người dùng sửa câu thì không còn khớp nguyên văn, route parse gọi Gemini như lệnh mới.
 import type { Service } from "./mandate";
 import type { ParsedRaw } from "./normalize";
 
-export type Sample = { service: Service; label: string; text: string; raw: ParsedRaw };
+/** hidden: không hiện thành nút câu mẫu nhưng vẫn dùng đầu ra lưu sẵn khi người dùng gõ đúng nguyên văn. icon: ghi đè biểu tượng nút. */
+export type Sample = { service: Service; label: string; text: string; raw: ParsedRaw; hidden?: boolean; icon?: string };
 
 export const SAMPLES: Sample[] = [
   {
@@ -14,12 +15,18 @@ export const SAMPLES: Sample[] = [
       escalate_text: "Sau 21 giờ thì hỏi tôi", missing: [] },
   },
   {
-    service: "electricity", label: "Tiền điện",
+    // Một nút cho cả điện lẫn nước: lượt 1/2 tiền điện, lượt 2/2 tiền nước cùng địa điểm và kỳ (đặc tả 4.3).
+    service: "electricity", label: "Tiền điện/nước", icon: "⚡💧",
+    text: "Đóng cả tiền điện lẫn tiền nước nhà mẹ kỳ tháng 10/2026.",
+    raw: { service: "electricity", place_alias: "nhà mẹ", period_text: "kỳ tháng 10/2026", budget_text: null, missing: ["multiple_services"] },
+  },
+  {
+    service: "electricity", label: "Tiền điện", hidden: true,
     text: "Thanh toán tiền điện nhà mẹ kỳ tháng 10/2026.",
     raw: { service: "electricity", place_alias: "nhà mẹ", period_text: "kỳ tháng 10/2026", budget_text: null, missing: [] },
   },
   {
-    service: "water", label: "Tiền nước",
+    service: "water", label: "Tiền nước", hidden: true,
     text: "Đóng hết tiền nước còn nợ của căn hộ của tôi.",
     raw: { service: "water", place_alias: "căn hộ của tôi", period_text: null, budget_text: null, missing: [] },
   },

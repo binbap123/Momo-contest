@@ -176,3 +176,89 @@ describe("chuẩn hoá lệnh điện/nước", () => {
     expect(d.choices?.placeId.map((c) => c.id)).toEqual(["place_nha_me", "place_can_ho"]);
   });
 });
+
+// Lỗi tìm thấy khi chạy thật 01/12: Gemini đặt "mẹ" vào contact_alias (ô gói data), để trống place_alias -> câu tự gõ không ra địa điểm.
+describe("địa điểm và kỳ khi Gemini bỏ sót", () => {
+  const base = { service: "electricity" as const, period_text: "tháng 10/2026", budget_text: null, missing: [] };
+
+  it("'mẹ' nằm ở contact_alias vẫn ra nhà mẹ", () => {
+    const d = normalizeParsed({ ...base, contact_alias: "mẹ" }, { now: NOW, text: "Thanh toán tiền điện nhà mẹ kỳ tháng 10/2026" });
+    expect(d.conditions.placeId).toBe("place_nha_me");
+    expect(d.missing).toEqual([]);
+  });
+
+  it("không có bí danh nào: tìm trong câu gốc, kể cả gõ không dấu; bí danh dài nhất thắng", () => {
+    expect(normalizeParsed(base, { now: NOW, text: "Đóng tiền điện căn hộ của tôi tháng 10/2026" }).conditions.placeId).toBe("place_can_ho");
+    expect(normalizeParsed(base, { now: NOW, text: "dong tien dien nha me thang 10/2026" }).conditions.placeId).toBe("place_nha_me");
+    expect(normalizeParsed(base, { now: NOW, text: "dong tien dien can ho cua toi" }).conditions.placeId).toBe("place_can_ho");
+  });
+
+  it("câu không dấu không khớp nhầm bí danh một chữ ('ma', 'me'); hai nơi cùng được nhắc thì hỏi", () => {
+    expect(normalizeParsed(base, { now: NOW, text: "dong tien dien ma khach PN01" }).missing).toContain("placeId");
+    const d = normalizeParsed(base, { now: NOW, text: "Đóng tiền điện nhà mẹ và căn hộ của tôi" });
+    expect(d.missing).toContain("placeId");
+  });
+
+  it("kỳ gõ không dấu; Gemini bỏ trống kỳ thì đọc lại câu gốc", () => {
+    expect(normalizeParsed({ ...base, place_alias: "nhà mẹ", period_text: "thang truoc" }, { now: NOW }).conditions.period).toBe("2026-10");
+    expect(normalizeParsed({ ...base, place_alias: "nhà mẹ", period_text: null }, { now: NOW, text: "dong dien nha me thang 9/2026" })
+      .conditions.period).toBe("2026-09");
+    expect(normalizeParsed({ ...base, place_alias: "nhà mẹ", period_text: null }, { now: NOW, text: "Đóng tiền điện nhà mẹ" }).conditions.period)
+      .toBeNull();
+  });
+});
+
+// Đặc tả 4.3: "đóng cả điện lẫn nước" -> mời tạo hai lượt duyệt chi riêng, không hỏi một trường lạ.
+describe("lệnh có cả điện lẫn nước", () => {
+  const text = "Đóng cả tiền điện lẫn tiền nước nhà mẹ kỳ tháng 10/2026";
+  const raw = (over = {}) => ({ service: "electricity" as const, place_alias: "nhà mẹ", period_text: "kỳ tháng 10/2026",
+    budget_text: null, missing: ["multiple_services"], ...over });
+
+  it("thẻ đầu là tiền điện, lượt sau là tiền nước cùng địa điểm và kỳ; 'multiple_services' không thành trường phải hỏi", () => {
+    const d = normalizeParsed(raw(), { now: NOW, text });
+    expect(d.service).toBe("electricity");
+    expect(d.missing).toEqual([]);
+    expect(d.followUp).toEqual({ service: "water", placeId: "place_nha_me", period: "2026-10" });
+  });
+
+  it("Gemini bỏ sót 'multiple_services': câu gốc vẫn cho biết còn lượt nước (cả câu gõ không dấu)", () => {
+    expect(normalizeParsed(raw({ missing: [] }), { now: NOW, text }).followUp?.service).toBe("water");
+    const d = normalizeParsed(raw({ missing: [], place_alias: "nhà mẹ" }), { now: NOW, text: "dong dien nuoc nha me thang 10/2026" });
+    expect(d.followUp?.service).toBe("water");
+  });
+
+  it("thẻ đầu là tiền nước thì lượt sau là tiền điện; chưa rõ địa điểm thì lượt sau cũng chưa có địa điểm", () => {
+    const d = normalizeParsed(raw({ service: "water", place_alias: null }), { now: NOW, text: "Trả tiền nước và tiền điện tháng 10/2026" });
+    expect(d.followUp).toEqual({ service: "electricity", period: "2026-10" });
+    expect(d.missing).toEqual(["placeId"]);
+  });
+
+  it("nút câu mẫu 'Tiền điện/nước' dùng đầu ra lưu sẵn: lượt 1 điện, lượt 2 nước nhà mẹ kỳ 10/2026", async () => {
+    const { cachedParse, SAMPLES } = await import("@/core/samples");
+    const s = SAMPLES.find((x) => x.label === "Tiền điện/nước")!;
+    const d = normalizeParsed(cachedParse(s.text)!, { now: NOW, text: s.text });
+    expect(d.conditions).toMatchObject({ service: "electricity", placeId: "place_nha_me", period: "2026-10" });
+    expect(d.missing).toEqual([]);
+    expect(d.followUp).toEqual({ service: "water", placeId: "place_nha_me", period: "2026-10" });
+    expect(SAMPLES.filter((x) => !x.hidden).map((x) => x.label)).toEqual(["Vé xe", "Tiền điện/nước", "Vé phim", "Gói data"]);
+    expect(cachedParse("Thanh toán tiền điện nhà mẹ kỳ tháng 10/2026.")).not.toBeNull(); // câu điện riêng vẫn lưu sẵn
+  });
+
+  it("Gemini không xếp được dịch vụ ('unknown') nhưng câu có cả hai: bắt đầu từ tiền điện", () => {
+    const d = normalizeParsed(raw({ service: "unknown" }), { now: NOW, text });
+    expect(d.service).toBe("electricity");
+    expect(d.followUp?.service).toBe("water");
+  });
+
+  it("chỉ một dịch vụ thì không có lượt sau; 'điện thoại' không bị hiểu là tiền điện", () => {
+    expect(normalizeParsed(raw({ missing: [] }), { now: NOW, text: "Thanh toán tiền điện nhà mẹ kỳ tháng 10/2026" }).followUp).toBeUndefined();
+    const w = normalizeParsed(raw({ service: "water", missing: [] }), { now: NOW, text: "Đóng tiền nước nhà mẹ, xong nhắn điện thoại cho tôi" });
+    expect(w.followUp).toBeUndefined();
+  });
+
+  it("nhiều dịch vụ khác loại (vé xe + tiền điện): báo giao việc riêng, không có nút lập lượt", () => {
+    const d = normalizeParsed(raw({ missing: ["multiple_services"] }), { now: NOW, text: "Đóng tiền điện nhà mẹ tháng 10/2026 rồi đặt vé xe đi Đà Lạt" });
+    expect(d.followUp).toEqual({ service: null });
+    expect(d.missing).toEqual([]);
+  });
+});
