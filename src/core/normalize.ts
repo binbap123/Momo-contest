@@ -6,6 +6,7 @@ import { places, resolvePlace, type Place } from "@/services/utility/data";
 import { accentDateWords, deaccent } from "./text";
 import { cities, meansAnyOperator, operators, resolveCity, resolveOperators } from "@/services/bus/data";
 import { cinemas, findCinemaInText, findMovieInText, meansAnyCinema, movies, resolveCinema, resolveMovie } from "@/services/movie/data";
+import { applyIntent, type IntentReport } from "./intent";
 
 export const VN_TZ = "Asia/Ho_Chi_Minh";
 
@@ -282,6 +283,8 @@ export type Draft = {
   /** Lệnh có nhiều dịch vụ (đặc tả 4.3: "đóng cả điện lẫn nước" -> mời tạo hai lượt duyệt chi riêng).
    * Thẻ này lập cho dịch vụ đầu; followUp là lượt còn lại. service null = dịch vụ khác loại, người dùng giao việc riêng. */
   followUp?: FollowUp;
+  /** Kết quả đối chiếu với câu gốc (core/intent.ts): câu hỏi làm rõ, hiệu chỉnh, mặc định. Không nằm trong conditions. */
+  intent?: IntentReport;
 };
 
 export type FollowUp = { service: "electricity" | "water"; placeId?: string; period?: string | null } | { service: null };
@@ -366,7 +369,16 @@ function partNearDate(text: string | null | undefined): string {
   return m ? accentDateWords(m[1]) : "";
 }
 
-export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date; text?: string }): Draft {
+/**
+ * Đầu ra AI -> bản nháp giấy ủy quyền. Có câu gốc thì đối chiếu thêm ý nghĩa (core/intent.ts): ngân sách, tuyến xe,
+ * ghế cạnh nhau, combo, gia hạn. intent: false chỉ dùng để đo so với trước khi có bước đối chiếu (bộ đánh giá).
+ */
+export function normalizeParsed(raw: ParsedRaw, ctx: { now: Date; text?: string; intent?: boolean }): Draft {
+  const draft = normalizeRaw(raw, ctx);
+  return ctx.text?.trim() && ctx.intent !== false ? applyIntent(draft, ctx.text) : draft;
+}
+
+function normalizeRaw(raw: ParsedRaw, ctx: { now: Date; text?: string }): Draft {
   const missing: string[] = [];
   const assumptions: string[] = [];
   const choices: NonNullable<Draft["choices"]> = {};

@@ -14,7 +14,8 @@
     "db:generate": "drizzle-kit generate",
     "db:seed": "tsx --env-file=.env.local src/db/seed.ts",
     "eval:parse": "tsx --env-file=.env.local eval/run-parse.ts",
-    "eval:verify": "tsx eval/run-verify.ts"
+    "eval:verify": "tsx eval/run-verify.ts",
+    "eval:intent": "tsx eval/run-intent.ts"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",
