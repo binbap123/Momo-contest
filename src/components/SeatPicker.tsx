@@ -71,7 +71,7 @@ export function SeatPicker({ data, picked, onChange, disabled }: {
                     return (
                       <button key={s.code} type="button" disabled={disabled || isTaken} onClick={() => toggle(s.code)}
                         aria-pressed={isPicked} aria-label={`Ghế ${s.code}${isTaken ? ", đã bán" : isPicked ? ", đang chọn" : ""}`}
-                        className={`size-8 rounded-md border text-xs font-semibold transition-colors disabled:cursor-not-allowed ${cls}`}>
+                        className={`size-8 rounded-md border font-semibold transition-colors disabled:cursor-not-allowed ${isTaken ? "text-base" : "text-xs"} ${cls}`}>
                         {isTaken ? "×" : s.number}
                       </button>
                     );

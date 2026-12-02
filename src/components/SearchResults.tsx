@@ -39,7 +39,10 @@ export function SearchResults({ service, result, selected, onSelect, onCreate, b
   const canPick = selectable && !ordered && !locked;
   return (
     <div className="space-y-4">
-      <Notice tone={st.tone} title={st.title} live="polite">{result.message}</Notice>
+      {/* Có lựa chọn đạt: thẻ bên dưới đã ghi đủ giờ, nơi, chỗ, giá nên thông báo chỉ nói trạng thái; các trạng thái khác giữ câu của máy chủ. */}
+      {result.status === "found" && result.options.length > 0
+        ? <p role="status" className="sr-only">{`${st.title}: ${result.options.length} lựa chọn đạt đủ điều kiện, đã chọn sẵn.`}</p>
+        : <Notice tone={st.tone} title={st.title} live="polite">{result.message}</Notice>}
       {locked && <Notice tone="amber" icon="edit" title="Kết quả theo điều kiện cũ">{locked}</Notice>}
 
       {result.options.length > 0 && (

@@ -197,7 +197,8 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
   }
 
   const timeRange = (key: string, label: string, from: string, to: string) => (
-    <Field key={key} fieldKey={from} label={label} tone={tone(from) === "ok" ? tone(to) : tone(from)}>
+    <Field key={key} fieldKey={from} label={label} tone={tone(from) === "ok" ? tone(to) : tone(from)}
+      hint={str(from) && str(to) ? `Từ ${str(from)} đến ${str(to)} (giờ 24h)` : undefined}>
       <div className="flex items-center gap-2">{time(from, `${label}: từ`)}<Icon name="arrowRight" className="size-4 text-ink-3" />{time(to, `${label}: đến`)}</div>
     </Field>
   );
@@ -484,7 +485,7 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
       {error && !empty && <Notice tone="red" live="assertive">{error}</Notice>}
 
       <div className="flex flex-col gap-3 border-t border-stroke pt-4 sm:flex-row sm:items-center">
-        <Legend />
+        <Legend missing={missing.size > 0 || errorSet.size > 0} assumed={assumed.size > 0} />
         <div className="hidden flex-1 sm:block" />
         <div className="flex flex-col gap-1.5 sm:items-end">
           <Button size="lg" busy={busy} icon={empty ? undefined : dirty || !confirmed ? "lock" : expired ? "refresh" : "checkCircle"}
@@ -678,11 +679,13 @@ function Field({ label, tone, hint, children, wide, htmlFor, fieldKey }: {
   );
 }
 
-function Legend() {
+/** Chú thích màu ô: chỉ hiện loại đang có trên thẻ (không còn ô thiếu thì không nhắc "Thiếu"). */
+function Legend({ missing, assumed }: { missing: boolean; assumed: boolean }) {
+  if (!missing && !assumed) return null;
   return (
     <div className="flex flex-wrap gap-2 text-xs">
-      <Badge tone="red" icon="warning">Thiếu: cần bạn điền</Badge>
-      <Badge tone="amber" icon="sparkle">AI tự hiểu: kiểm tra lại</Badge>
+      {missing && <Badge tone="red" icon="warning">Thiếu: cần bạn điền</Badge>}
+      {assumed && <Badge tone="amber" icon="sparkle">AI tự hiểu: kiểm tra lại</Badge>}
     </div>
   );
 }

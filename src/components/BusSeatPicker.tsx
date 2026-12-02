@@ -81,9 +81,9 @@ export function BusSeatPicker({ data, picked, onChange, disabled }: {
       : "border-stroke-strong bg-surface text-ink-2 hover:border-brand-500 hover:bg-brand-50";
     const pos = positionsOf(data, s).map((p) => (p === "window" ? "cạnh cửa sổ" : "cạnh lối đi")).join(", ");
     return (
-      <button key={s.code} type="button" disabled={disabled || isTaken || off} onClick={() => toggle(s.code)} aria-pressed={isPicked}
+      <button key={s.code} type="button" disabled={disabled || isTaken || off} onClick={() => toggle(s.code)} aria-pressed={isPicked} title={isTaken ? "Đã bán" : undefined}
         aria-label={`Giường ${s.code}, ${DECK_NAME[s.deck].toLowerCase()}, hàng ${s.row}${pos ? `, ${pos}` : ""}${isTaken ? ", đã bán" : isPicked ? ", đang chọn" : off ? ", khác tầng đã dặn" : ""}`}
-        className={`h-9 w-11 rounded-md border text-xs font-semibold transition-colors disabled:cursor-not-allowed ${cls}`}>
+        className={`h-9 w-11 rounded-md border font-semibold transition-colors disabled:cursor-not-allowed ${isTaken ? "text-base" : "text-xs"} ${cls}`}>
         {isTaken ? "×" : s.code}
       </button>
     );
@@ -105,7 +105,9 @@ export function BusSeatPicker({ data, picked, onChange, disabled }: {
           <section key={deck} aria-label={DECK_NAME[deck]}
             className={`rounded-ctl-lg border bg-surface p-3 ${data.deck !== "any" && data.deck !== deck ? "border-stroke opacity-70" : "border-stroke"}`}>
             <div className="mb-2 flex items-center justify-between text-sm">
-              <span className="font-semibold text-ink">{DECK_NAME[deck]}</span>
+              <span className="font-semibold text-ink">{DECK_NAME[deck]}
+                {data.deck !== "any" && data.deck !== deck && <span className="ml-1.5 font-normal text-ink-3">· không đúng lời dặn, không chọn được</span>}
+              </span>
               <span className="money text-ink-3">{vnd(data.priceVnd[deck])}/giường</span>
             </div>
             <div className="mb-2 flex items-center gap-1.5 text-xs text-ink-3"><Icon name="arrowRight" className="size-3.5 -rotate-90" />Đầu xe</div>

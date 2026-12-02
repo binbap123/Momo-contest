@@ -10,14 +10,14 @@ import { SearchResults } from "./SearchResults";
 import { OrderPanel } from "./OrderPanel";
 import { HistoryPanel } from "./HistoryPanel";
 import { Badge, Button, Drawer, Notice, Spinner, StepDot, StepSection, scrollToEl } from "./ui";
-import { Icon, ServiceIcon, servicesOfIcon } from "./icons";
-import { STEP_TITLES, flowView, reachable, remainingLabel, validity, type StepId } from "./flow";
+import { Icon, ServiceIcon } from "./icons";
+import { STEP_SHORT, STEP_TITLES, flowView, reachable, remainingLabel, validity, type StepId } from "./flow";
 import { useNow } from "./useNow";
 import { conditionSummary } from "./conditions";
 import { ScenarioGuide } from "./ScenarioGuide";
+import { MAX_TEXT, TaskComposer, type ComposerHandle } from "./TaskComposer";
 
 const SESSION_KEY = "vi-uy-quyen:session";
-const MAX_TEXT = 500;
 
 function readStored(): string | null {
   try { return localStorage.getItem(SESSION_KEY); } catch { return null; }
@@ -35,7 +35,6 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
   const [resetting, setResetting] = useState(false);
   const [toolsMsg, setToolsMsg] = useState<string | null>(null);
 
-  const [text, setText] = useState("");
   const [parsing, setParsing] = useState(false);
   const [parseError, setParseError] = useState<{ message: string; manual: boolean } | null>(null);
 
@@ -63,7 +62,7 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
 
-  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const composer = useRef<ComposerHandle>(null);
 
   /** Mở một bước và cuộn tới (sau khi React vẽ xong). */
   const goStep = useCallback((n: StepId, patch: Partial<Record<StepId, boolean>> = {}) => {
@@ -128,6 +127,7 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
   // ------------------------------------------------------------ Luồng
 
   async function submit() {
+    const text = composer.current?.get() ?? "";
     if (!sessionId || !text.trim()) return;
     setParsing(true);
     setParseError(null);
@@ -143,7 +143,7 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
   async function manual(service: Service) {
     if (!sessionId) return;
     setParsing(true);
-    const r = await api<MandateDraft>("/api/mandate/manual", { sessionId, service, text: text.trim() });
+    const r = await api<MandateDraft>("/api/mandate/manual", { sessionId, service, text: (composer.current?.get() ?? "").trim() });
     setParsing(false);
     if ("error" in r) { setParseError({ message: r.error, manual: true }); return; }
     setParseError(null);
@@ -219,9 +219,9 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
   function newTask() {
     clearFlow();
     setTurn(null);
-    setText("");
+    composer.current?.set("");
     setParseError(null);
-    requestAnimationFrame(() => { scrollToEl(document.getElementById("step-1")); inputRef.current?.focus({ preventScroll: true }); });
+    requestAnimationFrame(() => { scrollToEl(document.getElementById("step-1")); composer.current?.focus(); });
   }
 
   const service = (confirmed?.conditions.service ?? draft?.conditions.service) as Service | undefined;
@@ -290,40 +290,7 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
             summary={draft && <p className="text-[15px] leading-relaxed text-ink">“{draft.rawText || "(nhập tay)"}”</p>}>
             <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
               <p className="text-[15px] text-ink-2">Gõ việc cần làm bằng tiếng Việt. Ví lập giấy ủy quyền để bạn kiểm tra, rồi chỉ trả khi đơn cuối khớp và bạn bấm duyệt.</p>
-              <div>
-                <label htmlFor="task-text" className="mb-1.5 block text-sm font-medium text-ink-2">Yêu cầu của bạn</label>
-                <textarea id="task-text" ref={inputRef} value={text} onChange={(e) => setText(e.target.value)} rows={3} maxLength={MAX_TEXT}
-                  aria-describedby="task-hint"
-                  onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void submit(); } }}
-                  placeholder="Ví dụ: Thanh toán tiền điện nhà mẹ kỳ tháng 10/2026, tối đa 600.000đ."
-                  className="field resize-none text-base leading-relaxed" />
-                <div id="task-hint" className="mt-1 flex justify-between gap-3 text-xs text-ink-3">
-                  <span>Ctrl + Enter để gửi nhanh</span>
-                  <span className="money">{text.length}/{MAX_TEXT}</span>
-                </div>
-              </div>
-
-              <fieldset>
-                <legend className="mb-2 text-sm font-medium text-ink-2">Hoặc bắt đầu từ câu mẫu</legend>
-                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                  {catalog.samples.map((s) => {
-                    const on = text === s.text;
-                    return (
-                      <button key={s.label} type="button" title={s.text} aria-pressed={on}
-                        onClick={() => { setText(s.text); inputRef.current?.focus(); }}
-                        className={`flex flex-col items-start gap-2 rounded-ctl-lg border p-3 text-left transition-[border-color,background-color,box-shadow] hover:border-brand-500 hover:shadow-e4 ${on ? "border-brand-600 bg-brand-50/60" : "border-stroke bg-surface"}`}>
-                        <span className="flex gap-1">{servicesOfIcon(s.icon, s.service).map((x) => <ServiceIcon key={x} service={x} />)}</span>
-                        <span className="text-sm font-semibold text-ink">{s.label}</span>
-                        <span className="line-clamp-2 text-xs text-ink-3">{s.text}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </fieldset>
-
-              <div className="flex flex-wrap items-center justify-end gap-3">
-                <Button type="submit" size="lg" icon="send" busy={parsing} disabled={!sessionId || !text.trim()}>Giao việc</Button>
-              </div>
+              <TaskComposer ref={composer} samples={catalog.samples} busy={parsing} ready={!!sessionId} onSubmit={() => void submit()} />
 
               {parseError && (
                 <Notice tone={parseError.manual ? "amber" : "red"} live="assertive"
@@ -405,7 +372,6 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
         <aside className="lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:self-start lg:overflow-y-auto lg:pb-2">
           <Drawer open={historyOpen} onClose={closeHistory} title="Ví và lịch sử" icon="receipt" desktopStatic label="Ví và lịch sử">
             <div className="space-y-4">
-              <WalletCard balance={state?.balanceVnd} />
               <HistoryPanel state={state} catalog={catalog} />
             </div>
           </Drawer>
@@ -417,11 +383,11 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
         <DemoTools sessionId={sessionId} resetting={resetting} message={toolsMsg} catalog={catalog}
           onFill={(t) => {
             // Điền câu của ca thử vào ô giao việc; đóng ngăn kéo rồi mới focus (ngăn kéo trả focus về nút mở khi đóng).
-            setText(t);
+            composer.current?.set(t);
             setParseError(null);
             setOpen((o) => ({ ...o, 1: true }));
             setToolsOpen(false);
-            setTimeout(() => { scrollToEl(document.getElementById("step-1")); inputRef.current?.focus({ preventScroll: true }); }, 80);
+            setTimeout(() => { scrollToEl(document.getElementById("step-1")); composer.current?.focus(); }, 80);
           }}
           onReset={resetSession} onNewSession={() => { setToolsMsg(null); clearFlow(); void createSession().then(() => setToolsMsg("Đã tạo phiên mới.")); }} />
       </Drawer>
@@ -444,7 +410,9 @@ function Stepper({ view, onGo }: { view: ReturnType<typeof flowView>; onGo: (n: 
                 className={`flex w-full flex-col items-center gap-1 rounded-ctl px-1 py-2 text-center transition-colors sm:flex-row sm:gap-2 sm:px-2.5 sm:text-left ${current ? "bg-brand-50" : "hover:bg-surface-2"} disabled:cursor-default disabled:hover:bg-transparent`}>
                 <StepDot step={n} state={st} />
                 <span className="min-w-0">
-                  <span className={`block text-xs font-semibold leading-tight sm:text-sm ${st === "todo" ? "text-ink-3" : "text-ink"}`}>{STEP_TITLES[n]}</span>
+                  <span className={`block text-xs font-semibold leading-tight sm:text-sm ${st === "todo" ? "text-ink-3" : "text-ink"}`}>
+                    <span className="sm:hidden">{STEP_SHORT[n]}</span><span className="hidden sm:inline">{STEP_TITLES[n]}</span>
+                  </span>
                   {view.note[n] && <span className={`hidden text-xs sm:block ${st === "stale" || view.note[n]?.startsWith("Đã sửa") ? "text-warning" : "text-ink-3"}`}>{view.note[n]}</span>}
                 </span>
               </button>
@@ -468,27 +436,16 @@ function ConfirmedSummary({ confirmed, catalog }: { confirmed: Confirmed; catalo
           : <Badge tone="green" icon="checkCircle">Đã xác nhận · phiên bản {confirmed.version}</Badge>}
         {!v?.expired && <span className={v?.soon ? "font-medium text-warning" : "text-ink-3"}>Hiệu lực đến {dateTime(confirmed.expiresAt)}{v ? ` (${remainingLabel(v)})` : ""}</span>}
       </div>
-      <ul className="flex flex-wrap gap-1.5" aria-label="Điều kiện đã xác nhận">
+      {/* Mobile: một đoạn gọn thay cho cột chip dài; từ sm: các chip */}
+      <p className="leading-relaxed text-ink-2 sm:hidden">
+        {items.map((i, k) => <span key={i.key}>{k > 0 && " · "}{i.label}: <b className="font-semibold text-ink">{i.value}</b></span>)}
+      </p>
+      <ul className="hidden flex-wrap gap-1.5 sm:flex" aria-label="Điều kiện đã xác nhận">
         {items.map((i) => (
           <li key={i.key} className="rounded-ctl bg-surface-3 px-2.5 py-1 text-ink-2">{i.label}: <b className="font-semibold text-ink">{i.value}</b></li>
         ))}
       </ul>
     </div>
-  );
-}
-
-function WalletCard({ balance }: { balance: number | undefined }) {
-  return (
-    <section className="rounded-card border border-stroke bg-surface p-4 shadow-e2" aria-label="Số dư">
-      <div className="flex items-center gap-3">
-        <span className="flex size-10 items-center justify-center rounded-xl bg-brand-50 text-brand-700"><Icon name="wallet" /></span>
-        <div>
-          <div className="text-sm text-ink-3">Số dư thử nghiệm</div>
-          <div className="money text-2xl font-bold text-ink">{balance === undefined ? "…" : vnd(balance)}</div>
-        </div>
-      </div>
-      <p className="mt-2.5 text-sm text-ink-3">Không dùng tiền thật. Mỗi biên nhận ghi rõ nguồn tiền: ví thử nghiệm hoặc MoMo sandbox.</p>
-    </section>
   );
 }
 
