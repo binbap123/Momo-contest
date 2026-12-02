@@ -3,6 +3,7 @@
 import type { z } from "zod";
 import type { BusCond } from "@/core/mandate";
 import { formatVnd } from "@/core/normalize";
+import { budgetFit, dateVN, escalateFits, timeFit, type Fit } from "@/core/fits";
 import {
   type Deck, type Layout, type Seat, type Trip, DECK_LABEL, POSITION_LABEL, ZONE_LABEL, arrivalLabel, cityById, isAdjacentGroup,
   layoutById, operatorById, positionsOf, resolveCity, resolveOperator, SALES_CUTOFF_MIN, salesClosed, salesClosedReason, seatLabel, seatOf, tripLabel, trips, zoneOf,
@@ -158,6 +159,8 @@ export type TripOption = {
   seatLabels: string[];
   totalVnd: number;
   escalate: string[];    // mốc "phải hỏi" mà chuyến chạm (rỗng = không cần hỏi)
+  /** Vì sao phù hợp: từng điều kiện đã dặn mà chuyến đạt (đặc tả 7.3). */
+  fits: Fit[];
   /** Sơ đồ giường để người dùng đổi giường AI gợi ý; máy chủ kiểm lại lựa chọn khi tạo đơn (checkBusSeatChoice). */
   seatMap: BusSeatMap;
 };
@@ -180,6 +183,27 @@ export type BusSearch = {
   escalated: TripOption[]; // đạt điều kiện nhưng chạm mốc "phải hỏi" (XE-02)
   excluded: { tripId: string; label: string; reasons: Mismatch[] }[];
 };
+
+/** Các điều kiện đã dặn mà chuyến và nhóm giường đạt, ghi giá trị thực tế (dùng cho "Vì sao phù hợp"). */
+export function busFits(c: BusConditions, trip: Trip, seats: Seat[], total: number): Fit[] {
+  const layout = layoutById(trip.layoutId)!;
+  const zone = c.zone ?? "any", position = c.position ?? "any";
+  const seatParts = [
+    c.deck !== "any" ? DECK_LABEL[c.deck] : null,
+    c.seatsAdjacent && seats.length > 1 ? "cạnh nhau" : null,
+    zone !== "any" ? `ở ${ZONE_LABEL[zone]}` : null,
+    position !== "any" ? `có giường ${POSITION_LABEL[position]} (${seats.filter((s) => positionsOf(layout, s).includes(position)).map((s) => s.code).join(", ")})` : null,
+  ].filter(Boolean);
+  const operatorIds = allowedOperatorIds(c);
+  return [
+    { key: "route", label: "Tuyến", detail: `${c.origin} → ${c.destination}, ngày ${dateVN(c.date)}` },
+    timeFit("Giờ chạy", trip.departAt, c.departFrom, c.departTo),
+    ...(operatorIds ? [{ key: "operator", label: "Nhà xe", detail: `${operatorById(trip.operatorId)?.name ?? trip.operatorId}, đúng nhà xe đã dặn` }] : []),
+    { key: "seats", label: "Giường", detail: `${seats.map((s) => s.code).join(", ")}${seatParts.length ? `: ${seatParts.join(", ")}` : ""}, còn trống` },
+    budgetFit(total, c.budget),
+    ...escalateFits(c.escalateIf, trip.departAt),
+  ];
+}
 
 export const optionIdOf = (tripId: string, seats: string[]) => `${tripId}:${seats.join("+")}`;
 
@@ -255,6 +279,7 @@ export function searchBus(c: BusConditions, booked: Record<string, string[]> = {
       id: optionIdOf(trip.id, seats), tripId: trip.id, label: `${label} · ${seats.join(", ")} · ${formatVnd(total)}`,
       operatorName: operatorById(trip.operatorId)?.name ?? trip.operatorId, departAt: trip.departAt,
       arrival: arrivalLabel(trip), seats, seatLabels: best.map(seatLabel), totalVnd: total, escalate: escalateHits(c, trip),
+      fits: busFits(c, trip, best, total),
       seatMap: { seats: layoutById(trip.layoutId)!.seats, taken: [...taken], priceVnd: trip.priceVnd, quantity: c.quantity,
         seatsAdjacent: c.seatsAdjacent, deck: c.deck, zone: c.zone ?? "any", position: c.position ?? "any", budget: c.budget },
     };

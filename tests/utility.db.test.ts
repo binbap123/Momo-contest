@@ -191,7 +191,11 @@ describe.skipIf(!TEST_DB)("điện/nước trên database thật", async () => {
 
   it("tra cứu: hóa đơn đã trả thì dừng, mã lạ thì báo không có; hóa đơn của địa điểm khác bị từ chối khi tạo đơn", async () => {
     const s = await createSession();
+    // Vì sao phù hợp (đặc tả 7.3): hóa đơn còn nợ thì có lý do; hóa đơn đã trả thì ví dừng, không có lý do "phù hợp"
+    const found = await search(await newMandate(s, elec()));
+    expect((found.options[0].data.fits as { key: string }[]).map((f) => f.key)).toEqual(["place", "provider", "bills", "amount"]);
     const paid = await search(await newMandate(s, elec({ billCodes: ["HDD-2609-004417"] })));
+    expect(paid.options[0].data.fits).toBeUndefined();
     expect(paid.status).toBe("stop");
     const none = await search(await newMandate(s, water({ billCodes: ["HDN-2607-581274"] })));
     expect(none.status).toBe("none");

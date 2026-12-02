@@ -7,6 +7,7 @@ import { billPayments, bills, type MandateRow } from "@/db/schema";
 import type { ElecCond, WaterCond } from "@/core/mandate";
 import type { NewOrder, SearchOption, SearchResult } from "@/core/service-api";
 import { formatVnd } from "@/core/normalize";
+import type { Fit } from "@/core/fits";
 import {
   type Place, type UtilityService, SERVICE_LABEL, dueDateOf, formatPeriod, maskCode, placeById, providerById,
 } from "./data";
@@ -142,6 +143,18 @@ export async function lookupBills(tx: Tx, mandate: MandateRow): Promise<SearchRe
       ...(b ? { withinBudget: b.op === "lte" ? total <= b.amountVnd : total < b.amountVnd } : {}),
     },
   };
+  // Vì sao phù hợp (đặc tả 7.3): chỉ khi mọi hóa đơn còn nợ và trong hạn mức (không thì ví dừng / chặn, không có gì để "phù hợp").
+  const withinCap = !b || (b.op === "lte" ? total <= b.amountVnd : total < b.amountVnd);
+  if (rows.every((r) => r.status === "unpaid") && withinCap) {
+    const fits: Fit[] = [
+      { key: "place", label: "Địa điểm", detail: `${place.name}, mã khách ${maskCode(acc.customerCode)} lấy từ danh bạ` },
+      { key: "provider", label: "Đơn vị thu", detail: `${providerById(acc.providerId)?.name ?? acc.providerId}, người nhận đã xác minh` },
+      { key: "bills", label: "Hóa đơn", detail: `Đúng ${rows.length} hóa đơn bạn đã chọn (${rows.map((r) => `kỳ ${formatPeriod(r.period)}`).join(", ")}), còn nợ` },
+      { key: "amount", label: "Số tiền", detail: `${formatVnd(total)}, đúng số phải trả trong sổ công nợ` },
+      ...(b ? [{ key: "total", label: "Hạn mức", detail: `${formatVnd(total)} ${b.op === "lte" ? "≤" : "<"} hạn mức ${formatVnd(b.amountVnd)}` }] : []),
+    ];
+    option.data.fits = fits;
+  }
   const paid = rows.filter((r) => r.status !== "unpaid");
   if (paid.length) {
     const which = paid.map((r) => `kỳ ${formatPeriod(r.period)}`).join(", ");

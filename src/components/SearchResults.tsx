@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import type { SearchOption, SearchResult, Service } from "./types";
 import { vnd } from "./format";
-import { Badge, Button, Notice } from "./ui";
+import { Badge, Button, FitList, Notice, type FitItem } from "./ui";
 import { Icon } from "./icons";
 import { SeatPicker, seatProblem, type SeatPickData } from "./SeatPicker";
 import { BusSeatPicker, busSeatProblem, busSeatTotal, type BusSeatMapData } from "./BusSeatPicker";
@@ -55,7 +55,8 @@ export function SearchResults({ service, result, selected, onSelect, onCreate, b
                 <BusSeatPicker data={busMap(o)!} picked={seatsOf(selected)} disabled={!canPick}
                   onChange={(seats) => onSelect(`${String(o.data.tripId)}:${[...seats].sort().join("+")}`)} />
               ) : null}
-              pickedSeats={(service === "movie" || busMap(o)) && isSelected(o) ? seatsOf(selected) : null} />
+              pickedSeats={(service === "movie" || busMap(o)) && isSelected(o) ? seatsOf(selected) : null}
+              seatError={isSelected(o) ? seatError : null} />
           ))}
         </ul>
       )}
@@ -112,9 +113,9 @@ export function SearchResults({ service, result, selected, onSelect, onCreate, b
   );
 }
 
-function OptionCard({ service, option, selectable, disabled, selected, onSelect, recommended, badge, extra, pickedSeats }: {
+function OptionCard({ service, option, selectable, disabled, selected, onSelect, recommended, badge, extra, pickedSeats, seatError }: {
   service: Service; option: SearchOption; selectable: boolean; disabled?: boolean; selected: boolean; onSelect: () => void;
-  recommended?: boolean; badge?: ReactNode; extra?: ReactNode; pickedSeats?: string[] | null;
+  recommended?: boolean; badge?: ReactNode; extra?: ReactNode; pickedSeats?: string[] | null; seatError?: string | null;
 }) {
   const d = option.data;
   // Vé phim / vé xe: hiện ghế, giường người dùng đang chọn thay cho gợi ý của AI.
@@ -159,9 +160,26 @@ function OptionCard({ service, option, selectable, disabled, selected, onSelect,
           </button>
         )
         : <div className={`rounded-ctl-lg border px-4 py-3.5 ${cls}`}>{inner}</div>}
+      {selected && <WhyFits data={d} pickedSeats={pickedSeats ?? null} seatError={seatError ?? null} />}
       {extra}
     </li>
   );
+}
+
+/** Lý do phù hợp của lựa chọn đang chọn. Ghế / giường người dùng tự đổi thì cập nhật dòng đó (máy chủ kiểm lại khi tạo đơn). */
+function WhyFits({ data, pickedSeats, seatError }: { data: Record<string, unknown>; pickedSeats: string[] | null; seatError: string | null }) {
+  const fits = Array.isArray(data.fits) ? (data.fits as FitItem[]) : [];
+  if (!fits.length) return null;
+  const suggested = Array.isArray(data.seats) ? (data.seats as string[]) : [];
+  const changed = pickedSeats !== null && pickedSeats.join("+") !== suggested.join("+");
+  const shown = fits.map((f) => {
+    if (f.key === "seats" && changed) {
+      return seatError ? { ...f, detail: seatError, problem: true } : { ...f, detail: `${pickedSeats!.join(", ")} (bạn tự chọn), đạt các điều kiện đã dặn` };
+    }
+    if (f.key === "total" && changed && !seatError) return { ...f, detail: "Trong ngân sách với ghế bạn chọn" };
+    return f;
+  });
+  return <FitList fits={shown} note="Máy chủ kiểm lại mọi điều kiện khi tạo đơn cuối và trước khi trừ tiền." />;
 }
 
 function renderOption(service: Service, o: SearchOption): { title: ReactNode; sub: ReactNode; price: ReactNode; priceNote?: ReactNode } {

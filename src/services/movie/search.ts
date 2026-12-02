@@ -3,6 +3,7 @@
 import type { z } from "zod";
 import type { MovieCond } from "@/core/mandate";
 import { formatVnd } from "@/core/normalize";
+import { budgetFit, dateVN, escalateFits, timeFit, type Fit } from "@/core/fits";
 import {
   type Room, type Seat, type Show, LANGUAGE_LABEL, cinemaById, isAdjacentGroup, movieById, resolveCinema, resolveMovie,
   roomById, seatLabel, seatOf, showLabel, shows,
@@ -142,6 +143,8 @@ export type ShowOption = {
   priceVnd: number;      // giá một ghế
   totalVnd: number;
   escalate: string[];    // mốc "phải hỏi" mà suất chạm (rỗng = không cần hỏi)
+  /** Vì sao phù hợp: từng điều kiện đã dặn mà suất đạt (đặc tả 7.3). */
+  fits: Fit[];
   // Sơ đồ phòng để người dùng tự chọn ghế (AI chỉ gợi ý `seats`).
   quantity: number;
   seatsAdjacent: boolean;
@@ -219,12 +222,24 @@ export function searchMovie(c: MovieConditions, booked: Record<string, string[]>
     if (reasons.length || !best) { res.excluded.push({ showId: show.id, label, reasons }); continue; }
 
     const seats = best.map((s) => s.code);
+    const zone = c.zone ?? "any";
+    const fits: Fit[] = [
+      { key: "movie", label: "Phim", detail: `${movieById(show.movieId)!.name}, ngày ${dateVN(c.date)}` },
+      { key: "cinema", label: "Rạp", detail: `${cinemaById(show.cinemaId)!.name}${c.cinemaIds === null ? " (bạn cho phép mọi rạp)" : ", đúng rạp đã chọn"}` },
+      timeFit("Giờ chiếu", show.startAt, c.timeFrom, c.timeTo),
+      ...(c.language !== "any" ? [{ key: "language", label: "Phiên bản", detail: `${LANGUAGE_LABEL[show.language]}, đúng yêu cầu` }] : []),
+      ...(c.format ? [{ key: "format", label: "Định dạng", detail: `${show.format}, đúng yêu cầu` }] : []),
+      { key: "seats", label: "Ghế", detail: `${seats.join(", ")}${c.seatsAdjacent && seats.length > 1 ? ": cạnh nhau" : ""}${zone !== "any" ? `, ${ZONE_LABEL[zone]}` : ""}, còn trống` },
+      ...(c.noCombo ? [{ key: "combo", label: "Combo", detail: "Đơn không kèm combo, đúng lời dặn" }] : []),
+      budgetFit(total, c.budget),
+      ...escalateFits(c.escalateIf, show.startAt),
+    ];
     const opt: ShowOption = {
       id: optionIdOf(show.id, seats), showId: show.id, label: `${label} · ghế ${seats.join(", ")} · ${formatVnd(total)}`,
       movieName: movieById(show.movieId)!.name, cinemaName: cinemaById(show.cinemaId)!.name,
       roomName: roomById(show.roomId)!.name, startAt: show.startAt, language: show.language,
       languageLabel: LANGUAGE_LABEL[show.language], format: show.format, seats, seatLabels: best.map(seatLabel),
-      priceVnd: show.priceVnd, totalVnd: total, escalate: escalateHits(c, show),
+      priceVnd: show.priceVnd, totalVnd: total, escalate: escalateHits(c, show), fits,
       quantity: c.quantity, seatsAdjacent: c.seatsAdjacent, budget: c.budget,
       layout: roomById(show.roomId)!.seats.map(({ code, row, number, block }) => ({ code, row, number, block })),
       taken: [...taken].sort(),

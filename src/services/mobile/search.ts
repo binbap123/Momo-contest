@@ -3,6 +3,7 @@
 import type { z } from "zod";
 import type { DataCond } from "@/core/mandate";
 import { formatVnd } from "@/core/normalize";
+import { budgetFit, type Fit } from "@/core/fits";
 import {
   packages, findSubscriber, findCarrier, maskMsisdn, describeQuota, formatDuration, groupOf, GROUP_LABEL,
   type DataPackage, type Subscriber, type PackageGroup,
@@ -88,7 +89,23 @@ export type PackageOption = {
   priceVnd: number; quota: string; days: number; hours: number | null; duration: string; allocation: DataPackage["allocation"]; gb: number;
   network: DataPackage["network"]; scope: string | null; region: DataPackage["region"]; autoRenew: boolean;
   group: PackageGroup; groupLabel: string; hot: boolean; perk: string | null; note: string | null;
+  /** Vì sao phù hợp (chỉ gói đạt đủ điều kiện): từng điều kiện đã dặn mà gói đạt (đặc tả 7.3). */
+  fits?: Fit[];
 };
+
+/** Các điều kiện đã dặn mà gói đạt, ghi giá trị thực tế. */
+function dataFits(p: DataPackage, cond: DataConditions, sub: Subscriber): Fit[] {
+  const need = cond.allocation === "daily" ? `${cond.gb} GB/ngày` : `tổng ${cond.gb} GB`;
+  return [
+    { key: "carrier", label: "Nhà mạng", detail: `${findCarrier(p.carrierId)?.name ?? p.carrierId}, nhận diện từ đầu số ${maskMsisdn(sub.msisdn)}` },
+    { key: "eligible", label: "Thuê bao", detail: `${sub.type === "postpaid" ? "Trả sau" : "Trả trước"}${p.network === "5g" ? ", hỗ trợ 5G" : ""}, đăng ký được gói này` },
+    { key: "quota", label: "Dung lượng", detail: `${describeQuota(p)}, đủ ${need}` },
+    { key: "days", label: "Thời hạn", detail: `${formatDuration(p)} ≥ ${cond.days} ngày cần dùng` },
+    ...(cond.network !== "any" ? [{ key: "network", label: "Mạng", detail: `${NET[p.network]}, đúng yêu cầu` }] : []),
+    { key: "renew", label: "Gia hạn", detail: "Mua một lần, hết gói thì dừng" },
+    budgetFit(p.priceVnd, cond.budget),
+  ];
+}
 
 export type DataSearchResult =
   | { status: "OK"; subscriber: { id: string; carrierId: string; carrierName: string; msisdnMasked: string };
@@ -119,7 +136,7 @@ export function searchDataPackage(cond: DataConditions): DataSearchResult {
       ...[budgetMismatch(p.priceVnd, cond), renewMismatch(p.autoRenew)].filter((m): m is Mismatch => m !== null),
     ];
     if (reasons.length) excluded.push({ option: toOption(p), reasons });
-    else options.push(toOption(p));
+    else options.push({ ...toOption(p), fits: dataFits(p, cond, sub) });
   }
   options.sort((a, b) => a.priceVnd - b.priceVnd || a.id.localeCompare(b.id));
   return {
