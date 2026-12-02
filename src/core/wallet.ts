@@ -10,6 +10,7 @@ import { live as busLive } from "@/services/bus/rules";
 import { live as movieLive } from "@/services/movie/rules";
 import { live as utilityLive } from "@/services/utility/rules";
 import { live as mobileLive } from "@/services/mobile/rules";
+import { withSessionData } from "@/core/session-data";
 
 const liveHooks: Record<Service, LiveHooks> = { bus: busLive, movie: movieLive,
   electricity: utilityLive, water: utilityLive, mobile_data: mobileLive };
@@ -57,7 +58,7 @@ export type PrecheckResult =
  * Chỉ đơn KHỚP mới được tạo giao dịch MoMo; đơn bị chặn được ghi nhật ký như khi duyệt bằng ví.
  */
 export async function precheck(sessionId: string, orderId: string, orderVersion: number): Promise<PrecheckResult> {
-  return db.transaction(async (tx): Promise<PrecheckResult> => {
+  return withSessionData(sessionId, () => db.transaction(async (tx): Promise<PrecheckResult> => {
     const [wallet] = await tx.select().from(wallets).where(eq(wallets.sessionId, sessionId));
     if (!wallet) return { status: "NO_WALLET" };
     const [done] = await tx.select().from(transactions).where(eq(transactions.idempotencyKey, `${orderId}:${orderVersion}`));
@@ -75,14 +76,14 @@ export async function precheck(sessionId: string, orderId: string, orderVersion:
       return { status: "BLOCKED", result, live };
     }
     return { status: "OK", order, service };
-  });
+  }));
 }
 
 export async function pay(sessionId: string, orderId: string, orderVersion: number,
   source: PaySource = { method: "wallet" }): Promise<PayResult> {
   const idempotencyKey = `${orderId}:${orderVersion}`;
   try {
-    return await db.transaction(async (tx): Promise<PayResult> => {
+    return await withSessionData(sessionId, () => db.transaction(async (tx): Promise<PayResult> => {
       // 1. Khoá ví trước: các lần bấm song song của cùng phiên phải xếp hàng
       const [wallet] = await tx.select().from(wallets).where(eq(wallets.sessionId, sessionId)).for("update");
       if (!wallet) return { status: "NO_WALLET" };
@@ -138,7 +139,7 @@ export async function pay(sessionId: string, orderId: string, orderVersion: numb
       await tx.update(mandates).set({ status: "used" }).where(eq(mandates.id, mandate.id));
       await fulfil(tx, service, order, t.id);
       return { status: "PAID", transaction: t };
-    });
+    }));
   } catch (e) {
     if (pgCode(e) === "23505") { // vi phạm UNIQUE: ai đó vừa trả trước (ca CH-02)
       const [done] = await db.select().from(transactions).where(eq(transactions.idempotencyKey, idempotencyKey));

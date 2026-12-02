@@ -5,6 +5,7 @@ import { db } from "@/db";
 import { mandates, orders } from "@/db/schema";
 import { serviceApis } from "@/services/registry";
 import { jsonError, readBody } from "@/core/http";
+import { withSessionData } from "@/core/session-data";
 
 const CreateBody = z.object({ sessionId: z.uuid(), mandateId: z.uuid(), optionId: z.string().min(1) });
 
@@ -13,7 +14,7 @@ export async function POST(req: Request) {
   if ("error" in body) return body.error;
   const { sessionId, mandateId, optionId } = body.data;
 
-  return db.transaction(async (tx) => {
+  return withSessionData(sessionId, () => db.transaction(async (tx) => {
     const [mandate] = await tx.select().from(mandates).where(and(eq(mandates.id, mandateId), eq(mandates.sessionId, sessionId)));
     if (!mandate) return jsonError("Không tìm thấy giấy ủy quyền.", 404);
     if (mandate.status !== "confirmed") return jsonError("Giấy ủy quyền chưa xác nhận, đã dùng hoặc đã hết hạn.", 409);
@@ -23,7 +24,7 @@ export async function POST(req: Request) {
     if ("error" in built) return jsonError(built.error, 422);
     const [row] = await tx.insert(orders).values({ ...built, sessionId, mandateId }).returning();
     return Response.json(row);
-  });
+  }));
 }
 
 const Line = z.object({
@@ -47,7 +48,7 @@ export async function PATCH(req: Request) {
   if ("error" in body) return body.error;
   const { sessionId, orderId, preset, patch } = body.data;
 
-  return db.transaction(async (tx) => {
+  return withSessionData(sessionId, () => db.transaction(async (tx) => {
     const [order] = await tx.select().from(orders)
       .where(and(eq(orders.id, orderId), eq(orders.sessionId, sessionId))).for("update");
     if (!order) return jsonError("Không tìm thấy đơn.", 404);
@@ -72,5 +73,5 @@ export async function PATCH(req: Request) {
     const [after] = await tx.update(orders).set({ ...change, version: sql`${orders.version} + 1` })
       .where(eq(orders.id, orderId)).returning();
     return Response.json({ before, after }); // giao diện hiện trước/sau cạnh nhau
-  });
+  }));
 }

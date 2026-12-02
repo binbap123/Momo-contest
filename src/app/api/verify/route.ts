@@ -9,6 +9,7 @@ import { verify, decide } from "@/core/verify";
 import { recheckLiveState } from "@/core/wallet";
 import { logBlockOnce } from "@/core/block-log";
 import { jsonError, readBody } from "@/core/http";
+import { withSessionData } from "@/core/session-data";
 
 const Body = z.object({ sessionId: z.uuid(), orderId: z.uuid() });
 
@@ -17,7 +18,7 @@ export async function POST(req: Request) {
   if ("error" in body) return body.error;
   const { sessionId, orderId } = body.data;
 
-  return db.transaction(async (tx) => {
+  return withSessionData(sessionId, () => db.transaction(async (tx) => {
     const [order] = await tx.select().from(orders).where(and(eq(orders.id, orderId), eq(orders.sessionId, sessionId)));
     if (!order) return jsonError("Không tìm thấy đơn.", 404);
     const [mandate] = await tx.select().from(mandates).where(eq(mandates.id, order.mandateId));
@@ -31,5 +32,5 @@ export async function POST(req: Request) {
       : false;
     // Client gửi lại orderVersion này khi bấm duyệt; lệch với database thì pay() trả ORDER_CHANGED.
     return Response.json({ orderId, orderVersion: order.version, verdict, violations, logged });
-  });
+  }));
 }

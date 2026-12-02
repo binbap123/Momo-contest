@@ -9,6 +9,7 @@ import { Conditions, SERVICES } from "@/core/mandate";
 import { jsonError, readBody } from "@/core/http";
 import { placeById } from "@/services/utility/data";
 import { preselectForDraft } from "@/services/utility/lookup";
+import { withSessionData } from "@/core/session-data";
 
 const Prefill = z.object({ placeId: z.string().optional(), period: z.string().regex(/^\d{4}-\d{2}$/).nullable().optional() });
 const Body = z.object({ sessionId: z.uuid(), service: z.enum(SERVICES), text: z.string().trim().max(500).default(""), prefill: Prefill.optional() });
@@ -17,6 +18,7 @@ export async function POST(req: Request) {
   const body = await readBody(req, Body);
   if ("error" in body) return body.error;
   const { sessionId, service, text, prefill } = body.data;
+  return withSessionData(sessionId, async () => {
   const conditions = { service, escalateIf: [] } as Record<string, unknown>;
   if (service === "mobile_data") Object.assign(conditions, { autoRenew: false, scope: null });
   if (service === "bus") conditions.operatorIds = null;
@@ -39,4 +41,5 @@ export async function POST(req: Request) {
   } catch {
     return jsonError("Không tạo được giấy ủy quyền. Phiên có thể đã bị xoá, hãy tạo phiên mới.", 400);
   }
+  });
 }

@@ -48,6 +48,8 @@ const LINK_GONE = "Không mở được liên kết: giấy ủy quyền thuộc
 export type WalletContextValue = {
   catalog: Catalog;
   sessionId: string | null;
+  /** Phiên bản bộ dữ liệu mẫu của phiên; null = bộ mặc định. */
+  datasetVersionId: string | null;
   /** Đường quay lại màn giao dịch, mang mã luồng hiện tại (?m=&s=&o=). */
   returnHref: string;
   order: Order | null;
@@ -72,8 +74,11 @@ export function useWallet(): WalletContextValue {
   return v;
 }
 
-export function WalletApp({ catalog, children }: { catalog: Catalog; children?: ReactNode }) {
+export function WalletApp({ catalog: initialCatalog, children }: { catalog: Catalog; children?: ReactNode }) {
   const pathname = usePathname();
+  // Danh mục hiển thị: bộ mặc định dựng sẵn ở layout, rồi thay bằng danh mục theo bộ dữ liệu của phiên.
+  const [catalog, setCatalog] = useState<Catalog>(initialCatalog);
+  const [datasetVersionId, setDatasetVersionId] = useState<string | null>(null);
   const router = useRouter();
   const onWallet = pathname === "/";
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -124,6 +129,17 @@ export function WalletApp({ catalog, children }: { catalog: Catalog; children?: 
   }, []);
 
   // ------------------------------------------------------------ Phiên
+
+  useEffect(() => {
+    if (!sessionId) return;
+    let stop = false;
+    void api<{ catalog: Catalog; datasetVersionId: string | null }>("/api/catalog", { sessionId }).then((r) => {
+      if (stop || "error" in r) return;
+      setCatalog(r.catalog);
+      setDatasetVersionId(r.datasetVersionId);
+    });
+    return () => { stop = true; };
+  }, [sessionId]);
 
   const refresh = useCallback(async (id: string) => {
     const r = await api<SessionState>("/api/session/state", { sessionId: id });
@@ -397,7 +413,7 @@ export function WalletApp({ catalog, children }: { catalog: Catalog; children?: 
     void createSession().then(() => setToolsMsg("Đã tạo phiên mới."));
   }
   const tools: WalletContextValue = {
-    catalog, sessionId, returnHref, order, service, paid, resetting, toolsMsg, resetSession, newSession,
+    catalog, sessionId, datasetVersionId, returnHref, order, service, paid, resetting, toolsMsg, resetSession, newSession,
     fillSample: (text) => {
       composer.current?.set(text);
       setParseError(null);

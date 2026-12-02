@@ -1,4 +1,5 @@
-// Gom danh mục tĩnh từ services/* (chạy ở server, chỉ dữ liệu hiển thị) cho layout của màn ví.
+// Danh mục hiển thị cho giao diện (chạy ở server, chỉ dữ liệu hiển thị): đọc bộ dữ liệu hiện hành (core/dataset-context).
+// Layout dùng bộ mặc định; /api/catalog dựng lại theo bộ dữ liệu của phiên.
 import type { Catalog, Service } from "@/components/types";
 import { SAMPLES } from "@/core/samples";
 import { serviceApis } from "@/services/registry";

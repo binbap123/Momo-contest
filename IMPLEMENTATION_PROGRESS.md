@@ -33,8 +33,8 @@ Nhánh: `khoi/data-designer` (tách từ `khoi/minimal-ui`). Cập nhật sau m�
 | # | Chặng | Trạng thái |
 |---|---|---|
 | 1 | Mô hình bộ dữ liệu + ngữ cảnh + proxy, bộ mặc định = dữ liệu hiện có (không đổi hành vi) | xong: `core/dataset-context.ts`, `core/dataset.ts`, 4 file `services/*/data.ts`; test `tests/dataset.test.ts`; 498/498 |
-| 2 | Migration + nạp bộ dữ liệu theo phiên ở mọi route + reset/tạo phiên theo bộ dữ liệu + catalog theo phiên | đang làm |
-| 3 | Thanh toán: kiểm tra phiên bản mới nhất khi bấm trả (ví + MoMo), UI hiện đúng CHẶN / CẦN LÀM RÕ / xác nhận lại | chưa |
+| 2 | Migration + nạp bộ dữ liệu theo phiên ở mọi route + reset/tạo phiên theo bộ dữ liệu + catalog theo phiên | xong: `core/session-data.ts` (`withSessionData`), route search/order/verify/parse/manual/utility bọc ngữ cảnh, `pay()`/`precheck()` tự nạp; `db/seed.ts` theo bộ dữ liệu; `core/catalog.ts` + `/api/catalog`; WalletApp tải danh mục theo phiên; test `tests/dataset.db.test.ts` |
+| 3 | Thanh toán: kiểm tra phiên bản mới nhất khi bấm trả (ví + MoMo), UI hiện đúng CHẶN / CẦN LÀM RÕ / xác nhận lại | đang làm |
 | 4 | Kiểm tra hợp lệ bộ dữ liệu (schema + tham chiếu) + API nháp/xuất bản | chưa |
 | 5 | Trang Thiết kế dữ liệu (biểu mẫu, tìm/lọc, nhân bản, ngừng dùng, lỗi tại trường, lưu nháp, áp dụng) | chưa |
 | 6 | Bộ dữ liệu mặc định đa dạng hơn | chưa |
@@ -42,12 +42,16 @@ Nhánh: `khoi/data-designer` (tách từ `khoi/minimal-ui`). Cập nhật sau m�
 
 ## Migration
 
-(chưa có)
+- `drizzle/0002_datasets.sql`: thêm bảng `dataset_versions`, `dataset_drafts`, cột `sessions.dataset_version_id` (nullable, khóa ngoại).
+  Chỉ thêm, không xoá. **Đã chạy** trên database Docker ở máy: `vi_uy_quyen` (14 phiên giữ nguyên) và `vi_test`.
+  **Chưa chạy** trên Supabase (`.env.local` DATABASE_URL trỏ Supabase: không chạy `pnpm db:migrate` mặc định).
+  Lệnh đã dùng: `DIRECT_URL="postgresql://postgres:postgres@localhost:5434/<db>" pnpm exec drizzle-kit migrate`.
 
 ## Kiểm tra đã chạy
 
 - Chặng 1: `pnpm test` 498/498 (thêm 5 test ngữ cảnh bộ dữ liệu; proxy chặn ghi).
+- Chặng 2: `pnpm test` 503/503 (thêm 5 test database: bộ tùy chỉnh đi qua search/order/verify/pay, cô lập phiên, catalog, reset, phiên cũ).
 
 ## Bước tiếp theo
 
-Chặng 2: thêm bảng `dataset_versions`, `dataset_drafts`, cột `sessions.dataset_version_id`; `withSessionData` cho các route; seed/reset theo bộ dữ liệu; API catalog theo phiên.
+Chặng 3: `pay()`/`precheck()` khi phiên bản đơn đổi thì kiểm tra phiên bản mới nhất (verify + live), ghi nhật ký chặn một lần, trả kết quả; OrderPanel hiện ngay CHẶN / CẦN LÀM RÕ / cần duyệt lại; MoMo không khởi tạo khi không được phép.

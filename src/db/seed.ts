@@ -1,25 +1,38 @@
 import { eq } from "drizzle-orm";
-import { db } from "./index";
+import { db, type Tx } from "./index";
 import { sessions, wallets, bills, billPayments, seatBookings, mandates, orders, transactions, blockLog, dataActivations } from "./schema";
-import { initialBills } from "../services/utility/data";
+import type { Dataset } from "../core/dataset-context";
+import { DEFAULT_DATASET } from "../core/dataset";
+import { datasetOfSession } from "../core/session-data";
 
 /** Số dư thử nghiệm đầu phiên (VND). */
 export const INITIAL_BALANCE_VND = 5_000_000;
 
-/** Tạo phiên mới: ví thử nghiệm + công nợ mẫu. Trả về sessionId. */
-export async function createSession(): Promise<string> {
-  return db.transaction(async (tx) => {
-    const [session] = await tx.insert(sessions).values({}).returning();
-    await tx.insert(wallets).values({ sessionId: session.id, balanceVnd: INITIAL_BALANCE_VND });
-    const seed = initialBills();
-    if (seed.length) await tx.insert(bills).values(seed.map((b) => ({ ...b, sessionId: session.id })));
-    return session.id;
-  });
+/** Công nợ mẫu của bộ dữ liệu (bản sao để không ghi vào bộ dữ liệu). */
+const seedBills = (ds: Dataset) => ds.utility.bills.map((b) => ({ ...b }));
+
+/**
+ * Tạo phiên trong một transaction có sẵn: ví thử nghiệm + công nợ mẫu của bộ dữ liệu.
+ * datasetVersionId null = bộ mặc định. Dùng chung cho "Phiên mới" và "Áp dụng bộ dữ liệu" (xuất bản cùng transaction).
+ */
+export async function createSessionTx(tx: Tx, datasetVersionId: string | null, ds: Dataset): Promise<string> {
+  const [session] = await tx.insert(sessions).values({ datasetVersionId }).returning();
+  await tx.insert(wallets).values({ sessionId: session.id, balanceVnd: INITIAL_BALANCE_VND });
+  const seed = seedBills(ds);
+  if (seed.length) await tx.insert(bills).values(seed.map((b) => ({ ...b, sessionId: session.id })));
+  return session.id;
 }
 
-/** Đặt lại dữ liệu mẫu của một phiên: số dư về ban đầu, công nợ về trạng thái gốc.
- * Giường đã đặt, gói đã kích hoạt, đơn, giấy ủy quyền, biên nhận và nhật ký chặn của phiên cũng được xoá để giao diện sạch. */
+/** Tạo phiên mới với bộ dữ liệu mặc định. Trả về sessionId. */
+export async function createSession(): Promise<string> {
+  return db.transaction((tx) => createSessionTx(tx, null, DEFAULT_DATASET));
+}
+
+/** Đặt lại dữ liệu mẫu của một phiên theo bộ dữ liệu phiên đang dùng (kể cả bộ tùy chỉnh): số dư về ban đầu,
+ * công nợ về trạng thái gốc. Giường đã đặt, gói đã kích hoạt, đơn, giấy ủy quyền, biên nhận và nhật ký chặn của phiên
+ * cũng được xoá để giao diện sạch. Không đổi bộ dữ liệu của phiên. */
 export async function resetSession(sessionId: string): Promise<void> {
+  const { data } = await datasetOfSession(sessionId);
   await db.transaction(async (tx) => {
     await tx.update(wallets).set({ balanceVnd: INITIAL_BALANCE_VND }).where(eq(wallets.sessionId, sessionId));
     await tx.delete(bills).where(eq(bills.sessionId, sessionId));
@@ -31,7 +44,7 @@ export async function resetSession(sessionId: string): Promise<void> {
     await tx.delete(transactions).where(eq(transactions.sessionId, sessionId));
     await tx.delete(orders).where(eq(orders.sessionId, sessionId));
     await tx.delete(mandates).where(eq(mandates.sessionId, sessionId));
-    const seed = initialBills();
+    const seed = seedBills(data);
     if (seed.length) await tx.insert(bills).values(seed.map((b) => ({ ...b, sessionId })));
   });
 }
