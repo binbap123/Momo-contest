@@ -50,6 +50,9 @@ export function HistoryPanel({ state, catalog }: { state: SessionState | null; c
                     <div className="min-w-0 flex-1">
                       <div className="font-semibold text-ink">{r.service ? SERVICE_LABEL[r.service] : "Khoản chi"}</div>
                       <div className="truncate text-ink-3">{r.payeeId ? catalog.payees[r.payeeId] ?? r.payeeId : ""}</div>
+                      {r.activation && (
+                        <div className="mt-0.5 flex items-center gap-1 text-ink-2"><Icon name="clock" className="size-3.5 text-ink-3" />Gói dùng đến {dateTime(r.activation.expiresAt)}</div>
+                      )}
                       <div className="mt-1">
                         {momo ? <Badge tone="brand" icon="phone">MoMo sandbox</Badge> : <Badge icon="wallet">Ví thử nghiệm</Badge>}
                       </div>
@@ -67,6 +70,12 @@ export function HistoryPanel({ state, catalog }: { state: SessionState | null; c
                       <dt className="text-ink-3">Mã biên nhận</dt><dd className="break-all font-mono text-ink">{r.id.slice(0, 8)}</dd>
                       <dt className="text-ink-3">Phiên bản đơn</dt><dd className="text-ink">{r.orderVersion}</dd>
                       <dt className="text-ink-3">Nguồn tiền</dt><dd className="text-ink">{momo ? `MoMo sandbox · mã GD ${momo.transId}` : "Ví thử nghiệm"}</dd>
+                      {r.activation && (
+                        <>
+                          <dt className="text-ink-3">Kích hoạt lúc</dt><dd className="text-ink">{dateTime(r.activation.activatedAt)}</dd>
+                          <dt className="text-ink-3">Hết hiệu lực</dt><dd className="font-medium text-ink">{dateTime(r.activation.expiresAt)}</dd>
+                        </>
+                      )}
                       {RECEIPT_KEYS.filter((k) => r.details[k] !== undefined).map((k) => (
                         <div key={k} className="contents"><dt className="text-ink-3">{DETAIL_LABEL[k]}</dt><dd className="break-words text-ink">{detailValue(k, r.details[k])}</dd></div>
                       ))}

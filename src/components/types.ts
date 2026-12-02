@@ -68,6 +68,8 @@ export type MomoStatusResponse =
 
 export type Receipt = TransactionRow & {
   service: Service | null; rawText: string | null; payeeId: string | null; lines: OrderLine[]; details: Record<string, unknown>;
+  /** Gói data: lượt kích hoạt thử nghiệm (đặc tả 4.4: biên nhận ghi thời điểm hết hiệu lực). */
+  activation?: { activatedAt: string; expiresAt: string };
 };
 export type BlockEntry = { id: string; orderId: string; orderVersion: number; verdict: Verdict; violations: Violation[]; createdAt: string; service: Service | null };
 export type SessionState = { sessionId: string; balanceVnd: number; receipts: Receipt[]; blocks: BlockEntry[] };
