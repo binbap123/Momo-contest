@@ -15,6 +15,12 @@ export type MandateDraft = {
   followUp?: { service: "electricity" | "water"; placeId?: string; period?: string | null } | { service: null };
   /** Điện/nước: kết quả tra khi không chọn sẵn được hóa đơn (kỳ đã trả, kỳ không có, hết hóa đơn). */
   billNotice?: { message: string; nothingToPay: boolean; suggest?: string };
+  /** Đối chiếu với câu gốc: trường cần người dùng chốt -> câu hỏi riêng (và gợi ý một chạm nếu có). */
+  clarify?: Record<string, { question: string; suggest?: { label: string; value: unknown } }>;
+  /** Hiệu chỉnh chắc chắn theo câu gốc (AI hiểu sai hoặc bỏ sót). */
+  corrections?: { field: string; message: string }[];
+  /** Trường lấy theo mặc định của ví vì người dùng không dặn. */
+  defaults?: string[];
 };
 
 export type Confirmed = { mandateId: string; version: number; status: string; expiresAt: string; conditions: Conditions };

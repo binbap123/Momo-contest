@@ -19,6 +19,8 @@ Báo cáo ghi ra `eval/results/parse-<ngày>.md` và `eval/results/verify-<ngày
   `split: "test"` là câu diễn đạt mới. **Chỉ công bố số của tập `test`.** Thêm câu mới để sửa lỗi thì đưa vào `dev`.
 - Hỏi lại đúng = hỏi đủ mọi trường còn thiếu **và** không tự điền giá trị cho trường đó (không đoán).
 - Gemini mỗi lần có thể trả lời hơi khác: `pnpm eval:parse -- --runs=3` chạy 3 lượt, báo cộng dồn.
+- `pnpm eval:intent`: chấm bước đối chiếu ý nghĩa (`src/core/intent.ts`) trên bộ mẫu `eval/intent-cases.ts` (đầu ra AI giả lập, không gọi AI),
+  so trước/sau: sai được hiệu chỉnh, sai bỏ lọt, đúng bị sửa thành sai, hỏi thừa, không hỏi khi cần, câu ví chưa hỗ trợ.
 - Mặc định chỉ chạy Gemini (kể cả model Gemini dự phòng). `pnpm eval:parse -- --provider=groq` chạy riêng Groq (cần `GROQ_API_KEY`,
   `GROQ_MODEL`), báo cáo ghi `-groq` trong tên file. Bộ đánh giá không tự chuyển provider; dòng "Model đã trả lời" đếm số câu theo model.
 - Gói miễn phí giới hạn 15 lượt/phút mỗi model: script giãn 5 giây mỗi câu và tự chờ khi gặp 429 (`--delay=` để đổi).

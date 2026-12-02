@@ -44,5 +44,9 @@ export async function POST(req: Request) {
   return Response.json({ mandateId: row.id, conditions: check.success ? check.data : draft.conditions,
     missing, assumptions: draft.assumptions, choices: draft.choices ?? {}, rawText: text,
     ...(draft.followUp ? { followUp: draft.followUp } : {}),
+    // Đối chiếu với câu gốc (core/intent.ts): trường thêm, chỉ có khi có nội dung, không nằm trong conditions.
+    ...(draft.intent && Object.keys(draft.intent.clarify).length ? { clarify: draft.intent.clarify } : {}),
+    ...(draft.intent?.corrections.length ? { corrections: draft.intent.corrections } : {}),
+    ...(draft.intent?.defaults.length ? { defaults: draft.intent.defaults } : {}),
     ...(bills.notice ? { billNotice: { message: bills.notice, nothingToPay: !!bills.nothingToPay, ...(bills.suggest ? { suggest: bills.suggest } : {}) } } : {}) });
 }

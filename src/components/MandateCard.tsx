@@ -27,6 +27,7 @@ const QUESTION: Record<string, string> = {
   gb: "Bạn cần bao nhiêu GB?", days: "Bạn cần dùng trong bao nhiêu ngày?",
   allocation: "Bạn cần dung lượng đó mỗi ngày hay cho cả kỳ?",
   autoRenew: "Bản thử nghiệm chỉ hỗ trợ mua một lần, không tự gia hạn. Bạn có muốn mua một lần không?",
+  seatsAdjacent: "Các ghế/giường có bắt buộc cạnh nhau không?", noCombo: "Có cấm combo trên đơn không? Ví chỉ mua vé.",
 };
 
 const DEFAULTS: Record<Service, Conditions> = {
@@ -39,7 +40,7 @@ const DEFAULTS: Record<Service, Conditions> = {
 
 const topKey = (k: string) => k.split(".")[0];
 /** Trường lỗi nằm chung một ô với trường khác: dùng khóa của ô để focus. */
-const FIELD_ALIAS: Record<string, string> = { departTo: "departFrom", timeTo: "timeFrom", contactId: "subscriberId" };
+const FIELD_ALIAS: Record<string, string> = { departTo: "departFrom", timeTo: "timeFrom", contactId: "subscriberId", noCombo: "seatsAdjacent" };
 const cellKey = (k: string) => FIELD_ALIAS[k] ?? k;
 
 /** So sánh điều kiện không phụ thuộc thứ tự khóa (máy chủ trả về theo thứ tự của Zod). */
@@ -153,12 +154,19 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
   const time = (k: string, label: string) => (
     <input id={fid(k)} aria-label={label} className="field" type="time" value={str(k)} onChange={(e) => set(k, e.target.value || undefined)} />
   );
-  const check = (k: string, label: string) => (
+  /** Ô có/không. Khi ví cần người dùng chốt (giá trị đang để trống), hiện ô chọn ba trạng thái để chọn rõ một lần. */
+  const check = (k: string, label: string, offLabel = "Không yêu cầu") => (c[k] === undefined && missing.has(k) ? (
+    <select id={fid(k)} aria-label={label} className="field" value="" onChange={(e) => e.target.value && set(k, e.target.value === "true")}>
+      <option value="">Chọn…</option>
+      <option value="true">{label}</option>
+      <option value="false">{offLabel}</option>
+    </select>
+  ) : (
     <label className="flex min-h-10 items-center gap-2.5 text-sm text-ink">
       <input type="checkbox" className="size-[18px]" checked={c[k] === true} onChange={(e) => set(k, e.target.checked)} />
       {label}
     </label>
-  );
+  ));
   const dateInput = (k: string) => (
     <input id={fid(k)} className="field" type="date" value={str(k)} onChange={(e) => set(k, e.target.value || undefined)} />
   );
@@ -215,7 +223,7 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
         ],
         optional: [
           <Field key="deck" fieldKey="deck" htmlFor={fid("deck")} label={FIELD_LABEL.deck} tone={optTone("deck")}>{enumSelect("deck", DECK_OPTS)}</Field>,
-          <Field key="adj" fieldKey="seatsAdjacent" label="Vị trí" tone={optTone("seatsAdjacent")}>{check("seatsAdjacent", "Các giường phải cạnh nhau")}</Field>,
+          <Field key="adj" fieldKey="seatsAdjacent" label="Vị trí" tone={optTone("seatsAdjacent")}>{check("seatsAdjacent", "Các giường phải cạnh nhau", "Không bắt buộc cạnh nhau")}</Field>,
           optionalSelect("zone", FIELD_LABEL.zone, BUS_ZONE_OPTS),
           optionalSelect("position", FIELD_LABEL.position, POSITION_OPTS,
             (c.quantity as number) > 1 ? "Đặt nhiều giường: ít nhất một giường đạt yêu cầu này." : undefined),
@@ -266,9 +274,10 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
             optionalSelect("format", FIELD_LABEL.format, FORMAT_OPTS),
             optionalSelect("zone", FIELD_LABEL.zone, MOVIE_ZONE_OPTS),
             seatNoteField(),
-            <Field key="opt" fieldKey="seatsAdjacent" label="Yêu cầu khác" tone="ok">
-              {check("seatsAdjacent", "Ghế cạnh nhau")}
-              {check("noCombo", "Không mua combo")}
+            <Field key="opt" fieldKey="seatsAdjacent" label="Yêu cầu khác"
+              tone={[optTone("seatsAdjacent"), optTone("noCombo")].includes("missing") ? "missing" : [optTone("seatsAdjacent"), optTone("noCombo")].includes("assumed") ? "assumed" : "ok"}>
+              {check("seatsAdjacent", "Ghế cạnh nhau", "Không bắt buộc cạnh nhau")}
+              {check("noCombo", "Không mua combo", "Cho phép combo")}
             </Field>,
           ],
         };
@@ -351,7 +360,8 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
             row("gb", numberInput("gb", 0.5, 0.5)),
             row("allocation", enumSelect("allocation", ALLOCATION_OPTS)),
             row("days", numberInput("days")),
-            <Field key="renew" fieldKey="autoRenew" label={FIELD_LABEL.autoRenew} tone={optTone("autoRenew")}>
+            <Field key="renew" fieldKey="autoRenew" label={FIELD_LABEL.autoRenew} tone={optTone("autoRenew")}
+              hint={draft.defaults?.includes("autoRenew") && !touched.has("autoRenew") ? "Mặc định của ví: bạn không dặn về gia hạn." : undefined}>
               <label className="flex min-h-10 items-center gap-2.5 text-sm text-ink">
                 <input type="checkbox" className="size-[18px]" checked={c.autoRenew === false}
                   onChange={(e) => set("autoRenew", e.target.checked ? false : undefined)} />
@@ -371,7 +381,11 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
   // Hết hẳn hóa đơn thì danh sách hóa đơn tự báo (kèm hóa đơn đã trả), không lặp thông báo ở đây.
   const billNotice = draft.billNotice && !draft.billNotice.nothingToPay && !empty && (service === "electricity" || service === "water")
     ? draft.billNotice : null;
-  const questions = [...missing].filter((k) => QUESTION[k] && !((billNotice || empty) && k === "billCodes"));
+  // Câu hỏi riêng của bước đối chiếu (nêu đúng lời dặn) thay câu hỏi chung; mỗi trường một câu, trường đã sửa thì thôi hỏi.
+  const questionOf = (k: string) => draft.clarify?.[k]?.question ?? QUESTION[k];
+  const questions = [...missing].filter((k) => questionOf(k) && !((billNotice || empty) && k === "billCodes"));
+  const corrections = confirmed ? [] : (draft.corrections ?? []).filter((x) => !touched.has(x.field));
+  const budgetSuggest = !budget?.amountVnd && !touched.has("budget") ? draft.clarify?.budget?.suggest : undefined;
   const notSupported = service && !catalog.services.includes(service);
   const isBill = service === "electricity" || service === "water";
   const fields = service ? fieldsFor(service) : null;
@@ -408,7 +422,12 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
 
       {questions.length > 0 && (
         <Notice tone="amber" icon="question" title="Cần bạn làm rõ trước khi tìm">
-          <ul className="list-disc space-y-0.5 pl-5">{questions.map((k) => <li key={k}>{QUESTION[k]}</li>)}</ul>
+          <ul className="list-disc space-y-0.5 pl-5">{questions.map((k) => <li key={k}>{questionOf(k)}</li>)}</ul>
+        </Notice>
+      )}
+      {corrections.length > 0 && (
+        <Notice tone="blue" icon="checkCircle" title="Ví đã đối chiếu với lời dặn gốc">
+          <ul className="list-disc space-y-0.5 pl-5">{corrections.map((x) => <li key={x.field}>{x.message}</li>)}</ul>
         </Notice>
       )}
       {billNotice && <Notice tone="blue" title="Kết quả tra công nợ">{billNotice.message}</Notice>}
@@ -446,6 +465,11 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
                       placeholder="Số tiền (đồng)" value={budget?.amountVnd ?? ""}
                       onChange={(e) => setBudget({ amountVnd: e.target.value === "" ? undefined : Number(e.target.value) })} />
                   </div>
+                  {budgetSuggest && (
+                    <div className="mt-2">
+                      <Button size="sm" variant="secondary" onClick={() => set("budget", budgetSuggest.value)}>{budgetSuggest.label}</Button>
+                    </div>
+                  )}
                 </Field>
               )}
               {fields.main}
