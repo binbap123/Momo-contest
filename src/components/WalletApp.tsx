@@ -503,7 +503,7 @@ function HowItWorks() {
     ["Duyệt thanh toán", "Bộ kiểm tra bằng code đối chiếu đơn cuối. Chỉ đơn KHỚP mới được trả, và chỉ khi bạn bấm duyệt."],
   ];
   return (
-    <details className="group rounded-ctl-lg border border-stroke bg-surface-2">
+    <details className="group rounded-ctl-lg bg-surface-2">
       <summary className="flex cursor-pointer list-none items-center gap-2 px-3.5 py-3 text-sm font-medium text-ink-2 [&::-webkit-details-marker]:hidden">
         <Icon name="info" className="size-[18px] text-ink-3" />
         <span className="flex-1">Cách hoạt động</span>
@@ -512,7 +512,7 @@ function HowItWorks() {
       <div className="space-y-3 px-3.5 pb-3.5">
         <ol className="grid gap-2.5 sm:grid-cols-2">
           {steps.map(([t, d], i) => (
-            <li key={t} className="rounded-ctl-lg border border-stroke bg-surface p-3">
+            <li key={t} className="px-1">
               <div className="text-xs font-semibold text-brand-700">Bước {i + 1}</div>
               <div className="font-semibold text-ink">{t}</div>
               <p className="mt-0.5 text-sm text-ink-2">{d}</p>

@@ -263,7 +263,7 @@ export type FitItem = { key: string; label: string; detail: string; problem?: bo
 export function FitList({ fits, note }: { fits: FitItem[]; note?: ReactNode }) {
   if (!fits.length) return null;
   return (
-    <div className="mt-3 rounded-ctl-lg border border-success-stroke bg-success-bg/60 px-3.5 py-2.5 text-sm">
+    <div className="mt-3 rounded-ctl-lg bg-success-bg px-3.5 py-2.5 text-sm">
       <div className="mb-1.5 flex items-center gap-1.5 font-semibold text-success"><Icon name="shield" className="size-4" />Vì sao phù hợp</div>
       <ul className="space-y-1">
         {fits.map((f, i) => (

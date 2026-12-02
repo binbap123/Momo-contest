@@ -78,7 +78,7 @@ export function SearchResults({ service, result, selected, onSelect, onCreate, b
       )}
 
       {result.excluded && result.excluded.length > 0 && (
-        <details className="group rounded-ctl-lg border border-stroke bg-surface-2">
+        <details className="group rounded-ctl-lg bg-surface-2">
           <summary className="flex cursor-pointer list-none items-center gap-2 px-3.5 py-3 text-sm font-medium text-ink-2 [&::-webkit-details-marker]:hidden">
             <Icon name="chevronRight" className="size-4 transition-transform group-open:rotate-90" />
             {result.excluded.length} lựa chọn bị loại và lý do
@@ -148,7 +148,7 @@ function OptionCard({ service, option, selectable, disabled, selected, onSelect,
         {body.sub && <div className="mt-2 text-sm text-ink-2">{body.sub}</div>}
       </div>
       <div className="shrink-0 text-right">
-        <div className="money text-lg font-bold text-ink">{body.price}</div>
+        <div className={`money text-lg font-bold ${selected ? "text-brand-700" : "text-ink"}`}>{body.price}</div>
         {body.priceNote && <div className="text-xs text-ink-3">{body.priceNote}</div>}
       </div>
     </div>

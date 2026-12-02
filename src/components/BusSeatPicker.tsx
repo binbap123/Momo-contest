@@ -90,7 +90,7 @@ export function BusSeatPicker({ data, picked, onChange, disabled }: {
   };
 
   return (
-    <div className="mt-2.5 rounded-ctl-lg border border-stroke bg-surface-2 p-3.5" role="group" aria-label="Sơ đồ giường">
+    <div className="mt-2.5 rounded-ctl-lg bg-surface-2 p-3.5" role="group" aria-label="Sơ đồ giường">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm text-ink-2">
         <span>Bấm giường để đổi chỗ (AI đã gợi ý sẵn). Cần <b className="text-ink">{data.quantity} giường
           {data.deck !== "any" ? ` ${DECK_NAME[data.deck].toLowerCase()}` : ""}{data.seatsAdjacent ? " cạnh nhau" : ""}</b>.</span>
@@ -103,7 +103,7 @@ export function BusSeatPicker({ data, picked, onChange, disabled }: {
       <div className="grid gap-3 sm:grid-cols-2">
         {decks.map((deck) => (
           <section key={deck} aria-label={DECK_NAME[deck]}
-            className={`rounded-ctl-lg border bg-surface p-3 ${data.deck !== "any" && data.deck !== deck ? "border-stroke opacity-70" : "border-stroke"}`}>
+            className={`rounded-ctl-lg bg-surface p-3 ${data.deck !== "any" && data.deck !== deck ? "opacity-70" : ""}`}>
             <div className="mb-2 flex items-center justify-between text-sm">
               <span className="font-semibold text-ink">{DECK_NAME[deck]}
                 {data.deck !== "any" && data.deck !== deck && <span className="ml-1.5 font-normal text-ink-3">· không đúng lời dặn, không chọn được</span>}

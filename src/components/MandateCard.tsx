@@ -398,7 +398,7 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
         )}
       </div>
 
-      <details open={rawOpen} className="group rounded-ctl-lg border border-stroke bg-surface-2">
+      <details open={rawOpen} className="group rounded-ctl-lg bg-surface-2">
         <summary className="flex cursor-pointer list-none items-center gap-2 px-3.5 py-2.5 text-sm font-medium text-ink-2 [&::-webkit-details-marker]:hidden">
           <Icon name="chevronRight" className="size-4 transition-transform group-open:rotate-90" />
           Lời dặn gốc
@@ -459,7 +459,7 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
           </section>
 
           {fields.optional.some(Boolean) && (
-            <section className="rounded-ctl-lg border border-stroke" aria-label="Tùy chọn bổ sung">
+            <section className="border-t border-stroke pt-2" aria-label="Tùy chọn bổ sung">
               <button type="button" aria-expanded={optShown} aria-controls={fid("opt")} disabled={optAttention}
                 onClick={() => setOptOpen((o) => !o)}
                 className="flex w-full items-start gap-2 rounded-ctl-lg px-3.5 py-3 text-left transition-colors hover:bg-surface-2 disabled:cursor-default disabled:hover:bg-transparent">
@@ -475,7 +475,7 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
                   </span>
                 </span>
               </button>
-              <div id={fid("opt")} hidden={!optShown} className="grid gap-3 border-t border-stroke p-3 sm:grid-cols-2">{fields.optional}</div>
+              <div id={fid("opt")} hidden={!optShown} className="grid gap-3 pt-2 sm:grid-cols-2">{fields.optional}</div>
             </section>
           )}
         </>

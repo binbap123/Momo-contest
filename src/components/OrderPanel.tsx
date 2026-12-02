@@ -220,7 +220,7 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
             <h3 className="flex-1 text-sm font-semibold text-ink">Duyệt {vnd(order.totalVnd)}</h3>
             <Badge tone="amber" icon="beaker">Môi trường thử nghiệm · không dùng tiền thật</Badge>
           </div>
-          <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+          <div className="mt-3 grid gap-5 sm:grid-cols-2">
             <PayMethod icon="phone" title="MoMo sandbox" desc="Mở cổng MoMo thử nghiệm ở tab mới. Ví kiểm tra lại đơn lần cuối trước khi ghi biên nhận.">
               <Button size="lg" full busy={paying} disabled={!canApprove} onClick={approveMomo} icon="shield">Duyệt, trả qua MoMo</Button>
             </PayMethod>
@@ -247,7 +247,7 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
 
 function PayMethod({ icon, title, desc, children }: { icon: "phone" | "wallet"; title: string; desc: string; children: ReactNode }) {
   return (
-    <div className="flex flex-col gap-3 rounded-ctl-lg border border-stroke bg-surface p-3.5">
+    <div className="flex flex-col gap-3">
       <div className="min-w-0">
         <div className="flex items-center gap-2 font-semibold text-ink"><Icon name={icon} className="size-[18px] text-brand-700" />{title}</div>
         <p className="mt-0.5 text-sm text-ink-3">{desc}</p>
@@ -403,7 +403,7 @@ export function OrderView({ order, catalog, changed, service, part = "all" }: {
       {part === "head" && (
         <div className="flex items-center justify-between gap-3 border-t border-stroke bg-surface-2 px-3.5 py-3">
           <span className="font-semibold text-ink">Tổng {mark("totalVnd")} <span className="font-normal text-ink-3">· {order.lines.length} dòng</span></span>
-          <span className={`money text-xl font-bold text-ink ${hl("totalVnd")}`}>{vnd(order.totalVnd)}</span>
+          <span className={`money text-xl font-bold text-brand-700 ${hl("totalVnd")}`}>{vnd(order.totalVnd)}</span>
         </div>
       )}
       </>}
