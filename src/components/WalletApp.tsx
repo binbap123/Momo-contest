@@ -1,7 +1,7 @@
 "use client";
 // Màn giao việc + ví: giao việc → xác nhận ủy quyền → chọn kết quả → duyệt thanh toán; bên cạnh là ví và lịch sử.
 // Các bước đã xong thu gọn thành bản tóm tắt nhưng vẫn mount (giữ form, lựa chọn, đơn và polling MoMo).
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import type { Catalog, Conditions, Confirmed, MandateDraft, Order, SearchResult, Service, SessionState } from "./types";
 import { FIELD_LABEL, SERVICE_LABEL, dateTime, vnd } from "./format";
 import { api } from "./api";
@@ -16,6 +16,7 @@ import { useNow } from "./useNow";
 import { conditionSummary } from "./conditions";
 import { ScenarioGuide } from "./ScenarioGuide";
 import { MAX_TEXT, TaskComposer, type ComposerHandle } from "./TaskComposer";
+import { buildFlowQuery, matchesOption, parseFlowQuery, type FlowParams } from "./flowUrl";
 
 const SESSION_KEY = "vi-uy-quyen:session";
 
@@ -27,6 +28,20 @@ function store(id: string) {
 }
 
 const ALL_OPEN: Record<StepId, boolean> = { 1: true, 2: true, 3: true, 4: true };
+
+/** Ghi mã luồng lên URL. push: tạo một mục lịch sử (Back lùi về bước trước); replace: chỉ sửa mục hiện tại. */
+function writeFlowUrl(p: FlowParams, mode: "push" | "replace") {
+  const { pathname, search, hash } = window.location;
+  const q = buildFlowQuery(p, search);
+  const url = `${pathname}${q ? `?${q}` : ""}${hash}`;
+  if (url === `${pathname}${search}${hash}`) return;
+  if (mode === "push") window.history.pushState(null, "", url);
+  else window.history.replaceState(null, "", url);
+}
+
+/** Giấy ủy quyền đọc lại theo mã (/api/mandate/view). */
+type MandateView = Confirmed & { rawText: string; missing: string[] };
+const LINK_GONE = "Không mở lại được giấy ủy quyền trong liên kết: nó thuộc phiên khác hoặc đã bị xóa khi đặt lại dữ liệu. Bạn có thể giao việc mới.";
 
 export function WalletApp({ catalog }: { catalog: Catalog }) {
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -59,6 +74,9 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
 
   // Lệnh "đóng cả điện lẫn nước" (đặc tả 4.3): mỗi giấy ủy quyền một dịch vụ, ví mời lập lượt thứ hai cho dịch vụ còn lại.
   const [turn, setTurn] = useState<{ index: 1 | 2; next?: MandateDraft["followUp"]; text: string } | null>(null);
+  // Mở lại luồng từ URL (tải lại trang, Back/Forward, liên kết): đang tải và lỗi nếu mã không còn trong phiên.
+  const [restoring, setRestoring] = useState(false);
+  const [linkNote, setLinkNote] = useState<string | null>(null);
 
   // Trình bày: bước nào đang mở, ngăn kéo lịch sử (mobile) và công cụ thử nghiệm.
   const [open, setOpen] = useState<Record<StepId, boolean>>(ALL_OPEN);
@@ -123,6 +141,8 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
     if ("error" in (r as object)) { setSessionError((r as { error: string }).error); return; }
     clearFlow();
     setTurn(null);
+    setLinkNote(null);
+    writeFlowUrl({}, "replace"); // mã cũ đã bị xóa cùng dữ liệu phiên
     await refresh(sessionId);
     setToolsMsg("Đã đặt lại dữ liệu mẫu của phiên này.");
   }
@@ -140,6 +160,7 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
     clearFlow();
     setDraft(r);
     setTurn(r.followUp ? { index: 1, next: r.followUp, text: text.trim() } : null);
+    writeFlowUrl({ m: r.mandateId }, "push");
     goStep(2, { 1: false });
   }
 
@@ -153,6 +174,7 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
     clearFlow();
     setDraft(r);
     setTurn(null);
+    writeFlowUrl({ m: r.mandateId }, "push");
     goStep(2, { 1: false });
   }
 
@@ -169,6 +191,7 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
     clearFlow();
     setDraft(r);
     setTurn({ index: 2, text: turn.text });
+    writeFlowUrl({ m: r.mandateId }, "push");
     goStep(2, { 1: false });
   }
 
@@ -196,7 +219,8 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
     if (catalog.services.includes(service)) await runSearch(r.mandateId);
   }
 
-  async function runSearch(mandateId: string) {
+  /** prefer: lựa chọn đọc từ URL; chỉ giữ nếu kết quả tìm lại vẫn còn chuyến/suất/gói đó, không thì lấy gợi ý của ví. */
+  async function runSearch(mandateId: string, prefer?: string) {
     if (!sessionId) return;
     setSearching(true);
     setSearchError(null);
@@ -204,7 +228,9 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
     setSearching(false);
     if ("error" in r) { setSearchError(r.error); return; }
     setSearch(r);
-    const pick = r.recommendedId ?? (r.status === "found" ? r.options[0]?.id : null) ?? null;
+    const ids = [...r.options, ...(r.escalated ?? [])].map((o) => o.id);
+    const pick = (prefer && matchesOption(prefer, ids) ? prefer : null)
+      ?? r.recommendedId ?? (r.status === "found" ? r.options[0]?.id : null) ?? null;
     setSelected(pick);
   }
 
@@ -216,16 +242,91 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
     setOrdering(false);
     if ("error" in r) { setOrderError(r.error); return; }
     setOrder(r);
+    writeFlowUrl({ m: confirmed.mandateId, s: selected, o: r.id }, "push");
     goStep(4, { 3: false });
   }
 
   function newTask() {
     clearFlow();
     setTurn(null);
+    setLinkNote(null);
+    writeFlowUrl({}, "push");
     composer.current?.set("");
     setParseError(null);
     requestAnimationFrame(() => { scrollToEl(document.getElementById("step-1")); composer.current?.focus(); });
   }
+
+  /** Dựng lại luồng từ mã trên URL: đọc giấy ủy quyền (và đơn) trong đúng phiên rồi mở đúng bước. Không dựng lại
+   *  lượt điện + nước, thông báo hóa đơn và các ô "AI tự hiểu" (không lưu trên máy chủ). */
+  async function restore(p: FlowParams) {
+    if (!sessionId || !p.m) return;
+    setRestoring(true);
+    setLinkNote(null);
+    const m = await api<MandateView>("/api/mandate/view", { sessionId, mandateId: p.m });
+    if ("error" in m) {
+      setRestoring(false);
+      clearFlow(); setTurn(null);
+      setLinkNote(m.status === 404 || m.status === 400 ? LINK_GONE : m.error);
+      writeFlowUrl({}, "replace");
+      return;
+    }
+    const o = p.o && m.status !== "draft" ? await api<Order>("/api/order/view", { sessionId, orderId: p.o }) : null;
+    const found = o && !("error" in o) && o.mandateId === m.mandateId ? o : null;
+    setRestoring(false);
+    clearFlow(); setTurn(null); setParseError(null);
+    setDraft({ mandateId: m.mandateId, conditions: m.conditions, missing: m.missing, assumptions: [], choices: {}, rawText: m.rawText });
+    if (m.status === "draft") {
+      writeFlowUrl({ m: m.mandateId }, "replace");
+      goStep(2, { 1: false });
+      return;
+    }
+    setConfirmed({ mandateId: m.mandateId, version: m.version, status: m.status, expiresAt: m.expiresAt, conditions: m.conditions });
+    if (found) setOrder(found);
+    else if (p.o) {
+      setLinkNote("Đơn cuối trong liên kết không còn trong phiên này; ví mở lại bước chọn kết quả.");
+      writeFlowUrl({ m: m.mandateId, s: p.s }, "replace");
+    }
+    goStep(found ? 4 : 3, found ? { 1: false, 2: false, 3: false } : { 1: false, 2: false });
+    if (catalog.services.includes(m.conditions.service as Service)) await runSearch(m.mandateId, p.s);
+  }
+
+  // Tải trang có mã luồng trên URL: dựng lại một lần khi đã có phiên.
+  const restoredOnce = useRef(false);
+  const restoreFromUrl = useEffectEvent(() => { void restore(parseFlowQuery(window.location.search)); });
+  useEffect(() => {
+    if (!sessionId || restoredOnce.current) return;
+    restoredOnce.current = true;
+    restoreFromUrl();
+  }, [sessionId]);
+
+  // Back/Forward: về trang trống thì về bước 1; cùng giấy ủy quyền thì chỉ thêm/bớt đơn cuối; khác thì dựng lại.
+  const onHistory = useEffectEvent(() => {
+    const p = parseFlowQuery(window.location.search);
+    setLinkNote(null);
+    if (!p.m) {
+      clearFlow(); setTurn(null);
+      requestAnimationFrame(() => scrollToEl(document.getElementById("step-1")));
+      return;
+    }
+    if (draft?.mandateId !== p.m || (p.o && order?.id !== p.o)) { void restore(p); return; }
+    if (!p.o && order) {
+      setOrder(null); setOrderError(null); setSupplierSent(null);
+      goStep(3, { 3: true });
+    }
+  });
+  useEffect(() => {
+    const h = () => onHistory();
+    window.addEventListener("popstate", h);
+    return () => window.removeEventListener("popstate", h);
+  }, []);
+
+  // Lựa chọn ở bước 3 ghi vào mục lịch sử hiện tại (không tạo mục mới mỗi lần bấm).
+  useEffect(() => {
+    if (!confirmed || !selected) return;
+    const p = parseFlowQuery(window.location.search);
+    if (p.m !== confirmed.mandateId || p.s === selected) return;
+    writeFlowUrl({ ...p, s: selected }, "replace");
+  }, [confirmed, selected]);
 
   const service = (confirmed?.conditions.service ?? draft?.conditions.service) as Service | undefined;
   const walletChange = useCallback(() => { if (sessionId) void refresh(sessionId); }, [sessionId, refresh]);
@@ -285,6 +386,9 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
           {sessionError && (
             <Notice tone="red" live="assertive" action={<Button size="sm" variant="secondary" icon="add" onClick={createSession}>Tạo phiên mới</Button>}>{sessionError}</Notice>
           )}
+
+          {restoring && <div role="status" className="text-sm text-ink-2"><Spinner label="Đang mở lại giấy ủy quyền trong liên kết…" /></div>}
+          {linkNote && <Notice tone="amber" live="polite">{linkNote}</Notice>}
 
           <Stepper view={view} onGo={(n) => goStep(n)} />
 
@@ -396,7 +500,7 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
             setToolsOpen(false);
             setTimeout(() => { scrollToEl(document.getElementById("step-1")); composer.current?.focus(); }, 80);
           }}
-          onReset={resetSession} onNewSession={() => { setToolsMsg(null); clearFlow(); void createSession().then(() => setToolsMsg("Đã tạo phiên mới.")); }} />
+          onReset={resetSession} onNewSession={() => { setToolsMsg(null); clearFlow(); setTurn(null); setLinkNote(null); writeFlowUrl({}, "replace"); void createSession().then(() => setToolsMsg("Đã tạo phiên mới.")); }} />
       </Drawer>
     </div>
   );
