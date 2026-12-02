@@ -2,9 +2,10 @@
 // chạy lại bộ kiểm tra ngay trước khi trừ tiền.
 import { and, eq } from "drizzle-orm";
 import { db, type Tx } from "@/db";
-import { wallets, transactions, orders, mandates, blockLog, type OrderRow } from "@/db/schema";
+import { wallets, transactions, orders, mandates, type OrderRow } from "@/db/schema";
 import type { Service } from "./mandate";
-import { verify, type LiveCheck, type LiveHooks, type VerifyResult, type Violation } from "./verify";
+import { decide, verify, type LiveCheck, type LiveHooks, type Verdict, type VerifyResult, type Violation } from "./verify";
+import { logBlockOnce } from "./block-log";
 import { formatVnd } from "./normalize";
 import { live as busLive } from "@/services/bus/rules";
 import { live as movieLive } from "@/services/movie/rules";
@@ -26,12 +27,21 @@ export function fulfil(tx: Tx, service: Service, order: OrderRow, transactionId:
 }
 
 type TransactionRow = typeof transactions.$inferSelect;
+
+/** Kết quả kiểm tra gắn đúng một phiên bản đơn (BLOCK thắng CLARIFY). */
+export type VersionCheck = { orderVersion: number; verdict: Verdict; violations: Violation[] };
+
+/**
+ * ORDER_CHANGED: nhà cung cấp đã đổi đơn sau khi người dùng xem. Không trả tiền; kèm đơn mới nhất và kết quả kiểm tra
+ * phiên bản đó, để giao diện hiện ngay CHẶN / CẦN LÀM RÕ, hoặc mời duyệt lại phiên bản mới (sự đồng ý cũ không dùng lại).
+ * BLOCKED: kèm verdict thực tế (CHẶN hay CẦN LÀM RÕ) và phiên bản đã kiểm tra.
+ */
 export type PayResult =
   | { status: "PAID"; transaction: TransactionRow }
   | { status: "ALREADY_PAID"; transaction: TransactionRow | null }
   | { status: "ORDER_NOT_OPEN" }
-  | { status: "ORDER_CHANGED"; currentVersion: number }
-  | { status: "BLOCKED"; result: VerifyResult; live: LiveCheck }
+  | { status: "ORDER_CHANGED"; currentVersion: number; order: OrderRow; check: VersionCheck }
+  | { status: "BLOCKED"; verdict: Verdict; orderVersion: number; result: VerifyResult; live: LiveCheck }
   | { status: "INSUFFICIENT_FUNDS"; balanceVnd: number; totalVnd: number }
   | { status: "NO_WALLET" };
 
@@ -47,6 +57,24 @@ export type MomoPaymentInfo = { method: "momo"; momoOrderId: string; transId: st
 function pgCode(e: unknown): string | undefined {
   const err = e as { code?: string; cause?: { code?: string } } | null;
   return err?.code ?? err?.cause?.code;
+}
+
+/** Kiểm tra phiên bản hiện có của đơn (cùng bộ luật verify + kiểm tra trạng thái thực tế của dịch vụ). */
+async function checkVersion(tx: Tx, order: OrderRow): Promise<{ check: VersionCheck; result: VerifyResult; live: LiveCheck }> {
+  const [mandate] = await tx.select().from(mandates).where(eq(mandates.id, order.mandateId));
+  const result = verify({ mandate, order, now: new Date() });
+  const live = await recheckLiveState(tx, mandate.conditions.service, order);
+  const violations = [...result.violations, ...live.violations];
+  return { check: { orderVersion: order.version, verdict: decide(violations), violations }, result, live };
+}
+
+/** Đơn đã đổi: kiểm tra phiên bản mới nhất, ghi nhật ký nếu CHẶN (một dòng mỗi phiên bản, như /api/verify). */
+async function changedResult(tx: Tx, sessionId: string, order: OrderRow): Promise<Extract<PayResult, { status: "ORDER_CHANGED" }>> {
+  const { check } = await checkVersion(tx, order);
+  if (check.verdict === "BLOCK") {
+    await logBlockOnce(tx, { sessionId, orderId: order.id, orderVersion: order.version, verdict: "BLOCK", violations: check.violations });
+  }
+  return { status: "ORDER_CHANGED", currentVersion: order.version, order, check };
 }
 
 export type PrecheckResult =
@@ -65,15 +93,13 @@ export async function precheck(sessionId: string, orderId: string, orderVersion:
     if (done) return { status: "ALREADY_PAID", transaction: done };
     const [order] = await tx.select().from(orders).where(and(eq(orders.id, orderId), eq(orders.sessionId, sessionId)));
     if (!order || order.status !== "open") return { status: "ORDER_NOT_OPEN" };
-    if (order.version !== orderVersion) return { status: "ORDER_CHANGED", currentVersion: order.version };
+    if (order.version !== orderVersion) return changedResult(tx, sessionId, order);
     const [mandate] = await tx.select().from(mandates).where(eq(mandates.id, order.mandateId));
     const service = mandate.conditions.service;
-    const result = verify({ mandate, order, now: new Date() });
-    const live = await recheckLiveState(tx, service, order);
-    if (result.verdict !== "MATCH" || !live.ok) {
-      await tx.insert(blockLog).values({ sessionId, orderId, orderVersion,
-        verdict: live.ok ? result.verdict : "BLOCK", violations: [...result.violations, ...live.violations] });
-      return { status: "BLOCKED", result, live };
+    const { check, result, live } = await checkVersion(tx, order);
+    if (check.verdict !== "MATCH") {
+      await logBlockOnce(tx, { sessionId, orderId, orderVersion, verdict: check.verdict, violations: check.violations });
+      return { status: "BLOCKED", verdict: check.verdict, orderVersion, result, live };
     }
     return { status: "OK", order, service };
   }));
@@ -96,32 +122,31 @@ export async function pay(sessionId: string, orderId: string, orderVersion: numb
       const [order] = await tx.select().from(orders)
         .where(and(eq(orders.id, orderId), eq(orders.sessionId, sessionId))).for("update");
       if (!order || order.status !== "open") return { status: "ORDER_NOT_OPEN" };
-      if (order.version !== orderVersion) return { status: "ORDER_CHANGED", currentVersion: order.version }; // ca CH-03
+      // Đơn đã đổi sau khi người dùng xem (ca CH-03): không trả; kiểm tra luôn phiên bản mới nhất để báo ngay kết quả.
+      if (order.version !== orderVersion) return changedResult(tx, sessionId, order);
       const [mandate] = await tx.select().from(mandates).where(eq(mandates.id, order.mandateId)).for("update");
       const service = mandate.conditions.service;
 
-      // 4. Chạy lại cùng bộ kiểm tra + kiểm tra theo dịch vụ
-      const result = verify({ mandate, order, now: new Date() });
-      const live = await recheckLiveState(tx, service, order);
-      if (result.verdict !== "MATCH" || !live.ok) {
-        await tx.insert(blockLog).values({ sessionId, orderId, orderVersion,
-          verdict: live.ok ? result.verdict : "BLOCK", violations: [...result.violations, ...live.violations] });
-        return { status: "BLOCKED", result, live };
+      // 4. Chạy lại cùng bộ kiểm tra + kiểm tra theo dịch vụ (không tin kết quả giao diện đã hiện)
+      const { check, result, live } = await checkVersion(tx, order);
+      if (check.verdict !== "MATCH") {
+        await logBlockOnce(tx, { sessionId, orderId, orderVersion, verdict: check.verdict, violations: check.violations });
+        return { status: "BLOCKED", verdict: check.verdict, orderVersion, result, live };
       }
 
       // MoMo đã thu đúng bao nhiêu thì đơn phải đúng bấy nhiêu: lệch là chặn (người gọi sẽ hoàn tiền MoMo).
       if (source.method === "momo" && source.amountVnd !== order.totalVnd) {
         const v: Violation = { rule: "M1", level: "BLOCK", field: "totalVnd", expected: formatVnd(order.totalVnd),
           actual: formatVnd(source.amountVnd), reason: "Số tiền MoMo đã thu không khớp tổng đơn cuối." };
-        await tx.insert(blockLog).values({ sessionId, orderId, orderVersion, verdict: "BLOCK", violations: [v] });
-        return { status: "BLOCKED", result: { verdict: "BLOCK", violations: [v] }, live };
+        await logBlockOnce(tx, { sessionId, orderId, orderVersion, verdict: "BLOCK", violations: [v] });
+        return { status: "BLOCKED", verdict: "BLOCK", orderVersion, result: { verdict: "BLOCK", violations: [v] }, live };
       }
 
       // Bổ sung theo đặc tả mục 6: thiếu số dư khi duyệt là CHẶN -> ghi nhật ký chặn, giữ nguyên số dư.
       if (source.method === "wallet" && wallet.balanceVnd < order.totalVnd) {
         const v: Violation = { rule: "W1", level: "BLOCK", field: "balance", expected: `≥ ${formatVnd(order.totalVnd)}`,
           actual: formatVnd(wallet.balanceVnd), reason: "Số dư ví không đủ để thanh toán đơn này." };
-        await tx.insert(blockLog).values({ sessionId, orderId, orderVersion, verdict: "BLOCK", violations: [v] });
+        await logBlockOnce(tx, { sessionId, orderId, orderVersion, verdict: "BLOCK", violations: [v] });
         return { status: "INSUFFICIENT_FUNDS", balanceVnd: wallet.balanceVnd, totalVnd: order.totalVnd };
       }
 

@@ -49,14 +49,16 @@ describe.skipIf(!TEST_DB)("nhật ký chặn khi tráo đơn (database thật)",
     expect(await logsOf(orderId)).toHaveLength(0);
   });
 
-  it("XE-01 như trên giao diện: tráo đơn -> Duyệt (ORDER_CHANGED) -> kiểm tra lại -> CHẶN được ghi đúng một lần", async () => {
+  it("XE-01 như trên giao diện: tráo đơn -> Duyệt: ví kiểm tra luôn phiên bản mới, CHẶN được ghi đúng một lần", async () => {
     const { sessionId, orderId } = await setup();
     expect((await check(sessionId, orderId)).verdict).toBe("MATCH");
     await tamper(orderId, "upper_deck");
-    expect(await pay(sessionId, orderId, 1)).toMatchObject({ status: "ORDER_CHANGED", currentVersion: 2 });
+    expect(await pay(sessionId, orderId, 1)).toMatchObject({ status: "ORDER_CHANGED", currentVersion: 2,
+      check: { verdict: "BLOCK", orderVersion: 2 } });
 
+    // Kiểm tra lại cùng phiên bản: cùng kết quả, không ghi thêm
     const v2 = await check(sessionId, orderId);
-    expect(v2).toMatchObject({ verdict: "BLOCK", orderVersion: 2, logged: true });
+    expect(v2).toMatchObject({ verdict: "BLOCK", orderVersion: 2, logged: false });
     const logs = await logsOf(orderId);
     expect(logs).toHaveLength(1);
     expect(logs[0]).toMatchObject({ orderVersion: 2, verdict: "BLOCK" });

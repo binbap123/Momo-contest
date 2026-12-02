@@ -11,7 +11,7 @@ import type { Verdict, Violation } from "./verify";
  * Khoá theo đơn để hai lần kiểm tra đồng thời không cùng chèn. Trả true nếu vừa ghi.
  */
 export async function logBlockOnce(tx: Tx, entry: {
-  sessionId: string; orderId: string; orderVersion: number; verdict: Extract<Verdict, "BLOCK">; violations: Violation[];
+  sessionId: string; orderId: string; orderVersion: number; verdict: Exclude<Verdict, "MATCH">; violations: Violation[];
 }): Promise<boolean> {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`block_log:${entry.orderId}`}))`);
   const [existing] = await tx.select({ id: blockLog.id }).from(blockLog)

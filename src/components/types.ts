@@ -54,8 +54,10 @@ type PayBase =
   | { status: "PAID"; transaction: TransactionRow }
   | { status: "ALREADY_PAID"; transaction: TransactionRow | null }
   | { status: "ORDER_NOT_OPEN" }
-  | { status: "ORDER_CHANGED"; currentVersion: number }
-  | { status: "BLOCKED"; result: { verdict: Verdict; violations: Violation[] }; live: { ok: boolean; violations: Violation[] } }
+  /** Đơn đã đổi: kèm đơn mới nhất và kết quả kiểm tra của chính phiên bản đó (có thể thiếu ở máy chủ cũ). */
+  | { status: "ORDER_CHANGED"; currentVersion: number; order?: Order; check?: { orderVersion: number; verdict: Verdict; violations: Violation[] } }
+  /** verdict: kết quả thực tế (CHẶN hay CẦN LÀM RÕ), orderVersion: phiên bản đã kiểm tra. */
+  | { status: "BLOCKED"; verdict?: Verdict; orderVersion?: number; result: { verdict: Verdict; violations: Violation[] }; live: { ok: boolean; violations: Violation[] } }
   | { status: "INSUFFICIENT_FUNDS"; balanceVnd: number; totalVnd: number }
   | { status: "NO_WALLET" };
 /** Kết quả duyệt chi. Khi trả qua MoMo có thêm mã giao dịch MoMo và, nếu ví chặn sau khi MoMo đã thu, kết quả hoàn tiền. */
