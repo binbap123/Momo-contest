@@ -6,6 +6,8 @@ export type StepId = 1 | 2 | 3 | 4;
 export type StepState = "todo" | "active" | "done" | "stale";
 
 export const STEP_TITLES: Record<StepId, string> = { 1: "Giao việc", 2: "Xác nhận ủy quyền", 3: "Chọn kết quả", 4: "Duyệt thanh toán" };
+/** Nhãn ngắn cho thanh bước trên màn hẹp (nhãn dài xuống dòng không đều ở 375 px). */
+export const STEP_SHORT: Record<StepId, string> = { 1: "Giao việc", 2: "Xác nhận", 3: "Chọn", 4: "Duyệt" };
 
 export type FlowInput = {
   hasDraft: boolean;

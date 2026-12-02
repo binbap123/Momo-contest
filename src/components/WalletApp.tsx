@@ -1,23 +1,24 @@
 "use client";
 // Màn giao việc + ví: giao việc → xác nhận ủy quyền → chọn kết quả → duyệt thanh toán; bên cạnh là ví và lịch sử.
 // Các bước đã xong thu gọn thành bản tóm tắt nhưng vẫn mount (giữ form, lựa chọn, đơn và polling MoMo).
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import type { Catalog, Conditions, Confirmed, MandateDraft, Order, SearchResult, Service, SessionState } from "./types";
 import { FIELD_LABEL, SERVICE_LABEL, dateTime, vnd } from "./format";
 import { api } from "./api";
 import { MandateCard } from "./MandateCard";
 import { SearchResults } from "./SearchResults";
-import { OrderPanel } from "./OrderPanel";
+import { OrderPanel, SupplierPanel } from "./OrderPanel";
 import { HistoryPanel } from "./HistoryPanel";
 import { Badge, Button, Drawer, Notice, Spinner, StepDot, StepSection, scrollToEl } from "./ui";
-import { Icon, ServiceIcon, servicesOfIcon } from "./icons";
-import { STEP_TITLES, flowView, reachable, remainingLabel, validity, type StepId } from "./flow";
+import { Icon, ServiceIcon } from "./icons";
+import { STEP_SHORT, STEP_TITLES, flowView, reachable, remainingLabel, validity, type StepId } from "./flow";
 import { useNow } from "./useNow";
 import { conditionSummary } from "./conditions";
 import { ScenarioGuide } from "./ScenarioGuide";
+import { MAX_TEXT, TaskComposer, type ComposerHandle } from "./TaskComposer";
+import { buildFlowQuery, matchesOption, parseFlowQuery, type FlowParams } from "./flowUrl";
 
 const SESSION_KEY = "vi-uy-quyen:session";
-const MAX_TEXT = 500;
 
 function readStored(): string | null {
   try { return localStorage.getItem(SESSION_KEY); } catch { return null; }
@@ -28,6 +29,20 @@ function store(id: string) {
 
 const ALL_OPEN: Record<StepId, boolean> = { 1: true, 2: true, 3: true, 4: true };
 
+/** Ghi mã luồng lên URL. push: tạo một mục lịch sử (Back lùi về bước trước); replace: chỉ sửa mục hiện tại. */
+function writeFlowUrl(p: FlowParams, mode: "push" | "replace") {
+  const { pathname, search, hash } = window.location;
+  const q = buildFlowQuery(p, search);
+  const url = `${pathname}${q ? `?${q}` : ""}${hash}`;
+  if (url === `${pathname}${search}${hash}`) return;
+  if (mode === "push") window.history.pushState(null, "", url);
+  else window.history.replaceState(null, "", url);
+}
+
+/** Giấy ủy quyền đọc lại theo mã (/api/mandate/view). */
+type MandateView = Confirmed & { rawText: string; missing: string[] };
+const LINK_GONE = "Không mở lại được giấy ủy quyền trong liên kết: nó thuộc phiên khác hoặc đã bị xóa khi đặt lại dữ liệu. Bạn có thể giao việc mới.";
+
 export function WalletApp({ catalog }: { catalog: Catalog }) {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [state, setState] = useState<SessionState | null>(null);
@@ -35,7 +50,6 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
   const [resetting, setResetting] = useState(false);
   const [toolsMsg, setToolsMsg] = useState<string | null>(null);
 
-  const [text, setText] = useState("");
   const [parsing, setParsing] = useState(false);
   const [parseError, setParseError] = useState<{ message: string; manual: boolean } | null>(null);
 
@@ -45,6 +59,9 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
   const [confirming, setConfirming] = useState(false);
   const [confirmError, setConfirmError] = useState<{ message: string; keys: string[] } | null>(null);
   const [mandateDirty, setMandateDirty] = useState(false);
+  // Mô phỏng nhà cung cấp (trong Công cụ thử nghiệm): phiên bản đơn vừa gửi, để bước 4 nhắc ví chưa được báo.
+  const [supplierSent, setSupplierSent] = useState<number | null>(null);
+  const clearSupplierSent = useCallback(() => setSupplierSent(null), []);
 
   const [search, setSearch] = useState<SearchResult | null>(null);
   const [searching, setSearching] = useState(false);
@@ -57,13 +74,16 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
 
   // Lệnh "đóng cả điện lẫn nước" (đặc tả 4.3): mỗi giấy ủy quyền một dịch vụ, ví mời lập lượt thứ hai cho dịch vụ còn lại.
   const [turn, setTurn] = useState<{ index: 1 | 2; next?: MandateDraft["followUp"]; text: string } | null>(null);
+  // Mở lại luồng từ URL (tải lại trang, Back/Forward, liên kết): đang tải và lỗi nếu mã không còn trong phiên.
+  const [restoring, setRestoring] = useState(false);
+  const [linkNote, setLinkNote] = useState<string | null>(null);
 
   // Trình bày: bước nào đang mở, ngăn kéo lịch sử (mobile) và công cụ thử nghiệm.
   const [open, setOpen] = useState<Record<StepId, boolean>>(ALL_OPEN);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
 
-  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const composer = useRef<ComposerHandle>(null);
 
   /** Mở một bước và cuộn tới (sau khi React vẽ xong). */
   const goStep = useCallback((n: StepId, patch: Partial<Record<StepId, boolean>> = {}) => {
@@ -106,7 +126,7 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
 
   function clearFlow() {
     setFlow((f) => f + 1);
-    setDraft(null); setConfirmed(null); setConfirmError(null); setMandateDirty(false);
+    setDraft(null); setConfirmed(null); setConfirmError(null); setMandateDirty(false); setSupplierSent(null);
     setSearch(null); setSearchError(null); setSelected(null);
     setOrder(null); setOrderError(null);
     setOpen(ALL_OPEN);
@@ -121,6 +141,8 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
     if ("error" in (r as object)) { setSessionError((r as { error: string }).error); return; }
     clearFlow();
     setTurn(null);
+    setLinkNote(null);
+    writeFlowUrl({}, "replace"); // mã cũ đã bị xóa cùng dữ liệu phiên
     await refresh(sessionId);
     setToolsMsg("Đã đặt lại dữ liệu mẫu của phiên này.");
   }
@@ -128,6 +150,7 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
   // ------------------------------------------------------------ Luồng
 
   async function submit() {
+    const text = composer.current?.get() ?? "";
     if (!sessionId || !text.trim()) return;
     setParsing(true);
     setParseError(null);
@@ -137,19 +160,21 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
     clearFlow();
     setDraft(r);
     setTurn(r.followUp ? { index: 1, next: r.followUp, text: text.trim() } : null);
+    writeFlowUrl({ m: r.mandateId }, "push");
     goStep(2, { 1: false });
   }
 
   async function manual(service: Service) {
     if (!sessionId) return;
     setParsing(true);
-    const r = await api<MandateDraft>("/api/mandate/manual", { sessionId, service, text: text.trim() });
+    const r = await api<MandateDraft>("/api/mandate/manual", { sessionId, service, text: (composer.current?.get() ?? "").trim() });
     setParsing(false);
     if ("error" in r) { setParseError({ message: r.error, manual: true }); return; }
     setParseError(null);
     clearFlow();
     setDraft(r);
     setTurn(null);
+    writeFlowUrl({ m: r.mandateId }, "push");
     goStep(2, { 1: false });
   }
 
@@ -166,6 +191,7 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
     clearFlow();
     setDraft(r);
     setTurn({ index: 2, text: turn.text });
+    writeFlowUrl({ m: r.mandateId }, "push");
     goStep(2, { 1: false });
   }
 
@@ -193,7 +219,8 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
     if (catalog.services.includes(service)) await runSearch(r.mandateId);
   }
 
-  async function runSearch(mandateId: string) {
+  /** prefer: lựa chọn đọc từ URL; chỉ giữ nếu kết quả tìm lại vẫn còn chuyến/suất/gói đó, không thì lấy gợi ý của ví. */
+  async function runSearch(mandateId: string, prefer?: string) {
     if (!sessionId) return;
     setSearching(true);
     setSearchError(null);
@@ -201,7 +228,9 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
     setSearching(false);
     if ("error" in r) { setSearchError(r.error); return; }
     setSearch(r);
-    const pick = r.recommendedId ?? (r.status === "found" ? r.options[0]?.id : null) ?? null;
+    const ids = [...r.options, ...(r.escalated ?? [])].map((o) => o.id);
+    const pick = (prefer && matchesOption(prefer, ids) ? prefer : null)
+      ?? r.recommendedId ?? (r.status === "found" ? r.options[0]?.id : null) ?? null;
     setSelected(pick);
   }
 
@@ -213,16 +242,91 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
     setOrdering(false);
     if ("error" in r) { setOrderError(r.error); return; }
     setOrder(r);
+    writeFlowUrl({ m: confirmed.mandateId, s: selected, o: r.id }, "push");
     goStep(4, { 3: false });
   }
 
   function newTask() {
     clearFlow();
     setTurn(null);
-    setText("");
+    setLinkNote(null);
+    writeFlowUrl({}, "push");
+    composer.current?.set("");
     setParseError(null);
-    requestAnimationFrame(() => { scrollToEl(document.getElementById("step-1")); inputRef.current?.focus({ preventScroll: true }); });
+    requestAnimationFrame(() => { scrollToEl(document.getElementById("step-1")); composer.current?.focus(); });
   }
+
+  /** Dựng lại luồng từ mã trên URL: đọc giấy ủy quyền (và đơn) trong đúng phiên rồi mở đúng bước. Không dựng lại
+   *  lượt điện + nước, thông báo hóa đơn và các ô "AI tự hiểu" (không lưu trên máy chủ). */
+  async function restore(p: FlowParams) {
+    if (!sessionId || !p.m) return;
+    setRestoring(true);
+    setLinkNote(null);
+    const m = await api<MandateView>("/api/mandate/view", { sessionId, mandateId: p.m });
+    if ("error" in m) {
+      setRestoring(false);
+      clearFlow(); setTurn(null);
+      setLinkNote(m.status === 404 || m.status === 400 ? LINK_GONE : m.error);
+      writeFlowUrl({}, "replace");
+      return;
+    }
+    const o = p.o && m.status !== "draft" ? await api<Order>("/api/order/view", { sessionId, orderId: p.o }) : null;
+    const found = o && !("error" in o) && o.mandateId === m.mandateId ? o : null;
+    setRestoring(false);
+    clearFlow(); setTurn(null); setParseError(null);
+    setDraft({ mandateId: m.mandateId, conditions: m.conditions, missing: m.missing, assumptions: [], choices: {}, rawText: m.rawText });
+    if (m.status === "draft") {
+      writeFlowUrl({ m: m.mandateId }, "replace");
+      goStep(2, { 1: false });
+      return;
+    }
+    setConfirmed({ mandateId: m.mandateId, version: m.version, status: m.status, expiresAt: m.expiresAt, conditions: m.conditions });
+    if (found) setOrder(found);
+    else if (p.o) {
+      setLinkNote("Đơn cuối trong liên kết không còn trong phiên này; ví mở lại bước chọn kết quả.");
+      writeFlowUrl({ m: m.mandateId, s: p.s }, "replace");
+    }
+    goStep(found ? 4 : 3, found ? { 1: false, 2: false, 3: false } : { 1: false, 2: false });
+    if (catalog.services.includes(m.conditions.service as Service)) await runSearch(m.mandateId, p.s);
+  }
+
+  // Tải trang có mã luồng trên URL: dựng lại một lần khi đã có phiên.
+  const restoredOnce = useRef(false);
+  const restoreFromUrl = useEffectEvent(() => { void restore(parseFlowQuery(window.location.search)); });
+  useEffect(() => {
+    if (!sessionId || restoredOnce.current) return;
+    restoredOnce.current = true;
+    restoreFromUrl();
+  }, [sessionId]);
+
+  // Back/Forward: về trang trống thì về bước 1; cùng giấy ủy quyền thì chỉ thêm/bớt đơn cuối; khác thì dựng lại.
+  const onHistory = useEffectEvent(() => {
+    const p = parseFlowQuery(window.location.search);
+    setLinkNote(null);
+    if (!p.m) {
+      clearFlow(); setTurn(null);
+      requestAnimationFrame(() => scrollToEl(document.getElementById("step-1")));
+      return;
+    }
+    if (draft?.mandateId !== p.m || (p.o && order?.id !== p.o)) { void restore(p); return; }
+    if (!p.o && order) {
+      setOrder(null); setOrderError(null); setSupplierSent(null);
+      goStep(3, { 3: true });
+    }
+  });
+  useEffect(() => {
+    const h = () => onHistory();
+    window.addEventListener("popstate", h);
+    return () => window.removeEventListener("popstate", h);
+  }, []);
+
+  // Lựa chọn ở bước 3 ghi vào mục lịch sử hiện tại (không tạo mục mới mỗi lần bấm).
+  useEffect(() => {
+    if (!confirmed || !selected) return;
+    const p = parseFlowQuery(window.location.search);
+    if (p.m !== confirmed.mandateId || p.s === selected) return;
+    writeFlowUrl({ ...p, s: selected }, "replace");
+  }, [confirmed, selected]);
 
   const service = (confirmed?.conditions.service ?? draft?.conditions.service) as Service | undefined;
   const walletChange = useCallback(() => { if (sessionId) void refresh(sessionId); }, [sessionId, refresh]);
@@ -283,6 +387,9 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
             <Notice tone="red" live="assertive" action={<Button size="sm" variant="secondary" icon="add" onClick={createSession}>Tạo phiên mới</Button>}>{sessionError}</Notice>
           )}
 
+          {restoring && <div role="status" className="text-sm text-ink-2"><Spinner label="Đang mở lại giấy ủy quyền trong liên kết…" /></div>}
+          {linkNote && <Notice tone="amber" live="polite">{linkNote}</Notice>}
+
           <Stepper view={view} onGo={(n) => goStep(n)} />
 
           <StepSection step={1} title={open[1] || !draft ? "Bạn muốn làm gì hôm nay?" : "Yêu cầu của bạn"} state={view.states[1]}
@@ -290,40 +397,7 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
             summary={draft && <p className="text-[15px] leading-relaxed text-ink">“{draft.rawText || "(nhập tay)"}”</p>}>
             <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
               <p className="text-[15px] text-ink-2">Gõ việc cần làm bằng tiếng Việt. Ví lập giấy ủy quyền để bạn kiểm tra, rồi chỉ trả khi đơn cuối khớp và bạn bấm duyệt.</p>
-              <div>
-                <label htmlFor="task-text" className="mb-1.5 block text-sm font-medium text-ink-2">Yêu cầu của bạn</label>
-                <textarea id="task-text" ref={inputRef} value={text} onChange={(e) => setText(e.target.value)} rows={3} maxLength={MAX_TEXT}
-                  aria-describedby="task-hint"
-                  onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void submit(); } }}
-                  placeholder="Ví dụ: Thanh toán tiền điện nhà mẹ kỳ tháng 10/2026, tối đa 600.000đ."
-                  className="field resize-none text-base leading-relaxed" />
-                <div id="task-hint" className="mt-1 flex justify-between gap-3 text-xs text-ink-3">
-                  <span>Ctrl + Enter để gửi nhanh</span>
-                  <span className="money">{text.length}/{MAX_TEXT}</span>
-                </div>
-              </div>
-
-              <fieldset>
-                <legend className="mb-2 text-sm font-medium text-ink-2">Hoặc bắt đầu từ câu mẫu</legend>
-                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                  {catalog.samples.map((s) => {
-                    const on = text === s.text;
-                    return (
-                      <button key={s.label} type="button" title={s.text} aria-pressed={on}
-                        onClick={() => { setText(s.text); inputRef.current?.focus(); }}
-                        className={`flex flex-col items-start gap-2 rounded-ctl-lg border p-3 text-left transition-[border-color,background-color,box-shadow] hover:border-brand-500 hover:shadow-e4 ${on ? "border-brand-600 bg-brand-50/60" : "border-stroke bg-surface"}`}>
-                        <span className="flex gap-1">{servicesOfIcon(s.icon, s.service).map((x) => <ServiceIcon key={x} service={x} />)}</span>
-                        <span className="text-sm font-semibold text-ink">{s.label}</span>
-                        <span className="line-clamp-2 text-xs text-ink-3">{s.text}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </fieldset>
-
-              <div className="flex flex-wrap items-center justify-end gap-3">
-                <Button type="submit" size="lg" icon="send" busy={parsing} disabled={!sessionId || !text.trim()}>Giao việc</Button>
-              </div>
+              <TaskComposer ref={composer} samples={catalog.samples} busy={parsing} ready={!!sessionId} onSubmit={() => void submit()} />
 
               {parseError && (
                 <Notice tone={parseError.manual ? "amber" : "red"} live="assertive"
@@ -390,7 +464,8 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
           {order && service && sessionId && (
             <StepSection step={4} title={STEP_TITLES[4]} state={view.states[4]} open={open[4]}>
               <OrderPanel key={order.id} sessionId={sessionId} initial={order} service={service} catalog={catalog}
-                onWalletChange={walletChange} mandateDirty={mandateDirty} mandateExpired={mandateExpired} />
+                onWalletChange={walletChange} mandateDirty={mandateDirty} mandateExpired={mandateExpired}
+                supplierSent={supplierSent} onSupplierSeen={clearSupplierSent} />
               <div className="mt-5 flex flex-col-reverse gap-2.5 border-t border-stroke pt-4 sm:flex-row sm:justify-end">
                 <Button variant="secondary" icon="add" onClick={newTask}>Giao việc mới</Button>
                 {pendingNext && (
@@ -405,7 +480,6 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
         <aside className="lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:self-start lg:overflow-y-auto lg:pb-2">
           <Drawer open={historyOpen} onClose={closeHistory} title="Ví và lịch sử" icon="receipt" desktopStatic label="Ví và lịch sử">
             <div className="space-y-4">
-              <WalletCard balance={state?.balanceVnd} />
               <HistoryPanel state={state} catalog={catalog} />
             </div>
           </Drawer>
@@ -415,15 +489,18 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
       <Drawer open={toolsOpen} onClose={closeTools} title="Công cụ thử nghiệm" icon="beaker"
         description="Dành cho người chạy thử và giám khảo. Mọi dữ liệu là hư cấu.">
         <DemoTools sessionId={sessionId} resetting={resetting} message={toolsMsg} catalog={catalog}
+          supplier={order && service && sessionId
+            ? <SupplierPanel key={order.id} sessionId={sessionId} orderId={order.id} service={service} catalog={catalog} locked={paid} onSent={setSupplierSent} />
+            : null}
           onFill={(t) => {
             // Điền câu của ca thử vào ô giao việc; đóng ngăn kéo rồi mới focus (ngăn kéo trả focus về nút mở khi đóng).
-            setText(t);
+            composer.current?.set(t);
             setParseError(null);
             setOpen((o) => ({ ...o, 1: true }));
             setToolsOpen(false);
-            setTimeout(() => { scrollToEl(document.getElementById("step-1")); inputRef.current?.focus({ preventScroll: true }); }, 80);
+            setTimeout(() => { scrollToEl(document.getElementById("step-1")); composer.current?.focus(); }, 80);
           }}
-          onReset={resetSession} onNewSession={() => { setToolsMsg(null); clearFlow(); void createSession().then(() => setToolsMsg("Đã tạo phiên mới.")); }} />
+          onReset={resetSession} onNewSession={() => { setToolsMsg(null); clearFlow(); setTurn(null); setLinkNote(null); writeFlowUrl({}, "replace"); void createSession().then(() => setToolsMsg("Đã tạo phiên mới.")); }} />
       </Drawer>
     </div>
   );
@@ -444,7 +521,9 @@ function Stepper({ view, onGo }: { view: ReturnType<typeof flowView>; onGo: (n: 
                 className={`flex w-full flex-col items-center gap-1 rounded-ctl px-1 py-2 text-center transition-colors sm:flex-row sm:gap-2 sm:px-2.5 sm:text-left ${current ? "bg-brand-50" : "hover:bg-surface-2"} disabled:cursor-default disabled:hover:bg-transparent`}>
                 <StepDot step={n} state={st} />
                 <span className="min-w-0">
-                  <span className={`block text-xs font-semibold leading-tight sm:text-sm ${st === "todo" ? "text-ink-3" : "text-ink"}`}>{STEP_TITLES[n]}</span>
+                  <span className={`block text-xs font-semibold leading-tight sm:text-sm ${st === "todo" ? "text-ink-3" : "text-ink"}`}>
+                    <span className="sm:hidden">{STEP_SHORT[n]}</span><span className="hidden sm:inline">{STEP_TITLES[n]}</span>
+                  </span>
                   {view.note[n] && <span className={`hidden text-xs sm:block ${st === "stale" || view.note[n]?.startsWith("Đã sửa") ? "text-warning" : "text-ink-3"}`}>{view.note[n]}</span>}
                 </span>
               </button>
@@ -468,7 +547,11 @@ function ConfirmedSummary({ confirmed, catalog }: { confirmed: Confirmed; catalo
           : <Badge tone="green" icon="checkCircle">Đã xác nhận · phiên bản {confirmed.version}</Badge>}
         {!v?.expired && <span className={v?.soon ? "font-medium text-warning" : "text-ink-3"}>Hiệu lực đến {dateTime(confirmed.expiresAt)}{v ? ` (${remainingLabel(v)})` : ""}</span>}
       </div>
-      <ul className="flex flex-wrap gap-1.5" aria-label="Điều kiện đã xác nhận">
+      {/* Mobile: một đoạn gọn thay cho cột chip dài; từ sm: các chip */}
+      <p className="leading-relaxed text-ink-2 sm:hidden">
+        {items.map((i, k) => <span key={i.key}>{k > 0 && " · "}{i.label}: <b className="font-semibold text-ink">{i.value}</b></span>)}
+      </p>
+      <ul className="hidden flex-wrap gap-1.5 sm:flex" aria-label="Điều kiện đã xác nhận">
         {items.map((i) => (
           <li key={i.key} className="rounded-ctl bg-surface-3 px-2.5 py-1 text-ink-2">{i.label}: <b className="font-semibold text-ink">{i.value}</b></li>
         ))}
@@ -477,30 +560,24 @@ function ConfirmedSummary({ confirmed, catalog }: { confirmed: Confirmed; catalo
   );
 }
 
-function WalletCard({ balance }: { balance: number | undefined }) {
-  return (
-    <section className="rounded-card border border-stroke bg-surface p-4 shadow-e2" aria-label="Số dư">
-      <div className="flex items-center gap-3">
-        <span className="flex size-10 items-center justify-center rounded-xl bg-brand-50 text-brand-700"><Icon name="wallet" /></span>
-        <div>
-          <div className="text-sm text-ink-3">Số dư thử nghiệm</div>
-          <div className="money text-2xl font-bold text-ink">{balance === undefined ? "…" : vnd(balance)}</div>
-        </div>
-      </div>
-      <p className="mt-2.5 text-sm text-ink-3">Không dùng tiền thật. Mỗi biên nhận ghi rõ nguồn tiền: ví thử nghiệm hoặc MoMo sandbox.</p>
-    </section>
-  );
-}
-
-function DemoTools({ sessionId, resetting, message, catalog, onFill, onReset, onNewSession }: {
-  sessionId: string | null; resetting: boolean; message: string | null; catalog: Catalog; onFill: (text: string) => void;
-  onReset: () => void; onNewSession: () => void;
+function DemoTools({ sessionId, resetting, message, catalog, supplier, onFill, onReset, onNewSession }: {
+  sessionId: string | null; resetting: boolean; message: string | null; catalog: Catalog; supplier: ReactNode;
+  onFill: (text: string) => void; onReset: () => void; onNewSession: () => void;
 }) {
   return (
     <div className="space-y-4">
+      {/* Mô phỏng nhà cung cấp: công cụ giám khảo, tách khỏi bước thanh toán của người dùng. Luôn mount (giữ trước/sau). */}
+      <section className="space-y-2.5 rounded-card border border-stroke bg-surface p-4" aria-label="Mô phỏng nhà cung cấp">
+        <h3 className="flex items-center gap-2 font-semibold text-ink"><Icon name="store" className="size-[18px] text-ink-3" />Mô phỏng nhà cung cấp</h3>
+        {supplier ? (
+          <>
+            <p className="text-sm text-ink-2">Đổi đơn cuối đang mở như một nhà cung cấp gian lận hoặc gửi nhầm. Mỗi lần sửa tăng phiên bản đơn; ví không được báo, phải tự phát hiện khi kiểm tra hoặc duyệt.</p>
+            {supplier}
+          </>
+        ) : <p className="text-sm text-ink-3">Dùng được khi đã có đơn cuối ở bước 4.</p>}
+      </section>
       <section className="rounded-card border border-stroke bg-surface p-4">
         <div className="flex items-center gap-2">
-          <span className={`size-2 rounded-full ${sessionId ? "bg-success" : "bg-stroke-strong"}`} aria-hidden />
           <span className="font-semibold text-ink">Phiên thử nghiệm</span>
           <span className="ml-auto font-mono text-sm text-ink-3">{sessionId ? sessionId.slice(0, 8) : "đang tạo…"}</span>
         </div>
@@ -530,7 +607,7 @@ function HowItWorks() {
     ["Duyệt thanh toán", "Bộ kiểm tra bằng code đối chiếu đơn cuối. Chỉ đơn KHỚP mới được trả, và chỉ khi bạn bấm duyệt."],
   ];
   return (
-    <details className="group rounded-ctl-lg border border-stroke bg-surface-2">
+    <details className="group rounded-ctl-lg bg-surface-2">
       <summary className="flex cursor-pointer list-none items-center gap-2 px-3.5 py-3 text-sm font-medium text-ink-2 [&::-webkit-details-marker]:hidden">
         <Icon name="info" className="size-[18px] text-ink-3" />
         <span className="flex-1">Cách hoạt động</span>
@@ -539,7 +616,7 @@ function HowItWorks() {
       <div className="space-y-3 px-3.5 pb-3.5">
         <ol className="grid gap-2.5 sm:grid-cols-2">
           {steps.map(([t, d], i) => (
-            <li key={t} className="rounded-ctl-lg border border-stroke bg-surface p-3">
+            <li key={t} className="px-1">
               <div className="text-xs font-semibold text-brand-700">Bước {i + 1}</div>
               <div className="font-semibold text-ink">{t}</div>
               <p className="mt-0.5 text-sm text-ink-2">{d}</p>

@@ -39,7 +39,10 @@ export function SearchResults({ service, result, selected, onSelect, onCreate, b
   const canPick = selectable && !ordered && !locked;
   return (
     <div className="space-y-4">
-      <Notice tone={st.tone} title={st.title} live="polite">{result.message}</Notice>
+      {/* Có lựa chọn đạt: thẻ bên dưới đã ghi đủ giờ, nơi, chỗ, giá nên thông báo chỉ nói trạng thái; các trạng thái khác giữ câu của máy chủ. */}
+      {result.status === "found" && result.options.length > 0
+        ? <p role="status" className="sr-only">{`${st.title}: ${result.options.length} lựa chọn đạt đủ điều kiện, đã chọn sẵn.`}</p>
+        : <Notice tone={st.tone} title={st.title} live="polite">{result.message}</Notice>}
       {locked && <Notice tone="amber" icon="edit" title="Kết quả theo điều kiện cũ">{locked}</Notice>}
 
       {result.options.length > 0 && (
@@ -75,7 +78,7 @@ export function SearchResults({ service, result, selected, onSelect, onCreate, b
       )}
 
       {result.excluded && result.excluded.length > 0 && (
-        <details className="group rounded-ctl-lg border border-stroke bg-surface-2">
+        <details className="group rounded-ctl-lg bg-surface-2">
           <summary className="flex cursor-pointer list-none items-center gap-2 px-3.5 py-3 text-sm font-medium text-ink-2 [&::-webkit-details-marker]:hidden">
             <Icon name="chevronRight" className="size-4 transition-transform group-open:rotate-90" />
             {result.excluded.length} lựa chọn bị loại và lý do
@@ -145,7 +148,7 @@ function OptionCard({ service, option, selectable, disabled, selected, onSelect,
         {body.sub && <div className="mt-2 text-sm text-ink-2">{body.sub}</div>}
       </div>
       <div className="shrink-0 text-right">
-        <div className="money text-lg font-bold text-ink">{body.price}</div>
+        <div className={`money text-lg font-bold ${selected ? "text-brand-700" : "text-ink"}`}>{body.price}</div>
         {body.priceNote && <div className="text-xs text-ink-3">{body.priceNote}</div>}
       </div>
     </div>

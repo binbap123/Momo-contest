@@ -82,7 +82,7 @@ export function showMismatches(c: MovieConditions, show: Show): Mismatch[] {
 /** Ghế cạnh nhau (cùng hàng, không qua lối đi). */
 /** M17: suất đã bắt đầu chiếu hoặc đã ngừng bán. */
 export function startedMismatch(show: Show, date: string, now: Date): Mismatch {
-  return { rule: "M17", field: "startAt", expected: "suất chưa bắt đầu chiếu", actual: `${show.startAt} ngày ${date}`,
+  return { rule: "M17", field: "startAt", expected: "suất chưa bắt đầu chiếu", actual: `${show.startAt} ngày ${dateVN(date)}`,
     reason: salesClosedReason(show, date, now) };
 }
 

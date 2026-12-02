@@ -44,7 +44,7 @@ export function SeatPicker({ data, picked, onChange, disabled }: {
   }
 
   return (
-    <div className="mt-2.5 rounded-ctl-lg border border-stroke bg-surface-2 p-3.5" role="group" aria-label="Sơ đồ ghế">
+    <div className="mt-2.5 rounded-ctl-lg bg-surface-2 p-3.5" role="group" aria-label="Sơ đồ ghế">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm text-ink-2">
         <span>Bấm ghế để đổi chỗ (AI đã gợi ý sẵn). Cần <b className="text-ink">{data.quantity} ghế{data.seatsAdjacent ? " cạnh nhau" : ""}</b>.</span>
         <span className="flex items-center gap-3 text-xs">
@@ -71,7 +71,7 @@ export function SeatPicker({ data, picked, onChange, disabled }: {
                     return (
                       <button key={s.code} type="button" disabled={disabled || isTaken} onClick={() => toggle(s.code)}
                         aria-pressed={isPicked} aria-label={`Ghế ${s.code}${isTaken ? ", đã bán" : isPicked ? ", đang chọn" : ""}`}
-                        className={`size-8 rounded-md border text-xs font-semibold transition-colors disabled:cursor-not-allowed ${cls}`}>
+                        className={`size-8 rounded-md border font-semibold transition-colors disabled:cursor-not-allowed ${isTaken ? "text-base" : "text-xs"} ${cls}`}>
                         {isTaken ? "×" : s.number}
                       </button>
                     );

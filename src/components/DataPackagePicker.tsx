@@ -100,7 +100,7 @@ export function DataPackagePicker({ result, selected, onSelect, onCreate, busy, 
       {locked && <Notice tone="amber" icon="edit" title="Kết quả theo điều kiện cũ">{locked}</Notice>}
 
       {sub && (
-        <div className="flex items-center gap-3 rounded-ctl-lg border border-stroke bg-surface p-3">
+        <div className="flex items-center gap-3 rounded-ctl-lg bg-surface-2 p-3">
           <CarrierLogo carrierId={sub.carrierId} />
           <div className="min-w-0 flex-1">
             <div className="text-sm text-ink-3">Số nhận data</div>
@@ -139,7 +139,7 @@ export function DataPackagePicker({ result, selected, onSelect, onCreate, busy, 
         <div id={`${uid}-panel`} role="tabpanel" aria-labelledby={`${uid}-tab-${tab}`} className="space-y-3 pt-3">
           {groups.length === 0 && <p className="px-1 text-sm text-ink-3">Không còn gói {tab === "domestic" ? "trong nước" : "quốc tế"} nào khác trong danh mục.</p>}
           {groups.map((g) => (
-            <section key={g.key} aria-label={g.label} className="rounded-ctl-lg border border-stroke bg-surface p-3.5">
+            <section key={g.key} aria-label={g.label} className="rounded-ctl-lg bg-surface-2 p-3.5">
               <h3 className="mb-2.5 text-sm font-semibold text-ink">{g.label} <span className="font-normal text-ink-3">· {g.items.length} gói</span></h3>
               <div className="grid grid-cols-2 gap-2.5">{g.items.map((it) => card(it, true))}</div>
               {detailIn(g.items)}
@@ -152,7 +152,7 @@ export function DataPackagePicker({ result, selected, onSelect, onCreate, busy, 
         <div className="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-ctl-lg border border-stroke bg-surface/95 px-4 py-3 shadow-e16 backdrop-blur supports-[backdrop-filter]:bg-surface/85">
           <div className="min-w-0 flex-1">
             <div className="text-sm text-ink-3">{picked?.eligible ? <>Gói đã chọn: <b className="text-ink">{picked.pkg.code}</b></> : "Chưa chọn gói hợp lệ"}</div>
-            <div className="money text-xl font-bold text-ink">{picked?.eligible ? vnd(picked.pkg.priceVnd) : "0đ"}</div>
+            <div className={`money text-xl font-bold ${picked?.eligible ? "text-brand-700" : "text-ink"}`}>{picked?.eligible ? vnd(picked.pkg.priceVnd) : "0đ"}</div>
           </div>
           <Button size="lg" busy={busy} disabled={!picked?.eligible || !!locked} onClick={onCreate} iconEnd="arrowRight">Tiếp tục</Button>
         </div>

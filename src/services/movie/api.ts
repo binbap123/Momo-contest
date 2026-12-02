@@ -4,6 +4,7 @@ import type { Tx } from "@/db";
 import { seatBookings, type MandateRow, type OrderRow } from "@/db/schema";
 import type { NewOrder, SearchOption, SearchResult, ServiceApi } from "@/core/service-api";
 import { formatVnd } from "@/core/normalize";
+import { dateVN } from "@/core/fits";
 import {
   type Show, LANGUAGE_LABEL, bookingShowId, cinemaById, combos, isAdjacentGroup, movieById, roomById, seatLabel, seatOf,
   showById, shows,
@@ -48,7 +49,7 @@ export function orderFor(show: Show, date: string, seatCodes: string[]): NewOrde
   };
   const lines = seats.map((s) => ({
     kind: "ticket" as const, code: s.code,
-    label: `${movie.name} ${show.startAt} ngày ${date} (${LANGUAGE_LABEL[show.language]} ${show.format}), ghế ${seatLabel(s)}`,
+    label: `${movie.name} ${show.startAt} ngày ${dateVN(date)} (${LANGUAGE_LABEL[show.language]} ${show.format}), ghế ${seatLabel(s)}`,
     amountVnd: show.priceVnd,
   }));
   return { payeeId: cinema.payeeId, lines, totalVnd: lines.reduce((s, l) => s + l.amountVnd, 0), details };
@@ -61,7 +62,7 @@ function message(c: MovieConditions, r: MovieSearch): { status: SearchResult["st
       + `ghế ${o.seats.join(", ")}, tổng ${formatVnd(o.totalVnd)}.` };
   }
   if (r.options.length > 1) {
-    return { status: "choose", message: `Có ${r.options.length} suất đáp ứng đủ điều kiện ngày ${c.date}. Hãy chọn một suất.` };
+    return { status: "choose", message: `Có ${r.options.length} suất đáp ứng đủ điều kiện ngày ${dateVN(c.date)}. Hãy chọn một suất.` };
   }
   if (r.escalated.length) {
     const after = r.escalated[0].escalate[0];
@@ -69,7 +70,7 @@ function message(c: MovieConditions, r: MovieSearch): { status: SearchResult["st
     return { status: "stop", message: `Không còn suất nào trước ${after} đáp ứng đủ điều kiện. Còn suất sau ${after}: ${list}. `
       + "Bạn đã dặn phải hỏi trước. Nếu đồng ý, hãy sửa điều kiện trên giấy ủy quyền và xác nhận lại." };
   }
-  return { status: "none", message: `Không có suất nào ngày ${c.date} đáp ứng đủ điều kiện. Xem lý do từng suất bên dưới.` };
+  return { status: "none", message: `Không có suất nào ngày ${dateVN(c.date)} đáp ứng đủ điều kiện. Xem lý do từng suất bên dưới.` };
 }
 
 /** Kịch bản sửa đơn có sẵn cho bảng nhà cung cấp (đặc tả mục 7.4 và mục 8). */

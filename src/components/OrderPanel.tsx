@@ -4,17 +4,21 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import type { Catalog, MomoStartResponse, MomoStatusResponse, Order, PayResponse, Service, VerifyResponse, Violation } from "./types";
 import { DETAIL_LABEL, SERVICE_LABEL, detailValue, vnd } from "./format";
 import { api } from "./api";
-import { Badge, Button, Drawer, Notice, SectionTitle, Spinner, VerdictBanner, ViolationList } from "./ui";
+import { Badge, Button, Notice, SectionTitle, Spinner, VerdictBanner, ViolationList } from "./ui";
 import { Icon, ServiceIcon } from "./icons";
 
 type Compare = { before: Order; after: Order; note: string };
 
-export function OrderPanel({ sessionId, initial, service, catalog, onWalletChange, mandateDirty = false, mandateExpired = false }: {
+export function OrderPanel({ sessionId, initial, service, catalog, onWalletChange, mandateDirty = false, mandateExpired = false,
+  supplierSent = null, onSupplierSeen }: {
   sessionId: string; initial: Order; service: Service; catalog: Catalog; onWalletChange: () => void;
   /** Người dùng đang sửa giấy ủy quyền (chưa xác nhận lại): kết quả kiểm tra hiện tại theo điều kiện cũ, chưa cho duyệt. */
   mandateDirty?: boolean;
   /** Giấy ủy quyền đã hết hạn: ví sẽ chặn (C1) nên chưa cho duyệt, mời xác nhận lại ở bước 2. */
   mandateExpired?: boolean;
+  /** Phiên bản đơn nhà cung cấp mô phỏng vừa gửi (bảng nằm trong Công cụ thử nghiệm); ví chưa được báo. */
+  supplierSent?: number | null;
+  onSupplierSeen?: () => void;
 }) {
   const [order, setOrder] = useState<Order>(initial);          // bản ví đang nhìn thấy
   const [check, setCheck] = useState<VerifyResponse | null>(null);
@@ -27,8 +31,6 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
   const [momoWait, setMomoWait] = useState<{ momoOrderId: string; payUrl: string; message: string } | null>(null);
   const [momoNote, setMomoNote] = useState<{ tone: "amber" | "red"; text: string } | null>(null);
   const momoTab = useRef<Window | null>(null);
-  const [supplierOpen, setSupplierOpen] = useState(false);
-  const [supplierSent, setSupplierSent] = useState<number | null>(null); // phiên bản nhà cung cấp vừa gửi (ví chưa biết)
   const paid = pay?.status === "PAID" || pay?.status === "ALREADY_PAID";
 
   const verify = useCallback(async (o: Order) => {
@@ -52,7 +54,7 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
   async function reload(note: string) {
     const fresh = await api<Order>("/api/order/view", { sessionId, orderId: order.id });
     if ("error" in fresh) { setError(fresh.error); return; }
-    setSupplierSent(null);
+    onSupplierSeen?.();
     if (fresh.version !== order.version) setWalletCompare({ before: order, after: fresh, note });
     setOrder(fresh);
     setPay(null);
@@ -135,7 +137,6 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
     : mandateExpired ? "Giấy ủy quyền đã hết hạn. Mở bước 2 và bấm “Xác nhận lại để gia hạn”."
     : checking || stale ? "Đang kiểm tra đơn…"
     : verdict !== "MATCH" ? "Chỉ duyệt được khi kết quả kiểm tra là KHỚP." : null;
-  const closeSupplier = useCallback(() => setSupplierOpen(false), []);
 
   return (
     <div className="space-y-5">
@@ -145,9 +146,16 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
           <Button size="sm" variant="subtle" icon="refresh" busy={checking} disabled={paid}
             onClick={() => reload("Đơn đã được nhà cung cấp sửa từ lần kiểm tra trước.")}>Kiểm tra lại</Button>
         }>
-          Đơn cuối ví nhận được <Badge>phiên bản {order.version}</Badge>
+          <span className="sm:hidden">Đơn cuối</span><span className="hidden sm:inline">Đơn cuối ví nhận được</span>{" "}
+          <span className="whitespace-nowrap"><Badge>phiên bản {order.version}</Badge></span>
         </SectionTitle>
-        <OrderView order={order} catalog={catalog} service={service} />
+        {/* Thứ tự: nhận gì, trả cho ai, tổng bao nhiêu -> kết quả kiểm tra -> duyệt; các dòng và chi tiết đơn ở dưới nút duyệt. */}
+        <OrderView order={order} catalog={catalog} service={service} part="head" />
+        {supplierSent !== null && supplierSent !== order.version && !paid && (
+          <Notice tone="blue" icon="store" title={`Nhà cung cấp vừa gửi đơn phiên bản ${supplierSent}`}>
+            Ví chưa được báo. Bấm <b>Kiểm tra lại</b> hoặc duyệt để xem ví phát hiện.
+          </Notice>
+        )}
         {walletCompare && (
           <div className="space-y-2">
             <Notice tone="amber" title="Đơn đã thay đổi">{walletCompare.note}</Notice>
@@ -207,15 +215,12 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
 
       {/* 4. Duyệt thanh toán */}
       {!paid && !momoWait && (
-        <section aria-label="Duyệt thanh toán" className="rounded-card border border-stroke bg-surface-2 p-4">
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="flex-1">
-              <div className="text-sm text-ink-3">Tổng cần trả</div>
-              <div className="money text-2xl font-bold text-ink">{vnd(order.totalVnd)}</div>
-            </div>
+        <section aria-label="Duyệt thanh toán" className="border-t border-stroke pt-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="flex-1 text-sm font-semibold text-ink">Duyệt {vnd(order.totalVnd)}</h3>
             <Badge tone="amber" icon="beaker">Môi trường thử nghiệm · không dùng tiền thật</Badge>
           </div>
-          <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+          <div className="mt-3 grid gap-5 sm:grid-cols-2">
             <PayMethod icon="phone" title="MoMo sandbox" desc="Mở cổng MoMo thử nghiệm ở tab mới. Ví kiểm tra lại đơn lần cuối trước khi ghi biên nhận.">
               <Button size="lg" full busy={paying} disabled={!canApprove} onClick={approveMomo} icon="shield">Duyệt, trả qua MoMo</Button>
             </PayMethod>
@@ -231,36 +236,21 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
         </section>
       )}
 
-      {/* Công cụ giám khảo: bảng nhà cung cấp mô phỏng (luôn mount trong ngăn kéo để giữ trước/sau và ô sửa tay) */}
-      <div className="flex flex-wrap items-center gap-3 rounded-ctl-lg border border-dashed border-stroke-strong bg-surface px-4 py-3">
-        <span className="flex size-9 items-center justify-center rounded-ctl bg-surface-3 text-ink-2"><Icon name="store" /></span>
-        <div className="min-w-0 flex-1 basis-52 text-sm">
-          <div className="font-semibold text-ink">Mô phỏng nhà cung cấp</div>
-          <div className="text-ink-3">
-            {supplierSent !== null
-              ? <>Nhà cung cấp vừa gửi đơn phiên bản {supplierSent}. Ví chưa được báo: bấm <b>Kiểm tra lại</b> hoặc duyệt để xem ví phát hiện.</>
-              : "Dành cho giám khảo: đổi đơn như nhà cung cấp gian lận hoặc gửi nhầm, rồi xem ví xử lý."}
-          </div>
-        </div>
-        <Button variant="secondary" icon="store" onClick={() => setSupplierOpen(true)} ariaExpanded={supplierOpen}>Mở bảng</Button>
-      </div>
-      <Drawer open={supplierOpen} onClose={closeSupplier} title="Mô phỏng nhà cung cấp" icon="store"
-        description="Mỗi lần sửa tăng phiên bản đơn. Ví không được báo, phải tự phát hiện khi kiểm tra hoặc duyệt.">
-        <SupplierPanel sessionId={sessionId} orderId={order.id} service={service} catalog={catalog} locked={paid} onSent={setSupplierSent} />
-      </Drawer>
+      <section className="space-y-2" aria-label="Các dòng của đơn">
+        <h3 className="text-sm font-semibold text-ink">Các dòng của đơn</h3>
+        <OrderView order={order} catalog={catalog} service={service} part="body" />
+      </section>
+
     </div>
   );
 }
 
 function PayMethod({ icon, title, desc, children }: { icon: "phone" | "wallet"; title: string; desc: string; children: ReactNode }) {
   return (
-    <div className="flex flex-col gap-3 rounded-ctl-lg border border-stroke bg-surface p-3.5">
-      <div className="flex items-start gap-2.5">
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-ctl bg-brand-50 text-brand-700"><Icon name={icon} /></span>
-        <div className="min-w-0">
-          <div className="font-semibold text-ink">{title}</div>
-          <p className="text-sm text-ink-3">{desc}</p>
-        </div>
+    <div className="flex flex-col gap-3">
+      <div className="min-w-0">
+        <div className="flex items-center gap-2 font-semibold text-ink"><Icon name={icon} className="size-[18px] text-brand-700" />{title}</div>
+        <p className="mt-0.5 text-sm text-ink-3">{desc}</p>
       </div>
       <div className="mt-auto">{children}</div>
     </div>
@@ -303,7 +293,7 @@ function PayOutcome({ pay }: { pay: PayResponse | null }) {
 }
 
 /** Bảng nhà cung cấp: sửa bản đơn cuối gửi đến ví (mỗi lần sửa tăng phiên bản). Ví không được báo, phải tự phát hiện. */
-function SupplierPanel({ sessionId, orderId, service, catalog, locked, onSent }: {
+export function SupplierPanel({ sessionId, orderId, service, catalog, locked, onSent }: {
   sessionId: string; orderId: string; service: Service; catalog: Catalog; locked: boolean; onSent: (version: number) => void;
 }) {
   const presets = catalog.presets[service] ?? {};
@@ -320,7 +310,7 @@ function SupplierPanel({ sessionId, orderId, service, catalog, locked, onSent }:
     if ("error" in r) { setMsg({ tone: "red", text: r.error }); return; }
     setCompare({ ...r, note: label });
     onSent(r.after.version);
-    setMsg({ tone: "blue", text: `Đã gửi đơn phiên bản ${r.after.version}. Ví chưa được báo: đóng bảng này rồi bấm “Kiểm tra lại” hoặc duyệt để xem ví phát hiện.` });
+    setMsg({ tone: "blue", text: `Đã gửi đơn phiên bản ${r.after.version}. Ví chưa được báo: đóng Công cụ rồi bấm “Kiểm tra lại” ở bước 4 hoặc duyệt để xem ví phát hiện.` });
   }
 
   async function markPaid() {
@@ -379,23 +369,30 @@ function SupplierPanel({ sessionId, orderId, service, catalog, locked, onSent }:
   );
 }
 
-export function OrderView({ order, catalog, changed, service }: { order: Order; catalog: Catalog; changed?: Set<string>; service?: Service }) {
+export function OrderView({ order, catalog, changed, service, part = "all" }: {
+  order: Order; catalog: Catalog; changed?: Set<string>; service?: Service; part?: "all" | "head" | "body";
+}) {
   const hl = (k: string) => (changed?.has(k) ? "bg-warning-bg ring-1 ring-warning-stroke rounded px-1 -mx-1" : "");
   const mark = (k: string) => changed?.has(k) ? <Badge tone="amber" icon="edit">đã đổi</Badge> : null;
   const payeeName = catalog.payees[order.payeeId];
-  const details = Object.entries(order.details).filter(([k]) => k !== "service");
+  // Mã nội bộ (mã chuyến, mã suất) và mã ghế trùng với dòng vị trí: chỉ hiện khi nhà cung cấp đổi hay bỏ chúng.
+  const hidden = (k: string) => k === "service" || ((k === "tripId" || k === "showId" || (k === "seats" && "seatLabels" in order.details))
+    && !changed?.has(`details.${k}`));
+  const details = Object.entries(order.details).filter(([k]) => !hidden(k));
+  const comparing = !!changed?.size;
   return (
     <div className="overflow-hidden rounded-ctl-lg border border-stroke bg-surface text-sm">
+      {part !== "body" && <>
       <div className="grid gap-px bg-stroke sm:grid-cols-2">
         <div className="bg-surface px-3.5 py-3">
-          <div className="text-xs font-medium uppercase tracking-wide text-ink-3">Bạn nhận</div>
+          <div className="text-sm text-ink-3">Bạn nhận</div>
           <div className="mt-1 flex items-center gap-2 font-semibold text-ink">
             {service && <ServiceIcon service={service} size="sm" />}
             {service ? `${SERVICE_LABEL[service]} · ` : ""}{order.lines.length} mục
           </div>
         </div>
         <div className="bg-surface px-3.5 py-3">
-          <div className="text-xs font-medium uppercase tracking-wide text-ink-3">Trả cho</div>
+          <div className="text-sm text-ink-3">Trả cho</div>
           <div className="mt-1 flex flex-wrap items-center gap-2">
             <span className={`font-semibold text-ink ${hl("payeeId")}`}>{payeeName ?? order.payeeId}</span>
             {payeeName ? <Badge tone="green" icon="shield">Đã xác minh</Badge> : <Badge tone="red" icon="warning">Ngoài danh bạ</Badge>}
@@ -403,29 +400,41 @@ export function OrderView({ order, catalog, changed, service }: { order: Order; 
           </div>
         </div>
       </div>
-      <table className="w-full border-t border-stroke text-sm">
+      {part === "head" && (
+        <div className="flex items-center justify-between gap-3 border-t border-stroke bg-surface-2 px-3.5 py-3">
+          <span className="font-semibold text-ink">Tổng {mark("totalVnd")} <span className="font-normal text-ink-3">· {order.lines.length} dòng</span></span>
+          <span className={`money text-xl font-bold text-brand-700 ${hl("totalVnd")}`}>{vnd(order.totalVnd)}</span>
+        </div>
+      )}
+      </>}
+      {part !== "head" && <>
+      <table className="block w-full border-t border-stroke text-sm first:border-t-0 sm:table">
         <caption className="sr-only">Các dòng của đơn</caption>
-        <tbody className={hl("lines")}>
+        <tbody className={`block sm:table-row-group ${hl("lines")}`}>
           {order.lines.map((l, i) => (
-            <tr key={i} className="border-b border-stroke last:border-0">
-              <td className="px-3.5 py-2.5 text-ink">
+            <tr key={i} className="block border-b border-stroke last:border-0 sm:table-row">
+              <td className="block px-3.5 pb-0.5 pt-2.5 text-ink sm:table-cell sm:py-2.5">
                 {l.label}
                 {l.kind === "fee" && <> <Badge tone="amber">phí</Badge></>}
                 {l.kind === "addon" && <> <Badge tone="amber">combo</Badge></>}
               </td>
-              <td className="money px-3.5 py-2.5 text-right text-ink">{vnd(l.amountVnd)}</td>
+              <td className="money block px-3.5 pb-2.5 text-right font-medium text-ink sm:table-cell sm:pt-2.5">{vnd(l.amountVnd)}</td>
             </tr>
           ))}
         </tbody>
-        <tfoot>
-          <tr className="border-t border-stroke bg-surface-2">
+        {/* Tổng đã ở phần đầu đơn; chỉ lặp lại khi xem cả đơn (so sánh trước/sau) */}
+        {part === "all" && (
+        <tfoot className="block sm:table-footer-group">
+          <tr className="flex justify-between border-t border-stroke bg-surface-2 sm:table-row">
             <td className="px-3.5 py-3 font-semibold text-ink">Tổng {mark("totalVnd")}</td>
             <td className={`money px-3.5 py-3 text-right text-lg font-bold text-ink ${hl("totalVnd")}`}>{vnd(order.totalVnd)}</td>
           </tr>
         </tfoot>
+        )}
       </table>
-      {(details.length > 0 || changed?.size) && (
-        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 border-t border-stroke px-3.5 py-3 text-sm">
+      {(details.length > 0 || comparing) && (() => {
+        const list = (cls: string) => (
+        <dl className={`grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 px-3.5 py-3 text-sm ${cls}`}>
           {details.map(([k, v]) => (
             <div key={k} className="contents">
               <dt className="text-ink-3">{DETAIL_LABEL[k] ?? k}</dt>
@@ -440,7 +449,22 @@ export function OrderView({ order, catalog, changed, service }: { order: Order; 
             </div>
           ))}
         </dl>
-      )}
+        );
+        // So sánh trước/sau: luôn mở để thấy chỗ bị đổi. Còn lại: màn hẹp gập vào "Chi tiết đơn" để nút duyệt không bị đẩy xuống xa.
+        if (comparing) return <div className="border-t border-stroke">{list("grid")}</div>;
+        return (
+          <>
+            <details className="group border-t border-stroke lg:hidden">
+              <summary className="flex cursor-pointer list-none items-center gap-2 px-3.5 py-2.5 text-sm font-medium text-ink-2 [&::-webkit-details-marker]:hidden">
+                <Icon name="chevronRight" className="size-4 transition-transform group-open:rotate-90" />Chi tiết đơn ({details.length} mục)
+              </summary>
+              {list("grid pt-0")}
+            </details>
+            <div className="hidden border-t border-stroke lg:block">{list("grid")}</div>
+          </>
+        );
+      })()}
+      </>}
     </div>
   );
 }

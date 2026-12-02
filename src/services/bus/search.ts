@@ -65,7 +65,7 @@ export function tripMismatches(c: BusConditions, trip: Trip): Mismatch[] {
 /** B16: chuyến đã khởi hành hoặc đã ngừng bán. */
 export function departedMismatch(date: string, departAt: string, now: Date): Mismatch {
   return { rule: "B16", field: "departAt", expected: `còn bán vé (trước giờ chạy ${SALES_CUTOFF_MIN} phút)`,
-    actual: `${departAt} ngày ${date}`, reason: salesClosedReason(date, departAt, now) };
+    actual: `${departAt} ngày ${dateVN(date)}`, reason: salesClosedReason(date, departAt, now) };
 }
 
 /** Tầng và quan hệ cạnh nhau của các giường đã chọn. */

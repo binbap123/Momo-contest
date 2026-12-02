@@ -4,6 +4,7 @@ import type { Tx } from "@/db";
 import { seatBookings, type MandateRow, type OrderRow } from "@/db/schema";
 import type { NewOrder, SearchOption, SearchResult, ServiceApi } from "@/core/service-api";
 import { formatVnd } from "@/core/normalize";
+import { dateVN } from "@/core/fits";
 import {
   type Seat, type Trip, DECK_LABEL, isAdjacentGroup, layoutById, operatorById, seatLabel, seatOf,
   showIdOf, tripById, trips,
@@ -48,13 +49,13 @@ export function orderFor(trip: Trip, date: string, seatCodes: string[]): NewOrde
   };
   const lines = seats.map((s) => ({
     kind: "ticket" as const, code: s.code,
-    label: `Vé ${trip.departAt} ngày ${date}, giường ${seatLabel(s)}`, amountVnd: trip.priceVnd[s.deck],
+    label: `Vé ${trip.departAt} ngày ${dateVN(date)}, giường ${seatLabel(s)}`, amountVnd: trip.priceVnd[s.deck],
   }));
   return { payeeId: operator.payeeId, lines, totalVnd: lines.reduce((s, l) => s + l.amountVnd, 0), details };
 }
 
 function message(c: BusConditions, r: BusSearch): { status: SearchResult["status"]; message: string } {
-  const route = `${c.origin} → ${c.destination} ngày ${c.date}`;
+  const route = `${c.origin} → ${c.destination} ngày ${dateVN(c.date)}`;
   if (r.options.length === 1) {
     const o = r.options[0];
     return { status: "found", message: `Tìm thấy chuyến ${o.departAt} của ${o.operatorName} (${route}), `

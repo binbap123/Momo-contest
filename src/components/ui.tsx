@@ -244,7 +244,7 @@ export function Drawer({ open, onClose, title, icon, description, children, desk
         aria-labelledby={`${id}-t`} aria-label={label}
         className={`absolute inset-y-0 right-0 flex w-full max-w-md flex-col bg-background shadow-e28 outline-none transition-transform duration-200 ease-decel ${open ? "translate-x-0" : "translate-x-full"} ${st ? "lg:static lg:max-w-none lg:translate-x-0 lg:bg-transparent lg:shadow-none" : ""}`}>
         <header className={`flex items-start gap-3 border-b border-stroke bg-surface/90 px-4 py-3 backdrop-blur supports-[backdrop-filter]:bg-surface/80 ${st ? "lg:hidden" : ""}`}>
-          {icon && <span className="mt-0.5 flex size-8 items-center justify-center rounded-ctl bg-brand-50 text-brand-700"><Icon name={icon} /></span>}
+          {icon && <Icon name={icon} className="mt-0.5 size-5 text-brand-700" />}
           <div className="min-w-0 flex-1">
             <h2 id={`${id}-t`} className="text-base font-semibold text-ink">{title}</h2>
             {description && <p className="text-sm text-ink-3">{description}</p>}
@@ -263,7 +263,7 @@ export type FitItem = { key: string; label: string; detail: string; problem?: bo
 export function FitList({ fits, note }: { fits: FitItem[]; note?: ReactNode }) {
   if (!fits.length) return null;
   return (
-    <div className="mt-3 rounded-ctl-lg border border-success-stroke bg-success-bg/60 px-3.5 py-2.5 text-sm">
+    <div className="mt-3 rounded-ctl-lg bg-success-bg px-3.5 py-2.5 text-sm">
       <div className="mb-1.5 flex items-center gap-1.5 font-semibold text-success"><Icon name="shield" className="size-4" />Vì sao phù hợp</div>
       <ul className="space-y-1">
         {fits.map((f, i) => (
