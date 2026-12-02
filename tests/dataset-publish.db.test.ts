@@ -1,7 +1,7 @@
 // Nháp -> kiểm tra -> xuất bản -> phiên mới (database thật). Sửa nháp không đổi phiên bản đã xuất bản, phiên khác hay lịch sử.
 // Bỏ qua khi chưa có TEST_DATABASE_URL (xem tests/README.md).
 import { describe, expect, it } from "vitest";
-import { count, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import type { Conditions } from "@/core/mandate";
 import { busConditions } from "./fixtures";
 
@@ -23,7 +23,6 @@ describe.skipIf(!TEST_DB)("thiết kế dữ liệu: nháp và xuất bản (dat
     const res = await fn(new Request("http://x", { method, body: JSON.stringify(body), headers: { "content-type": "application/json" } }));
     return { status: res.status, json: await res.json() };
   };
-  const versions = async () => (await db.select({ n: count() }).from(datasetVersions))[0].n;
 
   it("đọc nháp lần đầu: bản sao bộ dữ liệu của phiên, kèm danh mục cố định và lỗi (không có)", async () => {
     const sessionId = await createSession();
@@ -42,13 +41,13 @@ describe.skipIf(!TEST_DB)("thiết kế dữ liệu: nháp và xuất bản (dat
     const saved = await call(draftRoute.PUT, { sessionId, data: json.data }, "PUT");
     expect(saved.status).toBe(200);
     expect(saved.json.issues).toContainEqual(expect.objectContaining({ path: "bus.trips.0.priceVnd.lower" }));
-    const before = await versions();
-    const sBefore = (await db.select({ n: count() }).from(sessions))[0].n;
     const pub = await call(publishRoute, { sessionId });
     expect(pub.status).toBe(422);
     expect(pub.json.issues.length).toBeGreaterThan(0);
-    expect(await versions()).toBe(before);
-    expect((await db.select({ n: count() }).from(sessions))[0].n).toBe(sBefore);
+    // Chỉ đếm những gì phiên này tạo (các file test khác chạy song song cũng tạo phiên)
+    expect(await db.select().from(datasetVersions).where(eq(datasetVersions.createdBySession, sessionId))).toHaveLength(0);
+    const [d] = await db.select().from(datasetDrafts).where(eq(datasetDrafts.ownerSessionId, sessionId));
+    expect(d).toBeDefined(); // nháp vẫn thuộc phiên này (không chuyển sang phiên mới nào)
   });
 
   it("xuất bản: phiên mới dùng bộ dữ liệu mới; phiên cũ, phiên bản đã xuất bản và lịch sử không đổi khi sửa nháp tiếp", async () => {

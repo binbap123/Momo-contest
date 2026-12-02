@@ -50,7 +50,7 @@ Nhánh: `khoi/data-designer` (tách từ `khoi/minimal-ui`). Cập nhật sau m�
 ## Kiểm tra đã chạy
 
 - Chặng 1: `pnpm test` 498/498 (thêm 5 test ngữ cảnh bộ dữ liệu; proxy chặn ghi).
-- Chặng 4: `pnpm test` (xem dòng commit); thêm 18 test kiểm tra bộ dữ liệu, 5 test database nháp/xuất bản.
+- Chặng 4: `pnpm test` 533/533; thêm 18 test kiểm tra bộ dữ liệu, 5 test database nháp/xuất bản (đã sửa một kiểm tra đếm tổng không an toàn khi các file test chạy song song).
 - Chặng 3: `pnpm test` 510/510; kịch bản trình duyệt paylatest 9/9 (CHẶN khi tăng giá, CẦN LÀM RÕ khi bỏ mã giường qua MoMo, đơn mới hợp lệ phải duyệt lại rồi trả được).
 - Chặng 2: `pnpm test` 503/503 (thêm 5 test database: bộ tùy chỉnh đi qua search/order/verify/pay, cô lập phiên, catalog, reset, phiên cũ).
 
