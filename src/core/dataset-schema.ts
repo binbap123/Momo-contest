@@ -44,8 +44,8 @@ export type EntitySpec = {
   key: EntityKey; group: "bus" | "movie" | "utility" | "mobile"; label: string;
   /** Khoá của bản ghi (để nhân bản, ngừng dùng, kiểm tra tham chiếu). */
   idOf: (x: Record<string, unknown>) => string;
-  /** Tóm tắt một dòng trong danh sách. */
-  title: (x: Record<string, unknown>) => string;
+  /** Tóm tắt một dòng trong danh sách (ds: bộ dữ liệu, để hiện tên thay vì mã). */
+  title: (x: Record<string, unknown>, ds?: unknown) => string;
   fields: FieldSpec[];
   /** Bản ghi mới khi bấm Thêm. */
   blank: () => Record<string, unknown>;
@@ -59,6 +59,12 @@ const NETWORK: [string, string][] = [["4g", "4G"], ["5g", "5G"]];
 const REGION: [string, string][] = [["domestic", "Trong nước"], ["international", "Quốc tế"]];
 const SUBTYPE: [string, string][] = [["prepaid", "Trả trước"], ["postpaid", "Trả sau"]];
 const s = (v: unknown) => (typeof v === "string" ? v : "");
+/** Tên của bản ghi id trong danh sách k của bộ dữ liệu (không có thì giữ mã). */
+const nameIn = (ds: unknown, k: string, id: unknown) => {
+  const v = k.split(".").reduce<unknown>((o, p) => (o && typeof o === "object" ? (o as Record<string, unknown>)[p] : undefined), ds);
+  const hit = Array.isArray(v) ? (v as Record<string, unknown>[]).find((x) => x.id === id) : undefined;
+  return hit && typeof hit.name === "string" ? hit.name : s(id);
+};
 
 export const ENTITIES: EntitySpec[] = [
   { key: "bus.cities", group: "bus", label: "Thành phố", idOf: (x) => s(x.id), title: (x) => s(x.name),
@@ -69,7 +75,7 @@ export const ENTITIES: EntitySpec[] = [
       { key: "aliases", label: "Bí danh", kind: "aliases", hint: "Cách gọi khác, phân cách bằng dấu phẩy" },
     ] },
   { key: "bus.trips", group: "bus", label: "Chuyến xe", idOf: (x) => s(x.id),
-    title: (x) => `${s(x.departAt)} ${s(x.origin)} → ${s(x.destination)} · ${s(x.id)}`,
+    title: (x, ds) => `${s(x.departAt)} ${nameIn(ds, "bus.cities", x.origin)} → ${nameIn(ds, "bus.cities", x.destination)} · ${s(x.id)}`,
     blank: () => ({ id: "", operatorId: "", origin: "", destination: "", departAt: "19:00", durationMin: 420, layoutId: "",
       priceVnd: { lower: 0, upper: 0 }, sold: [] }),
     fields: [
@@ -93,7 +99,7 @@ export const ENTITIES: EntitySpec[] = [
       { key: "durationMin", label: "Thời lượng (phút)", kind: "int", required: true, min: 1, max: 600 },
     ] },
   { key: "movie.shows", group: "movie", label: "Suất chiếu", idOf: (x) => s(x.id),
-    title: (x) => `${s(x.startAt)} · ${s(x.movieId)} · ${s(x.cinemaId)} · ${s(x.id)}`,
+    title: (x, ds) => `${s(x.startAt)} · ${nameIn(ds, "movie.movies", x.movieId)} · ${s(x.cinemaId)} · ${s(x.id)}`,
     blank: () => ({ id: "", movieId: "", cinemaId: "", roomId: "", startAt: "19:00", language: "subtitled", format: "2D", priceVnd: 0, sold: [] }),
     fields: [
       { key: "id", label: "Mã suất", kind: "id", required: true },
@@ -168,7 +174,7 @@ export const ENTITIES: EntitySpec[] = [
       { key: "aliases", label: "Bí danh", kind: "aliases", hint: "Viết thường, phân cách bằng dấu phẩy" },
     ] },
   { key: "mobile.subscribers", group: "mobile", label: "Thuê bao", idOf: (x) => s(x.id),
-    title: (x) => `${s(x.msisdn)} · ${s(x.contactId)} · ${s(x.carrierId)}`,
+    title: (x, ds) => `${s(x.msisdn)} · ${nameIn(ds, "mobile.contacts", x.contactId)} · ${s(x.carrierId)}`,
     blank: () => ({ id: "", contactId: "", carrierId: "", msisdn: "", type: "prepaid", supports5g: false }),
     fields: [
       { key: "id", label: "Mã thuê bao", kind: "id", required: true },

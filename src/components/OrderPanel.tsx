@@ -15,7 +15,7 @@ const decide = (vs: Violation[]): Verdict => vs.some((v) => v.level === "BLOCK")
 export type SupplierView = { compare: Compare | null; msg: { tone: "red" | "green" | "blue"; text: string } | null };
 
 export function OrderPanel({ sessionId, initial, service, catalog, onWalletChange, mandateDirty = false, mandateExpired = false,
-  supplierSent = null, onSupplierSeen }: {
+  supplierSent = null, onSupplierSeen, onMomoWait }: {
   sessionId: string; initial: Order; service: Service; catalog: Catalog; onWalletChange: () => void;
   /** Người dùng đang sửa giấy ủy quyền (chưa xác nhận lại): kết quả kiểm tra hiện tại theo điều kiện cũ, chưa cho duyệt. */
   mandateDirty?: boolean;
@@ -24,6 +24,8 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
   /** Phiên bản đơn nhà cung cấp mô phỏng vừa gửi (bảng nằm trong Công cụ thử nghiệm); ví chưa được báo. */
   supplierSent?: number | null;
   onSupplierSeen?: () => void;
+  /** Báo nơi gọi khi bắt đầu / thôi chờ MoMo (để không đổi phiên lúc đang chờ). */
+  onMomoWait?: (waiting: boolean) => void;
 }) {
   const [order, setOrder] = useState<Order>(initial);          // bản ví đang nhìn thấy
   const [check, setCheck] = useState<VerifyResponse | null>(null);
@@ -123,6 +125,11 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
     setMomoWait({ momoOrderId: r.momoOrderId, payUrl: r.payUrl,
       message: tab ? "Đã mở MoMo ở tab mới." : "Trình duyệt chặn tab mới. Bấm “Mở lại trang MoMo”." });
   }
+
+  useEffect(() => {
+    onMomoWait?.(momoWait !== null);
+    return () => onMomoWait?.(false);
+  }, [momoWait, onMomoWait]);
 
   // Hỏi trạng thái MoMo mỗi 3 giây trong lúc chờ (tối đa 15 phút).
   const momoOrderId = momoWait?.momoOrderId;
