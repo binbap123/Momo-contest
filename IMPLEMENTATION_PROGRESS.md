@@ -37,8 +37,8 @@ Nhánh: `khoi/data-designer` (tách từ `khoi/minimal-ui`). Cập nhật sau m�
 | 3 | Thanh toán: kiểm tra phiên bản mới nhất khi bấm trả (ví + MoMo), UI hiện đúng CHẶN / CẦN LÀM RÕ / xác nhận lại | xong: `core/wallet.ts` (`checkVersion`, `changedResult`, ORDER_CHANGED kèm `order` + `check`, BLOCKED kèm `verdict` + `orderVersion`, nhật ký một dòng mỗi phiên bản), `core/block-log.ts`, `components/types.ts`, `OrderPanel.tsx` (settle dùng kết quả máy chủ, một chỗ hiện verdict); test `tests/pay-latest.db.test.ts` (7) + kịch bản trình duyệt `paylatest` (9 kiểm tra) |
 | 4 | Kiểm tra hợp lệ bộ dữ liệu (schema + tham chiếu) + API nháp/xuất bản | xong: `core/dataset-schema.ts` (mô tả trường + Zod + tham chiếu/nghiệp vụ, lỗi theo đường dẫn), `core/dataset-refs.ts`, `disabled` (ngừng dùng) lọc trong proxy + công nợ, `/api/dataset/draft` (POST đọc, PUT lưu / bắt đầu lại), `/api/dataset/publish` (một transaction); test `dataset-schema.test.ts` (18), `dataset-publish.db.test.ts` (5) |
 | 5 | Trang Thiết kế dữ liệu (biểu mẫu, tìm/lọc, nhân bản, ngừng dùng, lỗi tại trường, lưu nháp, áp dụng) | xong: `components/DataDesigner.tsx`, route `(wallet)/thu-nghiem/du-lieu`; WalletApp context thêm `switchSession`, `momoPending` (từ OrderPanel `onMomoWait`), `designer` (giữ nháp đang sửa khi chuyển trang); ToolsPage bật nút, chặn Đặt lại/Phiên mới khi chờ MoMo; `api()` nhận PUT; kịch bản trình duyệt `designer` 9/9 (thêm thành phố, nhân bản + sửa chuyến, lỗi giá âm tại trường, lưu nháp, áp dụng, nhập tay + tìm + trả chuyến mới 320.000đ) |
-| 6 | Bộ dữ liệu mặc định đa dạng hơn | đang làm |
-| 7 | Kiểm thử đầu-cuối, cập nhật hướng dẫn/README | chưa |
+| 6 | Bộ dữ liệu mặc định đa dạng hơn | xong: thêm Vũng Tàu, Cần Thơ + 6 chuyến (dưới/bằng/trên mốc 400k, cùng giá khác nhà xe/sơ đồ, hết tầng dưới, hết chỗ, chiều về); phim Gió Bấc + 3 suất (phụ đề/lồng tiếng/3D gần kín) + combo; Nhà bố + 3 hóa đơn (chưa trả trên 500k, đã trả); gói VTL_ST15K_GH tự gia hạn; liên hệ Em gái (VinaPhone). Mọi mã cũ giữ nguyên; test cập nhật danh sách lựa chọn; `pnpm eval:verify` giống báo cáo đã commit; `pnpm eval:intent` 86/86 |
+| 7 | Kiểm thử đầu-cuối, cập nhật hướng dẫn/README | đang làm |
 
 ## Migration
 
@@ -56,4 +56,4 @@ Nhánh: `khoi/data-designer` (tách từ `khoi/minimal-ui`). Cập nhật sau m�
 
 ## Bước tiếp theo
 
-Chặng 6: thêm vào bộ mặc định (giữ mọi mã đang dùng trong test/preset): thành phố Vũng Tàu, Cần Thơ + chuyến khứ hồi/tuyến mới (giá dưới/bằng/trên mốc, hết chỗ, khác tầng); phim mới + suất có/không combo; địa điểm thứ ba + hóa đơn đã/chưa trả; gói data tự gia hạn/không, khác dung lượng; không đổi kết quả các ca cũ (TP.HCM → Đà Lạt, Mưa Hè, nhà mẹ/căn hộ, mẹ/bố).
+Chặng 7: chạy lại mọi kịch bản trình duyệt (nav, scenarios, urlstate, busmap, expiry, whyfits, guide, datareceipt, intent-ui, paylatest, designer); sửa nav (nút Thiết kế dữ liệu giờ là liên kết); cập nhật /huong-dan, README (migration, Thiết kế dữ liệu); build; commit.

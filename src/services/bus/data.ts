@@ -13,6 +13,9 @@ export type City = { id: string; name: string; aliases: string[] };
 export const DEFAULT_CITIES: City[] = [
   { id: "hcm", name: "TP.HCM", aliases: ["tphcm", "hcm", "hồchíminh", "tphồchíminh", "thànhphốhồchíminh", "sàigòn", "saigon", "sg"] },
   { id: "dalat", name: "Đà Lạt", aliases: ["đàlạt", "dalat"] },
+  // Tuyến thêm cho bộ mẫu đa dạng (không đổi các ca TP.HCM -> Đà Lạt)
+  { id: "vungtau", name: "Vũng Tàu", aliases: ["vũngtàu", "vungtau", "bàrịavũngtàu"] },
+  { id: "cantho", name: "Cần Thơ", aliases: ["cầnthơ", "cantho", "tâyđô"] },
 ];
 
 /** Thành phố của bộ dữ liệu hiện hành (xem core/dataset-context). */
@@ -184,6 +187,29 @@ export const DEFAULT_TRIPS: Trip[] = [
     layoutId: "sleeper_1_2", priceVnd: { lower: 480_000, upper: 450_000 }, sold: ["A02", "A03"] },
   { id: "bxl_2230", operatorId: "op_bien_xanh", origin: "hcm", destination: "dalat", departAt: "22:30", durationMin: 420,
     layoutId: "sleeper_1_2", priceVnd: { lower: 400_000, upper: 380_000 }, sold: [] },
+  /*
+   * Tuyến thêm (soạn lúc phát triển, dữ liệu hư cấu). Với lệnh mẫu kiểu "2 vé TP.HCM đi Vũng Tàu tối, ≤ 400.000đ":
+   * - vt_0700: buổi sáng, rẻ nhất (2 × 160.000đ tầng trên < mốc).
+   * - vt_1830 và vt_1900: cùng giá tầng dưới 200.000đ (2 vé = đúng 400.000đ) nhưng khác nhà xe và sơ đồ;
+   *   vt_1900 đã hết giường tầng dưới, chỉ còn tầng trên.
+   * - vt_2030: tầng dưới 230.000đ (2 vé vượt mốc 400.000đ), tầng trên 190.000đ.
+   * - ct_2100: TP.HCM -> Cần Thơ, đã bán hết.
+   * - dl_hcm_1400: chiều về Đà Lạt -> TP.HCM.
+   */
+  { id: "vt_0700", operatorId: "op_gio_cao_nguyen", origin: "hcm", destination: "vungtau", departAt: "07:00", durationMin: 150,
+    layoutId: "sleeper_2_1", priceVnd: { lower: 180_000, upper: 160_000 }, sold: [] },
+  { id: "vt_1830", operatorId: "op_bien_xanh", origin: "hcm", destination: "vungtau", departAt: "18:30", durationMin: 150,
+    layoutId: "sleeper_1_2", priceVnd: { lower: 200_000, upper: 200_000 }, sold: ["A01", "A04"] },
+  { id: "vt_1900", operatorId: "op_gio_cao_nguyen", origin: "hcm", destination: "vungtau", departAt: "19:00", durationMin: 150,
+    layoutId: "sleeper_2_1", priceVnd: { lower: 200_000, upper: 180_000 },
+    sold: Array.from({ length: 18 }, (_, i) => `A${String(i + 1).padStart(2, "0")}`) },
+  { id: "vt_2030", operatorId: "op_bien_xanh", origin: "hcm", destination: "vungtau", departAt: "20:30", durationMin: 150,
+    layoutId: "sleeper_1_2", priceVnd: { lower: 230_000, upper: 190_000 }, sold: ["B02", "B03"] },
+  { id: "ct_2100", operatorId: "op_bien_xanh", origin: "hcm", destination: "cantho", departAt: "21:00", durationMin: 240,
+    layoutId: "sleeper_1_2", priceVnd: { lower: 250_000, upper: 230_000 },
+    sold: ["A", "B"].flatMap((d) => Array.from({ length: 18 }, (_, i) => `${d}${String(i + 1).padStart(2, "0")}`)) },
+  { id: "dl_hcm_1400", operatorId: "op_gio_cao_nguyen", origin: "dalat", destination: "hcm", departAt: "14:00", durationMin: 420,
+    layoutId: "sleeper_2_1", priceVnd: { lower: 400_000, upper: 380_000 }, sold: ["A02"] },
 ];
 
 /** Chuyến của bộ dữ liệu hiện hành. */

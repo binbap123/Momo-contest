@@ -41,6 +41,14 @@ export const DEFAULT_PLACES: Place[] = [
       water: { providerId: "cn_suoi_mat", customerCode: "SM0581274" },
     },
   },
+  {
+    id: "place_nha_bo", name: "Nhà bố", aliases: ["nhà bố", "nhà của bố", "nhà ba", "nhà của ba"],
+    address: "45 đường Cỏ May, phường Đồi Thông (hư cấu)",
+    accounts: {
+      electricity: { providerId: "dl_phuong_nam", customerCode: "PN01007760" },
+      water: { providerId: "cn_suoi_mat", customerCode: "SM0599120" },
+    },
+  },
 ];
 
 /** Danh bạ địa điểm của bộ dữ liệu hiện hành. */
@@ -77,6 +85,10 @@ export const DEFAULT_BILLS: SeedBill[] = [
     { providerId: "cn_suoi_mat", customerCode: "SM0581274", billCode: "HDN-2609-581274", period: "2026-09", amountVnd: 118_000, status: "unpaid" },
     { providerId: "cn_suoi_mat", customerCode: "SM0581274", billCode: "HDN-2608-581274", period: "2026-08", amountVnd: 95_000, status: "unpaid" },
     { providerId: "cn_suoi_mat", customerCode: "SM0581274", billCode: "HDN-2608-581274-DC", period: "2026-08", amountVnd: 12_000, status: "unpaid" }, // hóa đơn điều chỉnh
+    // Nhà bố: điện kỳ 10 cao hơn mốc 500k thường dùng, kỳ 09 đã trả; nước kỳ 10 chưa trả
+    { providerId: "dl_phuong_nam", customerCode: "PN01007760", billCode: "HDD-2610-007760", period: "2026-10", amountVnd: 512_000, status: "unpaid" },
+    { providerId: "dl_phuong_nam", customerCode: "PN01007760", billCode: "HDD-2609-007760", period: "2026-09", amountVnd: 468_000, status: "paid" },
+    { providerId: "cn_suoi_mat", customerCode: "SM0599120", billCode: "HDN-2610-599120", period: "2026-10", amountVnd: 88_000, status: "unpaid" },
 ];
 
 /** Công nợ nạp vào bảng bills khi tạo/đặt lại phiên: lấy từ bộ dữ liệu hiện hành (bản sao). */

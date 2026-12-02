@@ -112,6 +112,9 @@ export const DEFAULT_PACKAGES: DataPackage[] = [
   vtl({ code: "MI5K", name: "Gói ngày 200MB", priceVnd: 5_000, days: 1, gb: 0.2, eligibleTypes: ["prepaid"],
     note: "Chỉ dành cho thuê bao trả trước." }),
   vtl({ code: "ST15K", name: "Gói 3 ngày 3GB", priceVnd: 15_000, days: 3, gb: 3, hot: true }),
+  // Cùng gói và giá ST15K nhưng đăng ký qua tin nhắn nên tự gia hạn (lưu được; bị chặn khi người dùng không muốn tự gia hạn)
+  { ...vtl({ code: "ST15K", name: "Gói 3 ngày 3GB (đăng ký qua tin nhắn)", priceVnd: 15_000, days: 3, gb: 3,
+    autoRenew: true, termsVersion: "2026.11-sms", note: SMS_RENEW }), id: "VTL_ST15K_GH" },
   vtl({ code: "5G20", name: "Gói 5G 3 ngày 6GB", priceVnd: 20_000, days: 3, gb: 6, network: "5g",
     note: "Cần máy hỗ trợ 5G và vùng phủ sóng 5G." }),
   vtl({ code: "3N", name: "Gói 3 ngày 5GB/ngày kèm gọi", priceVnd: 30_000, days: 3, allocation: "daily", gb: 5,
@@ -149,6 +152,7 @@ export const DEFAULT_CONTACTS: Contact[] = [
   { id: "contact_me", name: "Mẹ", aliases: ["mẹ", "má", "mẹ tôi", "số của mẹ"] },
   { id: "contact_bo", name: "Bố", aliases: ["bố", "ba", "bố tôi"] },
   { id: "contact_toi", name: "Tôi", aliases: ["tôi", "mình", "số của tôi", "số tôi"] },
+  { id: "contact_em", name: "Em gái", aliases: ["em gái", "em", "số của em", "số em gái"] },
 ];
 
 export const DEFAULT_SUBSCRIBERS: Subscriber[] = [
@@ -158,6 +162,8 @@ export const DEFAULT_SUBSCRIBERS: Subscriber[] = [
   // Bố: cùng nhà mạng MobiFone với số của mẹ (ca DATA-03 đổi số nhận dù cùng nhà mạng)
   { id: "sub_bo_mbf", contactId: "contact_bo", carrierId: "mobifone", msisdn: "0900000201", type: "postpaid", supports5g: true },
   { id: "sub_toi_vtl", contactId: "contact_toi", carrierId: "viettel", msisdn: "0970000301", type: "postpaid", supports5g: true },
+  // Em gái: VinaPhone trả trước, hỗ trợ 5G (gói VinaPhone; gói chỉ cho trả trước)
+  { id: "sub_em_vnp", contactId: "contact_em", carrierId: "vinaphone", msisdn: "0910000401", type: "prepaid", supports5g: true },
 ];
 
 /** Danh bạ và thuê bao của bộ dữ liệu hiện hành. */

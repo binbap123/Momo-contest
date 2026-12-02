@@ -26,8 +26,8 @@ describe.skipIf(!TEST_DB)("bộ dữ liệu tùy chỉnh theo phiên (database t
 
   const custom = () => {
     const d = cloneDataset(DEFAULT_DATASET);
-    d.bus.cities.push({ id: "vungtau", name: "Vũng Tàu", aliases: ["vũngtàu", "vungtau"] });
-    d.bus.trips.push({ id: "tst_vt_1900", operatorId: "op_gio_cao_nguyen", origin: "hcm", destination: "vungtau", departAt: "19:00",
+    d.bus.cities.push({ id: "phanthiet", name: "Phan Thiết", aliases: ["phanthiết", "phanthiet"] });
+    d.bus.trips.push({ id: "tst_pt_1900", operatorId: "op_gio_cao_nguyen", origin: "hcm", destination: "phanthiet", departAt: "19:00",
       durationMin: 150, layoutId: "sleeper_2_1", priceVnd: { lower: 180_000, upper: 160_000 }, sold: ["A01"] });
     d.utility.bills = d.utility.bills.filter((b) => b.customerCode === "PN01004417");
     return d;
@@ -40,7 +40,7 @@ describe.skipIf(!TEST_DB)("bộ dữ liệu tùy chỉnh theo phiên (database t
     });
   }
 
-  const vt: Conditions = { ...(busConditions as Extract<Conditions, { service: "bus" }>), destination: "Vũng Tàu", budget: { op: "lte", amountVnd: 400_000 } };
+  const vt: Conditions = { ...(busConditions as Extract<Conditions, { service: "bus" }>), destination: "Phan Thiết", budget: { op: "lte", amountVnd: 400_000 } };
   async function confirmedMandate(sessionId: string, conditions: Conditions) {
     const [m] = await db.insert(mandates).values({ sessionId, service: conditions.service, rawText: "thử (hư cấu)", conditions,
       status: "confirmed", expiresAt: new Date(Date.now() + 3_600_000) }).returning();
@@ -51,16 +51,16 @@ describe.skipIf(!TEST_DB)("bộ dữ liệu tùy chỉnh theo phiên (database t
     const { sessionId } = await customSession();
     const m = await confirmedMandate(sessionId, vt);
     const found = await post(search, { sessionId, mandateId: m.id });
-    expect(found.options.map((o: { data: { tripId: string } }) => o.data.tripId)).toEqual(["tst_vt_1900"]);
+    expect(found.options.map((o: { data: { tripId: string } }) => o.data.tripId)).toEqual(["tst_pt_1900"]);
     const o = await post(order, { sessionId, mandateId: m.id, optionId: found.options[0].id });
     expect(o.totalVnd).toBe(360_000);
-    expect(o.details).toMatchObject({ tripId: "tst_vt_1900", date: BUS_DATE });
+    expect(o.details).toMatchObject({ tripId: "tst_pt_1900", date: BUS_DATE });
     const v = await post(verifyRoute, { sessionId, orderId: o.id });
     expect(v.verdict).toBe("MATCH");
     const paid = await pay(sessionId, o.id, o.version);
     expect(paid.status).toBe("PAID");
     const booked = await db.select().from(seatBookings).where(eq(seatBookings.sessionId, sessionId));
-    expect(booked.map((b) => b.showId)).toEqual([`tst_vt_1900@${BUS_DATE}`, `tst_vt_1900@${BUS_DATE}`]);
+    expect(booked.map((b) => b.showId)).toEqual([`tst_pt_1900@${BUS_DATE}`, `tst_pt_1900@${BUS_DATE}`]);
   });
 
   it("phiên khác (bộ mặc định) không thấy dữ liệu của bộ tùy chỉnh", async () => {
@@ -70,14 +70,14 @@ describe.skipIf(!TEST_DB)("bộ dữ liệu tùy chỉnh theo phiên (database t
     expect(found.options).toEqual([]);
     const cat = await post(catalogRoute, { sessionId });
     expect(cat.datasetVersionId).toBeNull();
-    expect(cat.catalog.cities.map((c: { label: string }) => c.label)).not.toContain("Vũng Tàu");
+    expect(cat.catalog.cities.map((c: { label: string }) => c.label)).not.toContain("Phan Thiết");
   });
 
   it("danh mục theo phiên có dữ liệu tùy chỉnh", async () => {
     const { sessionId, versionId } = await customSession();
     const cat = await post(catalogRoute, { sessionId });
     expect(cat.datasetVersionId).toBe(versionId);
-    expect(cat.catalog.cities.map((c: { label: string }) => c.label)).toContain("Vũng Tàu");
+    expect(cat.catalog.cities.map((c: { label: string }) => c.label)).toContain("Phan Thiết");
   });
 
   it("tạo và đặt lại phiên: công nợ theo đúng bộ dữ liệu của phiên", async () => {
@@ -97,6 +97,6 @@ describe.skipIf(!TEST_DB)("bộ dữ liệu tùy chỉnh theo phiên (database t
     const [s] = await db.insert(sessions).values({}).returning();
     const cat = await post(catalogRoute, { sessionId: s.id });
     expect(cat.datasetVersionId).toBeNull();
-    expect(cat.catalog.cities.map((c: { label: string }) => c.label)).toEqual(["TP.HCM", "Đà Lạt"]);
+    expect(cat.catalog.cities.map((c: { label: string }) => c.label)).toEqual(["TP.HCM", "Đà Lạt", "Vũng Tàu", "Cần Thơ"]);
   });
 });
