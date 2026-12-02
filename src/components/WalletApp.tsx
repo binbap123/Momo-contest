@@ -14,6 +14,7 @@ import { Icon, ServiceIcon, servicesOfIcon } from "./icons";
 import { STEP_TITLES, flowView, reachable, remainingLabel, validity, type StepId } from "./flow";
 import { useNow } from "./useNow";
 import { conditionSummary } from "./conditions";
+import { ScenarioGuide } from "./ScenarioGuide";
 
 const SESSION_KEY = "vi-uy-quyen:session";
 const MAX_TEXT = 500;
@@ -413,7 +414,15 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
 
       <Drawer open={toolsOpen} onClose={closeTools} title="Công cụ thử nghiệm" icon="beaker"
         description="Dành cho người chạy thử và giám khảo. Mọi dữ liệu là hư cấu.">
-        <DemoTools sessionId={sessionId} resetting={resetting} message={toolsMsg}
+        <DemoTools sessionId={sessionId} resetting={resetting} message={toolsMsg} catalog={catalog}
+          onFill={(t) => {
+            // Điền câu của ca thử vào ô giao việc; đóng ngăn kéo rồi mới focus (ngăn kéo trả focus về nút mở khi đóng).
+            setText(t);
+            setParseError(null);
+            setOpen((o) => ({ ...o, 1: true }));
+            setToolsOpen(false);
+            setTimeout(() => { scrollToEl(document.getElementById("step-1")); inputRef.current?.focus({ preventScroll: true }); }, 80);
+          }}
           onReset={resetSession} onNewSession={() => { setToolsMsg(null); clearFlow(); void createSession().then(() => setToolsMsg("Đã tạo phiên mới.")); }} />
       </Drawer>
     </div>
@@ -483,8 +492,9 @@ function WalletCard({ balance }: { balance: number | undefined }) {
   );
 }
 
-function DemoTools({ sessionId, resetting, message, onReset, onNewSession }: {
-  sessionId: string | null; resetting: boolean; message: string | null; onReset: () => void; onNewSession: () => void;
+function DemoTools({ sessionId, resetting, message, catalog, onFill, onReset, onNewSession }: {
+  sessionId: string | null; resetting: boolean; message: string | null; catalog: Catalog; onFill: (text: string) => void;
+  onReset: () => void; onNewSession: () => void;
 }) {
   return (
     <div className="space-y-4">
@@ -501,12 +511,13 @@ function DemoTools({ sessionId, resetting, message, onReset, onNewSession }: {
         <p className="text-sm text-ink-2">Giữ <b>phiên này</b>. Đưa số dư về {vnd(5_000_000)}, nạp lại công nợ điện/nước và ghế trống; xóa biên nhận, nhật ký chặn và các đơn của phiên.</p>
         <Button variant="secondary" icon="reset" busy={resetting} disabled={!sessionId} onClick={onReset}>Đặt lại dữ liệu mẫu</Button>
       </section>
+      {message && <Notice tone="green" live="polite">{message}</Notice>}
+      <ScenarioGuide catalog={catalog} onFill={onFill} />
       <section className="space-y-2.5 rounded-card border border-stroke bg-surface p-4">
         <h3 className="flex items-center gap-2 font-semibold text-ink"><Icon name="add" className="size-[18px] text-ink-3" />Phiên mới</h3>
         <p className="text-sm text-ink-2">Tạo <b>một ví thử nghiệm khác</b> với dữ liệu ban đầu. Phiên hiện tại không bị xóa, chỉ không dùng nữa trên trình duyệt này.</p>
         <Button variant="secondary" icon="add" onClick={onNewSession}>Tạo phiên mới</Button>
       </section>
-      {message && <Notice tone="green" live="polite">{message}</Notice>}
     </div>
   );
 }
