@@ -4,17 +4,21 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import type { Catalog, MomoStartResponse, MomoStatusResponse, Order, PayResponse, Service, VerifyResponse, Violation } from "./types";
 import { DETAIL_LABEL, SERVICE_LABEL, detailValue, vnd } from "./format";
 import { api } from "./api";
-import { Badge, Button, Drawer, Notice, SectionTitle, Spinner, VerdictBanner, ViolationList } from "./ui";
+import { Badge, Button, Notice, SectionTitle, Spinner, VerdictBanner, ViolationList } from "./ui";
 import { Icon, ServiceIcon } from "./icons";
 
 type Compare = { before: Order; after: Order; note: string };
 
-export function OrderPanel({ sessionId, initial, service, catalog, onWalletChange, mandateDirty = false, mandateExpired = false }: {
+export function OrderPanel({ sessionId, initial, service, catalog, onWalletChange, mandateDirty = false, mandateExpired = false,
+  supplierSent = null, onSupplierSeen }: {
   sessionId: string; initial: Order; service: Service; catalog: Catalog; onWalletChange: () => void;
   /** Người dùng đang sửa giấy ủy quyền (chưa xác nhận lại): kết quả kiểm tra hiện tại theo điều kiện cũ, chưa cho duyệt. */
   mandateDirty?: boolean;
   /** Giấy ủy quyền đã hết hạn: ví sẽ chặn (C1) nên chưa cho duyệt, mời xác nhận lại ở bước 2. */
   mandateExpired?: boolean;
+  /** Phiên bản đơn nhà cung cấp mô phỏng vừa gửi (bảng nằm trong Công cụ thử nghiệm); ví chưa được báo. */
+  supplierSent?: number | null;
+  onSupplierSeen?: () => void;
 }) {
   const [order, setOrder] = useState<Order>(initial);          // bản ví đang nhìn thấy
   const [check, setCheck] = useState<VerifyResponse | null>(null);
@@ -27,8 +31,6 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
   const [momoWait, setMomoWait] = useState<{ momoOrderId: string; payUrl: string; message: string } | null>(null);
   const [momoNote, setMomoNote] = useState<{ tone: "amber" | "red"; text: string } | null>(null);
   const momoTab = useRef<Window | null>(null);
-  const [supplierOpen, setSupplierOpen] = useState(false);
-  const [supplierSent, setSupplierSent] = useState<number | null>(null); // phiên bản nhà cung cấp vừa gửi (ví chưa biết)
   const paid = pay?.status === "PAID" || pay?.status === "ALREADY_PAID";
 
   const verify = useCallback(async (o: Order) => {
@@ -52,7 +54,7 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
   async function reload(note: string) {
     const fresh = await api<Order>("/api/order/view", { sessionId, orderId: order.id });
     if ("error" in fresh) { setError(fresh.error); return; }
-    setSupplierSent(null);
+    onSupplierSeen?.();
     if (fresh.version !== order.version) setWalletCompare({ before: order, after: fresh, note });
     setOrder(fresh);
     setPay(null);
@@ -135,7 +137,6 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
     : mandateExpired ? "Giấy ủy quyền đã hết hạn. Mở bước 2 và bấm “Xác nhận lại để gia hạn”."
     : checking || stale ? "Đang kiểm tra đơn…"
     : verdict !== "MATCH" ? "Chỉ duyệt được khi kết quả kiểm tra là KHỚP." : null;
-  const closeSupplier = useCallback(() => setSupplierOpen(false), []);
 
   return (
     <div className="space-y-5">
@@ -150,6 +151,11 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
         </SectionTitle>
         {/* Thứ tự: nhận gì, trả cho ai, tổng bao nhiêu -> kết quả kiểm tra -> duyệt; các dòng và chi tiết đơn ở dưới nút duyệt. */}
         <OrderView order={order} catalog={catalog} service={service} part="head" />
+        {supplierSent !== null && supplierSent !== order.version && !paid && (
+          <Notice tone="blue" icon="store" title={`Nhà cung cấp vừa gửi đơn phiên bản ${supplierSent}`}>
+            Ví chưa được báo. Bấm <b>Kiểm tra lại</b> hoặc duyệt để xem ví phát hiện.
+          </Notice>
+        )}
         {walletCompare && (
           <div className="space-y-2">
             <Notice tone="amber" title="Đơn đã thay đổi">{walletCompare.note}</Notice>
@@ -235,22 +241,6 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
         <OrderView order={order} catalog={catalog} service={service} part="body" />
       </section>
 
-      {/* Công cụ giám khảo: bảng nhà cung cấp mô phỏng (luôn mount trong ngăn kéo để giữ trước/sau và ô sửa tay) */}
-      <div className="flex flex-wrap items-center gap-3 rounded-ctl-lg border border-dashed border-stroke-strong bg-surface px-4 py-3">
-        <div className="min-w-0 flex-1 basis-52 text-sm">
-          <div className="font-semibold text-ink">Mô phỏng nhà cung cấp</div>
-          <div className="text-ink-3">
-            {supplierSent !== null
-              ? <>Nhà cung cấp vừa gửi đơn phiên bản {supplierSent}. Ví chưa được báo: bấm <b>Kiểm tra lại</b> hoặc duyệt để xem ví phát hiện.</>
-              : "Dành cho giám khảo: đổi đơn như nhà cung cấp gian lận hoặc gửi nhầm, rồi xem ví xử lý."}
-          </div>
-        </div>
-        <Button variant="secondary" icon="store" onClick={() => setSupplierOpen(true)} ariaExpanded={supplierOpen}>Mở bảng</Button>
-      </div>
-      <Drawer open={supplierOpen} onClose={closeSupplier} title="Mô phỏng nhà cung cấp" icon="store"
-        description="Mỗi lần sửa tăng phiên bản đơn. Ví không được báo, phải tự phát hiện khi kiểm tra hoặc duyệt.">
-        <SupplierPanel sessionId={sessionId} orderId={order.id} service={service} catalog={catalog} locked={paid} onSent={setSupplierSent} />
-      </Drawer>
     </div>
   );
 }
@@ -303,7 +293,7 @@ function PayOutcome({ pay }: { pay: PayResponse | null }) {
 }
 
 /** Bảng nhà cung cấp: sửa bản đơn cuối gửi đến ví (mỗi lần sửa tăng phiên bản). Ví không được báo, phải tự phát hiện. */
-function SupplierPanel({ sessionId, orderId, service, catalog, locked, onSent }: {
+export function SupplierPanel({ sessionId, orderId, service, catalog, locked, onSent }: {
   sessionId: string; orderId: string; service: Service; catalog: Catalog; locked: boolean; onSent: (version: number) => void;
 }) {
   const presets = catalog.presets[service] ?? {};
@@ -320,7 +310,7 @@ function SupplierPanel({ sessionId, orderId, service, catalog, locked, onSent }:
     if ("error" in r) { setMsg({ tone: "red", text: r.error }); return; }
     setCompare({ ...r, note: label });
     onSent(r.after.version);
-    setMsg({ tone: "blue", text: `Đã gửi đơn phiên bản ${r.after.version}. Ví chưa được báo: đóng bảng này rồi bấm “Kiểm tra lại” hoặc duyệt để xem ví phát hiện.` });
+    setMsg({ tone: "blue", text: `Đã gửi đơn phiên bản ${r.after.version}. Ví chưa được báo: đóng Công cụ rồi bấm “Kiểm tra lại” ở bước 4 hoặc duyệt để xem ví phát hiện.` });
   }
 
   async function markPaid() {

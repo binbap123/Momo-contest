@@ -72,8 +72,9 @@ Luồng có bốn bước, thanh tiến trình ở đầu trang: **Giao việc**
 4. Ví đối chiếu đơn cuối: **KHỚP** thì duyệt bằng ví thử nghiệm hoặc MoMo sandbox; **CẦN LÀM RÕ** / **CHẶN** thì ví nêu lý do,
    điều kiện và thực tế.
 
-Thử gian lận: ở bước 4 bấm **Mở bảng** (Mô phỏng nhà cung cấp) để đổi đơn như một nhà cung cấp gian lận, đóng bảng rồi bấm
-**Kiểm tra lại** hoặc duyệt để xem ví phát hiện. Biên nhận và nhật ký chặn ở cột bên phải (trên điện thoại: nút **Lịch sử**).
+Thử gian lận: khi đã có đơn ở bước 4, mở **Công cụ** → **Mô phỏng nhà cung cấp** để đổi đơn như một nhà cung cấp gian lận,
+đóng Công cụ rồi bấm **Kiểm tra lại** hoặc duyệt để xem ví phát hiện. **Thử nhanh các tình huống** (cũng trong Công cụ)
+liệt kê từng ca nghiệm thu và các bước bấm. Biên nhận và nhật ký chặn ở cột bên phải (trên điện thoại: nút **Lịch sử**).
 
 ### Nhóm phát triển (Supabase)
 

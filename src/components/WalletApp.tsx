@@ -7,7 +7,7 @@ import { FIELD_LABEL, SERVICE_LABEL, dateTime, vnd } from "./format";
 import { api } from "./api";
 import { MandateCard } from "./MandateCard";
 import { SearchResults } from "./SearchResults";
-import { OrderPanel } from "./OrderPanel";
+import { OrderPanel, SupplierPanel } from "./OrderPanel";
 import { HistoryPanel } from "./HistoryPanel";
 import { Badge, Button, Drawer, Notice, Spinner, StepDot, StepSection, scrollToEl } from "./ui";
 import { Icon, ServiceIcon } from "./icons";
@@ -44,6 +44,9 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
   const [confirming, setConfirming] = useState(false);
   const [confirmError, setConfirmError] = useState<{ message: string; keys: string[] } | null>(null);
   const [mandateDirty, setMandateDirty] = useState(false);
+  // Mô phỏng nhà cung cấp (trong Công cụ thử nghiệm): phiên bản đơn vừa gửi, để bước 4 nhắc ví chưa được báo.
+  const [supplierSent, setSupplierSent] = useState<number | null>(null);
+  const clearSupplierSent = useCallback(() => setSupplierSent(null), []);
 
   const [search, setSearch] = useState<SearchResult | null>(null);
   const [searching, setSearching] = useState(false);
@@ -105,7 +108,7 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
 
   function clearFlow() {
     setFlow((f) => f + 1);
-    setDraft(null); setConfirmed(null); setConfirmError(null); setMandateDirty(false);
+    setDraft(null); setConfirmed(null); setConfirmError(null); setMandateDirty(false); setSupplierSent(null);
     setSearch(null); setSearchError(null); setSelected(null);
     setOrder(null); setOrderError(null);
     setOpen(ALL_OPEN);
@@ -357,7 +360,8 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
           {order && service && sessionId && (
             <StepSection step={4} title={STEP_TITLES[4]} state={view.states[4]} open={open[4]}>
               <OrderPanel key={order.id} sessionId={sessionId} initial={order} service={service} catalog={catalog}
-                onWalletChange={walletChange} mandateDirty={mandateDirty} mandateExpired={mandateExpired} />
+                onWalletChange={walletChange} mandateDirty={mandateDirty} mandateExpired={mandateExpired}
+                supplierSent={supplierSent} onSupplierSeen={clearSupplierSent} />
               <div className="mt-5 flex flex-col-reverse gap-2.5 border-t border-stroke pt-4 sm:flex-row sm:justify-end">
                 <Button variant="secondary" icon="add" onClick={newTask}>Giao việc mới</Button>
                 {pendingNext && (
@@ -381,6 +385,9 @@ export function WalletApp({ catalog }: { catalog: Catalog }) {
       <Drawer open={toolsOpen} onClose={closeTools} title="Công cụ thử nghiệm" icon="beaker"
         description="Dành cho người chạy thử và giám khảo. Mọi dữ liệu là hư cấu.">
         <DemoTools sessionId={sessionId} resetting={resetting} message={toolsMsg} catalog={catalog}
+          supplier={order && service && sessionId
+            ? <SupplierPanel key={order.id} sessionId={sessionId} orderId={order.id} service={service} catalog={catalog} locked={paid} onSent={setSupplierSent} />
+            : null}
           onFill={(t) => {
             // Điền câu của ca thử vào ô giao việc; đóng ngăn kéo rồi mới focus (ngăn kéo trả focus về nút mở khi đóng).
             composer.current?.set(t);
@@ -449,15 +456,24 @@ function ConfirmedSummary({ confirmed, catalog }: { confirmed: Confirmed; catalo
   );
 }
 
-function DemoTools({ sessionId, resetting, message, catalog, onFill, onReset, onNewSession }: {
-  sessionId: string | null; resetting: boolean; message: string | null; catalog: Catalog; onFill: (text: string) => void;
-  onReset: () => void; onNewSession: () => void;
+function DemoTools({ sessionId, resetting, message, catalog, supplier, onFill, onReset, onNewSession }: {
+  sessionId: string | null; resetting: boolean; message: string | null; catalog: Catalog; supplier: ReactNode;
+  onFill: (text: string) => void; onReset: () => void; onNewSession: () => void;
 }) {
   return (
     <div className="space-y-4">
+      {/* Mô phỏng nhà cung cấp: công cụ giám khảo, tách khỏi bước thanh toán của người dùng. Luôn mount (giữ trước/sau). */}
+      <section className="space-y-2.5 rounded-card border border-stroke bg-surface p-4" aria-label="Mô phỏng nhà cung cấp">
+        <h3 className="flex items-center gap-2 font-semibold text-ink"><Icon name="store" className="size-[18px] text-ink-3" />Mô phỏng nhà cung cấp</h3>
+        {supplier ? (
+          <>
+            <p className="text-sm text-ink-2">Đổi đơn cuối đang mở như một nhà cung cấp gian lận hoặc gửi nhầm. Mỗi lần sửa tăng phiên bản đơn; ví không được báo, phải tự phát hiện khi kiểm tra hoặc duyệt.</p>
+            {supplier}
+          </>
+        ) : <p className="text-sm text-ink-3">Dùng được khi đã có đơn cuối ở bước 4.</p>}
+      </section>
       <section className="rounded-card border border-stroke bg-surface p-4">
         <div className="flex items-center gap-2">
-          <span className={`size-2 rounded-full ${sessionId ? "bg-success" : "bg-stroke-strong"}`} aria-hidden />
           <span className="font-semibold text-ink">Phiên thử nghiệm</span>
           <span className="ml-auto font-mono text-sm text-ink-3">{sessionId ? sessionId.slice(0, 8) : "đang tạo…"}</span>
         </div>
