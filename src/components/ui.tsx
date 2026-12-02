@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import type { Verdict, Violation } from "./types";
 import { VERDICT_LABEL } from "./format";
+import Link from "next/link";
 import { Icon, type IconName } from "./icons";
 import type { StepState } from "./flow";
 
@@ -24,8 +25,7 @@ type BtnProps = {
   compact?: boolean;
 };
 
-export function Button({ children, onClick, disabled, busy, type = "button", variant = "primary", size = "md", title, icon, iconEnd,
-  full, ariaLabel, ariaExpanded, ariaControls, ariaPressed, ariaDescribedBy, className = "", autoFocus, compact }: BtnProps) {
+function buttonClass({ variant = "primary", size = "md", compact, full, className = "" }: Pick<BtnProps, "variant" | "size" | "compact" | "full" | "className">) {
   const v = {
     primary: "border border-brand-600 bg-brand-600 text-white shadow-e2 hover:border-brand-700 hover:bg-brand-700 active:bg-brand-800",
     secondary: "border border-stroke-strong bg-surface text-ink hover:border-brand-500 hover:bg-brand-50 hover:text-brand-700 active:bg-brand-100",
@@ -37,15 +37,32 @@ export function Button({ children, onClick, disabled, busy, type = "button", var
   const off = "disabled:cursor-not-allowed disabled:border-stroke disabled:bg-surface-3 disabled:text-ink-3 disabled:shadow-none";
   const s = compact ? "min-h-10 px-2.5 text-sm gap-2 sm:px-4"
     : { sm: "min-h-8 px-3 text-sm gap-1.5", md: "min-h-10 px-4 text-sm gap-2", lg: "min-h-11 px-5 text-base gap-2" }[size];
+  return `inline-flex items-center justify-center rounded-ctl font-medium transition-colors ${v} ${off} ${s} ${full ? "w-full" : ""} ${className}`;
+}
+
+export function Button({ children, onClick, disabled, busy, type = "button", variant = "primary", size = "md", title, icon, iconEnd,
+  full, ariaLabel, ariaExpanded, ariaControls, ariaPressed, ariaDescribedBy, className = "", autoFocus, compact }: BtnProps) {
   const iconCls = size === "lg" ? "size-5" : "size-[18px]";
   return (
     <button type={type} onClick={onClick} disabled={disabled || busy} title={title} aria-label={ariaLabel} aria-busy={busy || undefined}
       aria-expanded={ariaExpanded} aria-controls={ariaControls} aria-pressed={ariaPressed} aria-describedby={ariaDescribedBy} autoFocus={autoFocus}
-      className={`inline-flex items-center justify-center rounded-ctl font-medium transition-colors ${v} ${off} ${s} ${full ? "w-full" : ""} ${className}`}>
+      className={buttonClass({ variant, size, compact, full, className })}>
       {busy ? <Spinner /> : icon && <Icon name={icon} className={iconCls} />}
       {children}
       {iconEnd && <Icon name={iconEnd} className={iconCls} />}
     </button>
+  );
+}
+
+/** Liên kết trông như nút (điều hướng trong app, ví dụ Công cụ, Hướng dẫn, Quay lại giao dịch). */
+export function ButtonLink({ href, children, icon, variant = "secondary", size = "md", compact, ariaLabel, className, ariaCurrent }: {
+  href: string; children?: ReactNode; icon?: IconName; ariaLabel?: string; ariaCurrent?: "page";
+} & Pick<BtnProps, "variant" | "size" | "compact" | "className">) {
+  return (
+    <Link href={href} aria-label={ariaLabel} aria-current={ariaCurrent} className={buttonClass({ variant, size, compact, className })}>
+      {icon && <Icon name={icon} className={size === "lg" ? "size-5" : "size-[18px]"} />}
+      {children}
+    </Link>
   );
 }
 

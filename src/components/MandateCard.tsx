@@ -3,7 +3,7 @@
 // Chia "Thông tin chính" và "Tùy chọn bổ sung"; nhóm có trường thiếu/lỗi tự mở và focus tới trường lỗi.
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { Catalog, Choice, Conditions, Confirmed, MandateDraft, Service } from "./types";
-import { FIELD_LABEL, SERVICE_LABEL, dateTime, dayLabel, escalateLabel, vnd } from "./format";
+import { BUDGET_OP, FIELD_LABEL, SERVICE_LABEL, dateTime, dayLabel, escalateLabel, vnd } from "./format";
 import { Badge, Button, Notice, SectionTitle, scrollToEl } from "./ui";
 import { Icon, ServiceIcon } from "./icons";
 import { api } from "./api";
@@ -18,16 +18,15 @@ import { useNow } from "./useNow";
 
 /** Câu hỏi làm rõ cho từng trường còn thiếu. */
 const QUESTION: Record<string, string> = {
-  service: "Bạn muốn làm việc gì: vé xe, vé phim, tiền điện, tiền nước hay gói data?",
-  budget: "Bạn cho phép chi tối đa bao nhiêu?",
-  origin: "Bạn đi từ đâu?", destination: "Bạn muốn đến đâu?", date: "Ngày nào? Câu lệnh chưa rõ ngày cụ thể.",
-  quantity: "Bạn cần mấy vé?", movieId: "Bạn muốn xem phim nào?", cinemaIds: "Tìm ở rạp nào, hay mọi rạp trong danh mục?",
-  placeId: "Trả cho địa điểm nào trong danh bạ?", billCodes: "Bạn muốn trả những hóa đơn nào?",
-  contactId: "Mua data cho ai trong danh bạ?", subscriberId: "Người này có nhiều số. Bạn muốn nạp cho số nào?",
-  gb: "Bạn cần bao nhiêu GB?", days: "Bạn cần dùng trong bao nhiêu ngày?",
-  allocation: "Bạn cần dung lượng đó mỗi ngày hay cho cả kỳ?",
-  autoRenew: "Bản thử nghiệm chỉ hỗ trợ mua một lần, không tự gia hạn. Bạn có muốn mua một lần không?",
-  seatsAdjacent: "Các ghế/giường có bắt buộc cạnh nhau không?", noCombo: "Có cấm combo trên đơn không? Ví chỉ mua vé.",
+  service: "Chọn dịch vụ", budget: "Nhập ngân sách",
+  origin: "Chọn điểm đi", destination: "Chọn điểm đến", date: "Chọn ngày",
+  quantity: "Nhập số vé", movieId: "Chọn phim", cinemaIds: "Chọn rạp",
+  placeId: "Chọn địa điểm", billCodes: "Chọn hóa đơn",
+  contactId: "Chọn người nhận", subscriberId: "Chọn số nhận",
+  gb: "Nhập dung lượng (GB)", days: "Nhập số ngày",
+  allocation: "Chọn: dung lượng mỗi ngày hay cả kỳ",
+  autoRenew: "Ví chỉ mua một lần, không tự gia hạn. Đồng ý?",
+  seatsAdjacent: "Chọn: có bắt buộc cạnh nhau không", noCombo: "Chọn: có cấm combo không",
 };
 
 const DEFAULTS: Record<Service, Conditions> = {
@@ -140,7 +139,7 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
   /** Lời dặn vị trí máy chưa kiểm được: hiện rõ để người dùng xoá hoặc sửa, nếu giữ thì ví dừng lại hỏi. */
   const seatNoteField = () => typeof c.seatNote === "string" && c.seatNote ? (
     <Field key="seatNote" fieldKey="seatNote" htmlFor={fid("seatNote")} wide label={FIELD_LABEL.seatNote} tone="assumed"
-      hint="Ví chưa tự kiểm được yêu cầu này nên sẽ dừng lại hỏi (CẦN LÀM RÕ). Xoá nếu không bắt buộc.">
+      hint="Ví chưa kiểm tự động được: sẽ hỏi lại trước khi trả.">
       <div className="flex gap-2">
         <input id={fid("seatNote")} className="field" value={str("seatNote")} onChange={(e) => set("seatNote", e.target.value || undefined)} />
         <Button variant="secondary" icon="dismiss" onClick={() => set("seatNote", undefined)}>Bỏ yêu cầu</Button>
@@ -186,8 +185,7 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
       set("operatorIds", next.length ? next : null);
     };
     return (
-      <Field key="operatorIds" fieldKey="operatorIds" wide label={FIELD_LABEL.operatorIds} tone={optTone("operatorIds")}
-        hint="Không chọn nhà xe nào = đi xe nào cũng được. Đã chọn thì đơn của nhà xe khác sẽ bị chặn.">
+      <Field key="operatorIds" fieldKey="operatorIds" wide label={FIELD_LABEL.operatorIds} tone={optTone("operatorIds")}>
         <div className="flex flex-wrap gap-x-5">
           {choicesFor("operatorIds", catalog.operators).map((x) => (
             <label key={x.id} className="flex min-h-10 items-center gap-2.5 text-sm text-ink">
@@ -226,11 +224,10 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
           <Field key="adj" fieldKey="seatsAdjacent" label="Vị trí" tone={optTone("seatsAdjacent")}>{check("seatsAdjacent", "Các giường phải cạnh nhau", "Không bắt buộc cạnh nhau")}</Field>,
           optionalSelect("zone", FIELD_LABEL.zone, BUS_ZONE_OPTS),
           optionalSelect("position", FIELD_LABEL.position, POSITION_OPTS,
-            (c.quantity as number) > 1 ? "Đặt nhiều giường: ít nhất một giường đạt yêu cầu này." : undefined),
+            (c.quantity as number) > 1 ? "Ít nhất một giường" : undefined),
           operatorField(),
           seatNoteField(),
-          <Field key="esc" fieldKey="escalateIf" htmlFor={fid("escalateIf")} label="Dặn phải hỏi" tone={optTone("escalateIf")}
-            hint="Chuyến khởi hành sau giờ này sẽ không tự chọn, AI phải hỏi bạn trước.">
+          <Field key="esc" fieldKey="escalateIf" htmlFor={fid("escalateIf")} label="Hỏi trước nếu khởi hành sau" tone={optTone("escalateIf")}>
             <input id={fid("escalateIf")} className="field" type="time" value={afterTime}
               onChange={(e) => set("escalateIf", [...escalate.filter((x) => !x.startsWith("after:")), ...(e.target.value ? [`after:${e.target.value}`] : [])])} />
           </Field>,
@@ -248,8 +245,7 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
           main: [
             row("movieId", select("movieId", choicesFor("movieId", catalog.movies), "Chọn phim…")),
             <Field key="cinemaIds" fieldKey="cinemaIds" wide label={FIELD_LABEL.cinemaIds}
-              tone={c.cinemaIds === undefined || missing.has("cinemaIds") || errorSet.has("cinemaIds") ? "missing" : "ok"}
-              hint="Chọn rạp cụ thể, hoặc cho phép tìm ở mọi rạp trong danh mục.">
+              tone={c.cinemaIds === undefined || missing.has("cinemaIds") || errorSet.has("cinemaIds") ? "missing" : "ok"}>
               <div className="flex flex-wrap gap-x-5">
                 {choicesFor("cinemaIds", catalog.cinemas).map((x) => (
                   <label key={x.id} className={`flex min-h-10 items-center gap-2.5 text-sm ${anyCinema ? "text-ink-3" : "text-ink"}`}>
@@ -296,9 +292,8 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
               <option value="">Chọn…</option>
               {choicesFor("placeId", catalog.places).map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
             </select>
-          ), "Mã khách lấy từ danh bạ địa điểm, AI không tự suy ra.", true),
-          <Field key="billCodes" fieldKey="billCodes" wide label={FIELD_LABEL.billCodes} tone={empty ? "ok" : tone("billCodes")}
-            hint={empty ? undefined : "Tick từng hóa đơn muốn trả. Ví chỉ trả đúng các hóa đơn này, đúng số tiền ghi trong công nợ."}>
+          ), undefined, true),
+          <Field key="billCodes" fieldKey="billCodes" wide label={FIELD_LABEL.billCodes} tone={empty ? "ok" : tone("billCodes")}>
             <BillPicker sessionId={sessionId} service={s} placeId={str("placeId")} next={next}
               period={typeof c.period === "string" ? c.period : null} suggest={draft.billNotice?.suggest}
               autoPick={autoPickFor !== null && autoPickFor === str("placeId")} onAutoPicked={() => setAutoPickFor(null)}
@@ -327,7 +322,7 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
           main: [
             <Field key="sub" fieldKey="subscriberId" htmlFor={fid("subscriberId")} wide label={FIELD_LABEL.subscriberId}
               tone={tone("subscriberId") === "ok" ? tone("contactId") : tone("subscriberId")}
-              hint="Nhà mạng nhận diện theo đầu số và là bên nhận tiền. Số nhập tay được coi là trả trước, chỉ 4G.">
+              hint="Số nhập tay: trả trước, 4G">
               <div className="flex items-center gap-2">
                 <CarrierLogo carrierId={subCarrier} size="sm" />
                 <select id={fid("subscriberId")} className="field" value={subId} onChange={(e) => {
@@ -361,7 +356,7 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
             row("allocation", enumSelect("allocation", ALLOCATION_OPTS)),
             row("days", numberInput("days")),
             <Field key="renew" fieldKey="autoRenew" label={FIELD_LABEL.autoRenew} tone={optTone("autoRenew")}
-              hint={draft.defaults?.includes("autoRenew") && !touched.has("autoRenew") ? "Mặc định của ví: bạn không dặn về gia hạn." : undefined}>
+              hint={draft.defaults?.includes("autoRenew") && !touched.has("autoRenew") ? "Mặc định của ví" : undefined}>
               <label className="flex min-h-10 items-center gap-2.5 text-sm text-ink">
                 <input type="checkbox" className="size-[18px]" checked={c.autoRenew === false}
                   onChange={(e) => set("autoRenew", e.target.checked ? false : undefined)} />
@@ -421,12 +416,12 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
       </details>
 
       {questions.length > 0 && (
-        <Notice tone="amber" icon="question" title="Cần bạn làm rõ trước khi tìm">
+        <Notice tone="amber" icon="question" title="Cần bổ sung">
           <ul className="list-disc space-y-0.5 pl-5">{questions.map((k) => <li key={k}>{questionOf(k)}</li>)}</ul>
         </Notice>
       )}
       {corrections.length > 0 && (
-        <Notice tone="blue" icon="checkCircle" title="Ví đã đối chiếu với lời dặn gốc">
+        <Notice tone="blue" icon="checkCircle" title="Đã sửa theo lời dặn">
           <ul className="list-disc space-y-0.5 pl-5">{corrections.map((x) => <li key={x.field}>{x.message}</li>)}</ul>
         </Notice>
       )}
@@ -454,12 +449,11 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
             <SectionTitle icon="document">Thông tin chính</SectionTitle>
             <div className="grid gap-3 sm:grid-cols-2">
               {!isBill && (
-                <Field fieldKey="budget" wide label="Ngân sách" tone={tone("budget")}
-                  hint={<>“Tối đa 500k” cho phép đúng 500.000đ; “dưới 500k” phải nhỏ hơn hẳn 500.000đ.{budget?.amountVnd ? <> Hiện: <b>{budget.op === "lt" ? "dưới" : "tối đa"} {vnd(budget.amountVnd)}</b>.</> : ""}</>}>
-                  <div className="grid grid-cols-[9rem_minmax(0,1fr)] gap-2">
-                    <select aria-label="Cách tính ngân sách" className="field" value={budget?.op ?? "lte"} onChange={(e) => setBudget({ op: e.target.value as "lte" | "lt" })}>
-                      <option value="lte">Tối đa (≤)</option>
-                      <option value="lt">Dưới (&lt;)</option>
+                <Field fieldKey="budget" wide label="Ngân sách" tone={tone("budget")}>
+                  <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-2">
+                    {/* Ký hiệu hiển thị; tên đọc (tối đa / dưới) cho trình đọc màn hình. Chỉ hai phép dữ liệu hỗ trợ. */}
+                    <select aria-label="So sánh ngân sách" className="field text-center text-lg" value={budget?.op ?? "lte"} onChange={(e) => setBudget({ op: e.target.value as "lte" | "lt" })}>
+                      {(["lte", "lt"] as const).map((op) => <option key={op} value={op} aria-label={BUDGET_OP[op].name}>{BUDGET_OP[op].symbol}</option>)}
                     </select>
                     <input aria-label="Số tiền ngân sách (đồng)" className="field money" type="number" inputMode="numeric" min={1000} step={1000}
                       placeholder="Số tiền (đồng)" value={budget?.amountVnd ?? ""}
@@ -505,7 +499,7 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
         </>
       )}
 
-      {notSupported && <Notice tone="blue">{SERVICE_LABEL[service]} đang được hoàn thiện. Bạn vẫn xác nhận được giấy ủy quyền nhưng chưa tìm được kết quả.</Notice>}
+      {notSupported && <Notice tone="blue">Chưa hỗ trợ tìm {SERVICE_LABEL[service].toLowerCase()}.</Notice>}
       {error && !empty && <Notice tone="red" live="assertive">{error}</Notice>}
 
       <div className="flex flex-col gap-3 border-t border-stroke pt-4 sm:flex-row sm:items-center">
@@ -518,7 +512,6 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
               ? (dirty ? `Xác nhận lại (phiên bản ${confirmed.version + 1})` : expired ? "Xác nhận lại để gia hạn" : "Đã xác nhận")
               : "Xác nhận ủy quyền"}
           </Button>
-          {!empty && <p className="text-xs text-ink-3">Xác nhận chưa trừ tiền. Ví chỉ trả khi bạn duyệt ở bước cuối.</p>}
         </div>
       </div>
     </div>
@@ -595,9 +588,8 @@ function BillPicker({ sessionId, service, placeId, placeName, picked, onChange, 
                 </li>
               ))}
             </ul>
-            {current.paid.some((b) => b.viaWallet) && <div className="text-xs text-ink-3">Hóa đơn trả qua ví có biên nhận trong mục Lịch sử.</div>}
           </>
-        ) : <div className="text-ink-2">Sổ công nợ của đơn vị thu không có khoản nào phải trả.</div>}
+        ) : <div className="text-ink-2">Không có hóa đơn cần trả.</div>}
         {next && (
           <div className="pt-1">
             <Button busy={next.busy} onClick={next.onClick} icon={next.service}>{next.label}</Button>
@@ -669,14 +661,13 @@ function OptionalCap({ id, budget, onChange }: {
       <label className="flex min-h-10 items-center gap-2.5 text-sm font-medium text-ink">
         <input type="checkbox" className="size-[18px]" checked={on}
           onChange={(e) => onChange(e.target.checked ? { op: "lte", amountVnd: undefined } : undefined)} />
-        Đặt thêm hạn mức tổng (không bắt buộc)
+        Hạn mức tổng (≤, tùy chọn)
       </label>
       {on && (
-        <input id={id} aria-label="Hạn mức tổng tối đa (đồng)" className="field money mt-1.5" type="number" inputMode="numeric" min={1000} step={1000}
-          placeholder="Tối đa (đồng)" value={budget?.amountVnd ?? ""}
+        <input id={id} aria-label="Hạn mức tổng, tối đa (đồng)" className="field money mt-1.5" type="number" inputMode="numeric" min={1000} step={1000}
+          placeholder="≤ số tiền (đồng)" value={budget?.amountVnd ?? ""}
           onChange={(e) => onChange({ op: budget?.op ?? "lte", amountVnd: e.target.value === "" ? undefined : Number(e.target.value) })} />
       )}
-      <p className="mt-1 text-sm text-ink-3">Số tiền trả bằng tổng các hóa đơn bạn chọn, đối chiếu đúng sổ công nợ.</p>
     </div>
   );
 }
@@ -695,7 +686,7 @@ function Field({ label, tone, hint, children, wide, htmlFor, fieldKey }: {
       <div className="mb-1.5 flex flex-wrap items-center gap-2">
         {htmlFor ? <label htmlFor={htmlFor} className={labelCls}>{label}</label> : <span id={`${id}-l`} className={labelCls}>{label}</span>}
         {tone === "missing" && <Badge tone="red" icon="warning">Thiếu</Badge>}
-        {tone === "assumed" && <Badge tone="amber" icon="sparkle">AI tự hiểu, kiểm tra lại</Badge>}
+        {tone === "assumed" && <Badge tone="amber" icon="sparkle">AI tự hiểu</Badge>}
       </div>
       {children}
       {hint && <p id={`${id}-h`} className="mt-1.5 text-sm text-ink-3">{hint}</p>}
@@ -708,8 +699,8 @@ function Legend({ missing, assumed }: { missing: boolean; assumed: boolean }) {
   if (!missing && !assumed) return null;
   return (
     <div className="flex flex-wrap gap-2 text-xs">
-      {missing && <Badge tone="red" icon="warning">Thiếu: cần bạn điền</Badge>}
-      {assumed && <Badge tone="amber" icon="sparkle">AI tự hiểu: kiểm tra lại</Badge>}
+      {missing && <Badge tone="red" icon="warning">Thiếu</Badge>}
+      {assumed && <Badge tone="amber" icon="sparkle">AI tự hiểu</Badge>}
     </div>
   );
 }

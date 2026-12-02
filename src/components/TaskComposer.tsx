@@ -26,18 +26,17 @@ export function TaskComposer({ ref, samples, busy, ready, onSubmit }: {
       <div>
         <label htmlFor="task-text" className="mb-1.5 block text-sm font-medium text-ink-2">Yêu cầu của bạn</label>
         <textarea id="task-text" ref={input} value={text} onChange={(e) => setText(e.target.value)} rows={3} maxLength={MAX_TEXT}
-          aria-describedby="task-hint"
+          aria-describedby="task-count"
           onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); onSubmit(); } }}
-          placeholder="Ví dụ: Thanh toán tiền điện nhà mẹ kỳ tháng 10/2026, tối đa 600.000đ."
+          placeholder="Nhập việc cần làm"
           className="field resize-none text-base leading-relaxed" />
-        <div id="task-hint" className="mt-1 flex justify-between gap-3 text-xs text-ink-3">
-          <span>Ctrl + Enter để gửi nhanh</span>
-          <span className="money">{text.length}/{MAX_TEXT}</span>
+        <div className="mt-1 flex justify-end text-xs text-ink-3">
+          <span id="task-count" className="money" aria-label={`${text.length} trên ${MAX_TEXT} ký tự`}>{text.length}/{MAX_TEXT}</span>
         </div>
       </div>
 
       <fieldset>
-        <legend className="mb-2 text-sm font-medium text-ink-2">Hoặc bắt đầu từ câu mẫu</legend>
+        <legend className="mb-2 text-sm font-medium text-ink-2">Câu mẫu</legend>
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
           {samples.map((s) => {
             const on = text === s.text;
@@ -47,7 +46,6 @@ export function TaskComposer({ ref, samples, busy, ready, onSubmit }: {
                 className={`flex flex-col items-start gap-2 rounded-ctl-lg border p-3 text-left transition-[border-color,background-color,box-shadow] hover:border-brand-500 hover:shadow-e4 ${on ? "border-brand-600 bg-brand-50/60" : "border-stroke bg-surface"}`}>
                 <span className="flex gap-1">{servicesOfIcon(s.icon, s.service).map((x) => <ServiceIcon key={x} service={x} />)}</span>
                 <span className="text-sm font-semibold text-ink">{s.label}</span>
-                <span className="hidden text-xs text-ink-3 sm:line-clamp-2">{s.text}</span>
               </button>
             );
           })}

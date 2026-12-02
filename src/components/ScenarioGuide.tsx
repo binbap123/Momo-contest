@@ -16,14 +16,8 @@ const GROUPS: { title: string; services: Service[] }[] = [
 export function ScenarioGuide({ catalog, onFill }: { catalog: Catalog; onFill: (text: string) => void }) {
   const presetLabel = (s: Scenario) => (s.preset ? catalog.presets[s.service]?.[s.preset] ?? s.preset : null);
   return (
-    <section className="space-y-3 rounded-card border border-stroke bg-surface p-4" aria-label="Thử nhanh các tình huống">
-      <div>
-        <h3 className="flex items-center gap-2 font-semibold text-ink"><Icon name="checkCircle" className="size-[18px] text-ink-3" />Thử nhanh các tình huống</h3>
-        <p className="mt-1 text-sm text-ink-2">
-          Các ca nghiệm thu trong đặc tả. Bấm <b>Điền câu</b> rồi <b>Giao việc</b> và làm theo các bước. Câu mẫu dùng kết quả tách lệnh lưu sẵn,
-          không cần khóa Gemini. Nên <b>đặt lại dữ liệu mẫu</b> trước khi thử ca trả tiền.
-        </p>
-      </div>
+    <section className="space-y-3 rounded-card border border-stroke bg-surface p-4" aria-labelledby="t-cases">
+      <h3 id="t-cases" className="font-semibold text-ink">Ca nghiệm thu</h3>
       {GROUPS.map((g) => (
         <div key={g.title} className="space-y-1.5">
           <div className="flex items-center gap-2 text-sm font-semibold text-ink">
@@ -44,7 +38,7 @@ export function ScenarioGuide({ catalog, onFill }: { catalog: Catalog; onFill: (
                   <li>Giao việc{s.service !== "bus" && s.service !== "movie" ? ` (${SERVICE_LABEL[s.service].toLowerCase()})` : ""}</li>
                   {s.steps.map((x, i) => <li key={i}>{x}</li>)}
                 </ol>
-                {presetLabel(s) && <p className="text-ink-2"><span className="text-ink-3">Kịch bản cần bấm:</span> <b className="text-ink">{presetLabel(s)}</b></p>}
+                {presetLabel(s) && <p className="text-ink-2"><span className="text-ink-3">Kịch bản:</span> <b className="text-ink">{presetLabel(s)}</b></p>}
                 <p className="flex gap-1.5 text-success"><Icon name="shield" className="mt-0.5 size-4 shrink-0" /><span><span className="font-semibold">Mong đợi:</span> {s.expect}</span></p>
               </div>
             </details>

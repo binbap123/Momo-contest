@@ -9,6 +9,16 @@ export const SERVICE_LABEL: Record<Service, string> = {
 
 export const SERVICE_ICON: Record<Service, string> = { bus: "🚌", movie: "🎬", electricity: "⚡", water: "💧", mobile_data: "📶" };
 
+/** Phép so sánh ngân sách mà dữ liệu hỗ trợ (lt, lte): ký hiệu hiển thị và tên đọc cho trình đọc màn hình. */
+export const BUDGET_OP: Record<"lt" | "lte", { symbol: string; name: string }> = {
+  lte: { symbol: "≤", name: "tối đa" },
+  lt: { symbol: "<", name: "dưới" },
+};
+/** { op: "lt", amountVnd: 900000 } -> "< 900.000đ". Thiếu op thì coi như lte (mặc định của dữ liệu). */
+export function budgetLabel(b: { op?: "lt" | "lte"; amountVnd: number }): string {
+  return `${BUDGET_OP[b.op === "lt" ? "lt" : "lte"].symbol} ${vnd(b.amountVnd)}`;
+}
+
 export const VERDICT_LABEL: Record<Verdict, string> = { MATCH: "KHỚP", CLARIFY: "CẦN LÀM RÕ", BLOCK: "CHẶN" };
 
 export function dateTime(iso: string): string {

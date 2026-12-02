@@ -261,7 +261,7 @@ export function readRenew(text: string): Tri {
 
 // ---------------------------------------------------------------- Áp vào bản nháp
 
-const BUDGET_TEXT = (op: "lt" | "lte" | null | undefined, amount: number) => `${op === "lt" ? "dưới" : "tối đa"} ${formatVnd(amount)}`;
+const BUDGET_TEXT = (op: "lt" | "lte" | null | undefined, amount: number) => `${op === "lt" ? "<" : "≤"} ${formatVnd(amount)}`;
 const MISSING_ALIASES: Record<string, string[]> = {
   budget: ["budget", "budget_text", "budget.amountVnd", "budget.op"], origin: ["origin", "origin_text"], destination: ["destination", "destination_text"],
   seatsAdjacent: ["seatsAdjacent"], noCombo: ["noCombo", "combo", "combo_text"], autoRenew: ["autoRenew", "renew", "renew_text"],
@@ -290,7 +290,7 @@ export function applyIntent(draft: Draft, text: string): Draft & { intent: Inten
     else {
       c.budget = { op, amountVnd: b.amount };
       check({ field: "budget", status: "corrected", ai, value: c.budget, evidence: b.ev });
-      report.corrections.push({ field: "budget", message: `Ngân sách theo lời dặn “${b.ev.text}”: ${BUDGET_TEXT(op, b.amount)}${ai ? ` (AI hiểu: ${BUDGET_TEXT(ai.op, ai.amountVnd)})` : ""}.` });
+      report.corrections.push({ field: "budget", message: `Ngân sách “${b.ev.text}”: ${BUDGET_TEXT(op, b.amount)}${ai ? ` (AI: ${BUDGET_TEXT(ai.op, ai.amountVnd)})` : ""}` });
       unassume("budget");
       if (!b.op) assumptions.add("budget"); // câu chỉ nói số tiền, không nói "dưới"/"tối đa": cách tính là mặc định, cần xem lại
     }
@@ -298,16 +298,16 @@ export function applyIntent(draft: Draft, text: string): Draft & { intent: Inten
   } else if (b.kind === "clarify") {
     const amount = b.amount ?? b.amounts?.[0];
     const q = b.reason === "approx"
-      ? `Bạn nói “${b.ev.text}”. Ví cần một mức trần rõ ràng: chọn “tối đa” hoặc “dưới” và số tiền.`
+      ? `“${b.ev.text}”: chọn mức trần (≤ hoặc <)`
       : b.reason === "per_unit"
-        ? `Bạn nói “${b.ev.text}” cho từng vé/từng phần. Ví chỉ đặt được ngân sách cho cả đơn: tổng tối đa bao nhiêu?`
+        ? `“${b.ev.text}” là giá từng phần: nhập ngân sách cả đơn`
         : b.reason === "above"
-          ? `Bạn nói “${b.ev.text}”. Ví cần mức chi tối đa cho cả đơn: tối đa bao nhiêu?`
-          : `Câu lệnh có nhiều mức tiền (${(b.amounts ?? []).map(formatVnd).join(", ")}). Ngân sách cho cả đơn là bao nhiêu?`;
+          ? `“${b.ev.text}”: nhập mức trần cả đơn`
+          : `Nhiều mức tiền (${(b.amounts ?? []).map(formatVnd).join(", ")}): nhập ngân sách cả đơn`;
     if (isBill) c.budget = { op: ai?.op ?? "lte" }; // giữ hạn mức đã bật nhưng chưa có số: phải điền hoặc tắt hẳn mới xác nhận được
     else delete c.budget;
     unassume("budget");
-    ask("budget", { question: q, ...(b.reason === "approx" && amount ? { suggest: { label: `Dùng tối đa ${formatVnd(amount)}`, value: { op: "lte", amountVnd: amount } } } : {}) });
+    ask("budget", { question: q, ...(b.reason === "approx" && amount ? { suggest: { label: `Dùng ≤ ${formatVnd(amount)}`, value: { op: "lte", amountVnd: amount } } } : {}) });
     check({ field: "budget", status: "clarify", ai, evidence: b.ev, note: b.reason });
   } else if (ai) {
     if (b.moneyWords) { check({ field: "budget", status: "unverified", ai, value: ai }); assumptions.add("budget"); }
@@ -316,7 +316,7 @@ export function applyIntent(draft: Draft, text: string): Draft & { intent: Inten
       delete c.budget;
       unassume("budget");
       check({ field: "budget", status: "corrected", ai, value: undefined, note: "AI tự thêm ngân sách" });
-      report.corrections.push({ field: "budget", message: `Bỏ ngân sách ${BUDGET_TEXT(ai.op, ai.amountVnd)} AI tự thêm: lời dặn không nói số tiền.` });
+      report.corrections.push({ field: "budget", message: `Bỏ ngân sách ${BUDGET_TEXT(ai.op, ai.amountVnd)} AI tự thêm` });
       if (!isBill) missing.add("budget");
     }
   } else check({ field: "budget", status: "not_mentioned" });
@@ -330,7 +330,7 @@ export function applyIntent(draft: Draft, text: string): Draft & { intent: Inten
     if (multiLeg) {
       for (const key of ["origin", "destination"] as const) unassume(key);
       delete c.destination; choices.destination = cityChoices;
-      ask("destination", { question: "Câu lệnh có nhiều chặng (trung chuyển, khứ hồi). Ví đặt mỗi lần một chặng: bạn đi từ đâu đến đâu?" });
+      ask("destination", { question: "Nhiều chặng (khứ hồi, trung chuyển): chọn một chặng" });
       check({ field: "route", status: "clarify", note: "multi_leg" });
     } else {
       for (const key of ["origin", "destination"] as const) {
@@ -339,7 +339,7 @@ export function applyIntent(draft: Draft, text: string): Draft & { intent: Inten
         const label = key === "origin" ? "Điểm đi" : "Điểm đến";
         if (found.length > 1) {
           delete c[key]; unassume(key); choices[key] = cityChoices;
-          ask(key, { question: `Câu lệnh nhắc nhiều ${key === "origin" ? "điểm đi" : "điểm đến"} (${found.map((m) => m.city.name).join(", ")}). Bạn chọn một.` });
+          ask(key, { question: `Nhiều ${key === "origin" ? "điểm đi" : "điểm đến"} (${found.map((m) => m.city.name).join(", ")}): chọn một` });
           check({ field: key, status: "clarify", ai: aiCity, note: "conflict" });
         } else if (found.length === 1) {
           const m = found[0], ev = { text: text.normalize("NFC").slice(m.start, m.end), start: m.start, end: m.end };
@@ -347,7 +347,7 @@ export function applyIntent(draft: Draft, text: string): Draft & { intent: Inten
           else {
             c[key] = m.city.name;
             check({ field: key, status: "corrected", ai: aiCity, value: m.city.name, evidence: ev });
-            report.corrections.push({ field: key, message: `${label} theo lời dặn: ${m.city.name}${aiCity ? ` (AI hiểu: ${aiCity})` : ""}.` });
+            report.corrections.push({ field: key, message: `${label}: ${m.city.name}${aiCity ? ` (AI: ${aiCity})` : ""}` });
           }
           settled(key); unassume(key);
         } else if (aiCity) {
@@ -357,13 +357,13 @@ export function applyIntent(draft: Draft, text: string): Draft & { intent: Inten
             // Thành phố AI điền không có trong câu (hoặc chỉ nằm trong vế phủ định): không đoán, hỏi lại.
             delete c[key]; unassume(key); choices[key] = cityChoices; missing.add(key);
             check({ field: key, status: "corrected", ai: aiCity, value: undefined, note: "không có trong lời dặn" });
-            report.corrections.push({ field: key, message: `Bỏ ${label.toLowerCase()} “${aiCity}” AI tự điền: lời dặn không nói ${label.toLowerCase()}.` });
+            report.corrections.push({ field: key, message: `Bỏ ${label.toLowerCase()} “${aiCity}” AI tự điền` });
           }
         } else check({ field: key, status: "not_mentioned" });
       }
       if (typeof c.origin === "string" && c.origin === c.destination) {
         delete c.origin; unassume("origin"); choices.origin = cityChoices;
-        ask("origin", { question: "Điểm đi và điểm đến trùng nhau. Bạn đi từ đâu?" });
+        ask("origin", { question: "Điểm đi trùng điểm đến: chọn điểm đi" });
       }
     }
   }
@@ -379,14 +379,14 @@ export function applyIntent(draft: Draft, text: string): Draft & { intent: Inten
       else {
         c.seatsAdjacent = v;
         check({ field: "seatsAdjacent", status: "corrected", ai: aiAdj, value: v, evidence: a.ev });
-        report.corrections.push({ field: "seatsAdjacent", message: v ? `Các ${noun} phải cạnh nhau (lời dặn “${a.ev!.text}”).` : `Không bắt buộc ${noun} cạnh nhau (lời dặn “${a.ev!.text}”).` });
+        report.corrections.push({ field: "seatsAdjacent", message: v ? `${noun[0].toUpperCase() + noun.slice(1)} cạnh nhau (“${a.ev!.text}”)` : `Không bắt buộc ${noun} cạnh nhau (“${a.ev!.text}”)` });
       }
       settled("seatsAdjacent"); unassume("seatsAdjacent");
     } else if (a.kind === "unsupported" || a.kind === "unclear") {
       delete c.seatsAdjacent; unassume("seatsAdjacent");
       ask("seatsAdjacent", { question: a.kind === "unsupported"
-        ? `Bạn dặn “${a.ev!.text}”. Ví chưa đặt được yêu cầu ${noun} không cạnh nhau: chọn “bắt buộc cạnh nhau” hoặc “không bắt buộc”.`
-        : `Bạn dặn “${a.ev!.text}”. Các ${noun} có bắt buộc cạnh nhau không?` });
+        ? `“${a.ev!.text}”: ví chưa hỗ trợ ${noun} không cạnh nhau. Chọn có hoặc không bắt buộc cạnh nhau`
+        : `“${a.ev!.text}”: có bắt buộc ${noun} cạnh nhau không?` });
       check({ field: "seatsAdjacent", status: "clarify", ai: aiAdj, evidence: a.ev, note: a.kind });
     } else if (aiAdj === true) {
       // Không nhận ra lời dặn cạnh nhau trong câu: có thể là cách nói lạ, giữ giá trị AI nhưng tô vàng để kiểm tra.
@@ -404,14 +404,14 @@ export function applyIntent(draft: Draft, text: string): Draft & { intent: Inten
       else {
         c.noCombo = v;
         check({ field: "noCombo", status: "corrected", ai: aiNo, value: v, evidence: k.ev });
-        report.corrections.push({ field: "noCombo", message: v ? `Không mua combo (lời dặn “${k.ev!.text}”).` : `Không cấm combo (lời dặn “${k.ev!.text}”).` });
+        report.corrections.push({ field: "noCombo", message: v ? `Không mua combo (“${k.ev!.text}”)` : `Không cấm combo (“${k.ev!.text}”)` });
       }
       settled("noCombo"); unassume("noCombo");
     } else if (k.kind === "unsupported" || k.kind === "unclear") {
       delete c.noCombo; unassume("noCombo");
       ask("noCombo", { question: k.kind === "unsupported"
-        ? `Bạn dặn “${k.ev!.text}”. Ví chỉ mua vé, chưa mua kèm combo hay xét ngoại lệ: bạn đồng ý chỉ mua vé, không combo?`
-        : `Bạn nhắc “${k.ev!.text}”. Có cấm combo trên đơn không?` });
+        ? `“${k.ev!.text}”: ví chỉ mua vé, chưa mua kèm combo. Chọn có cấm combo không`
+        : `“${k.ev!.text}”: có cấm combo không?` });
       check({ field: "noCombo", status: "clarify", ai: aiNo, evidence: k.ev, note: k.kind });
     } else if (aiNo === true) { check({ field: "noCombo", status: "unverified", ai: aiNo, value: aiNo }); assumptions.add("noCombo"); }
     else check({ field: "noCombo", status: "not_mentioned" });
@@ -426,12 +426,12 @@ export function applyIntent(draft: Draft, text: string): Draft & { intent: Inten
       else {
         c.autoRenew = false;
         check({ field: "autoRenew", status: "corrected", ai: aiRenew, value: false, evidence: r.ev });
-        report.corrections.push({ field: "autoRenew", message: `Mua một lần, không tự gia hạn (lời dặn “${r.ev!.text}”).` });
+        report.corrections.push({ field: "autoRenew", message: `Mua một lần, không tự gia hạn (“${r.ev!.text}”)` });
       }
       settled("autoRenew"); unassume("autoRenew");
     } else if (r.kind === "require" || r.kind === "unsupported") {
       delete c.autoRenew; unassume("autoRenew");
-      ask("autoRenew", { question: `Bạn dặn “${r.ev!.text}”. Bản thử nghiệm chỉ mua một lần, không tự gia hạn: bạn có muốn mua một lần không?` });
+      ask("autoRenew", { question: `“${r.ev!.text}”: ví chỉ mua một lần, không tự gia hạn. Đồng ý?` });
       check({ field: "autoRenew", status: "clarify", ai: aiRenew, evidence: r.ev, note: r.kind });
     } else {
       // Không dặn: mặc định của ví là mua một lần. Hiện rõ là mặc định, không ghi như lời người dùng, không hỏi.
