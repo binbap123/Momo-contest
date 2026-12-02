@@ -40,7 +40,7 @@ describe.skipIf(!TEST_DB)("bộ dữ liệu tùy chỉnh theo phiên (database t
     });
   }
 
-  const vt: Conditions = { ...busConditions, destination: "Vũng Tàu", budget: { op: "lte", amountVnd: 400_000 } };
+  const vt: Conditions = { ...(busConditions as Extract<Conditions, { service: "bus" }>), destination: "Vũng Tàu", budget: { op: "lte", amountVnd: 400_000 } };
   async function confirmedMandate(sessionId: string, conditions: Conditions) {
     const [m] = await db.insert(mandates).values({ sessionId, service: conditions.service, rawText: "thử (hư cấu)", conditions,
       status: "confirmed", expiresAt: new Date(Date.now() + 3_600_000) }).returning();
