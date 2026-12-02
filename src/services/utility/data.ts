@@ -1,7 +1,7 @@
 // Dữ liệu hư cấu cho tiền điện và tiền nước: danh bạ địa điểm, mã khách, đơn vị thu, công nợ mẫu.
 // Tên đơn vị, địa chỉ, mã khách và mã hóa đơn đều tự đặt, không trùng dữ liệu thật.
 import type { VerifiedPayee } from "@/core/verify";
-import { currentDataset, scopedList } from "@/core/dataset-context";
+import { activeOf, currentDataset, scopedList, type Dataset } from "@/core/dataset-context";
 
 export type UtilityService = "electricity" | "water";
 
@@ -44,7 +44,7 @@ export const DEFAULT_PLACES: Place[] = [
 ];
 
 /** Danh bạ địa điểm của bộ dữ liệu hiện hành. */
-export const places: Place[] = scopedList((d) => d.utility.places, DEFAULT_PLACES);
+export const places: Place[] = scopedList((d) => d.utility.places, DEFAULT_PLACES, "utility.places", (x) => x.id);
 
 export type SeedBill = {
   providerId: string;
@@ -81,7 +81,12 @@ export const DEFAULT_BILLS: SeedBill[] = [
 
 /** Công nợ nạp vào bảng bills khi tạo/đặt lại phiên: lấy từ bộ dữ liệu hiện hành (bản sao). */
 export function initialBills(): SeedBill[] {
-  return (currentDataset()?.utility.bills ?? DEFAULT_BILLS).map((b) => ({ ...b }));
+  return billsOf(currentDataset()).map((b) => ({ ...b }));
+}
+
+/** Hóa đơn mẫu của một bộ dữ liệu (bỏ hóa đơn ngừng dùng). Không truyền bộ dữ liệu = bộ mặc định. */
+export function billsOf(d: Dataset | undefined): SeedBill[] {
+  return d ? activeOf(d, d.utility.bills, "utility.bills", (b) => `${b.providerId}:${b.billCode}`) : DEFAULT_BILLS;
 }
 
 /** Danh bạ người nhận đã xác minh (hư cấu), suy ra từ danh sách đơn vị thu. */

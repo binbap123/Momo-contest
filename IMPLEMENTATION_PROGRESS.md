@@ -35,8 +35,8 @@ Nhánh: `khoi/data-designer` (tách từ `khoi/minimal-ui`). Cập nhật sau m�
 | 1 | Mô hình bộ dữ liệu + ngữ cảnh + proxy, bộ mặc định = dữ liệu hiện có (không đổi hành vi) | xong: `core/dataset-context.ts`, `core/dataset.ts`, 4 file `services/*/data.ts`; test `tests/dataset.test.ts`; 498/498 |
 | 2 | Migration + nạp bộ dữ liệu theo phiên ở mọi route + reset/tạo phiên theo bộ dữ liệu + catalog theo phiên | xong: `core/session-data.ts` (`withSessionData`), route search/order/verify/parse/manual/utility bọc ngữ cảnh, `pay()`/`precheck()` tự nạp; `db/seed.ts` theo bộ dữ liệu; `core/catalog.ts` + `/api/catalog`; WalletApp tải danh mục theo phiên; test `tests/dataset.db.test.ts` |
 | 3 | Thanh toán: kiểm tra phiên bản mới nhất khi bấm trả (ví + MoMo), UI hiện đúng CHẶN / CẦN LÀM RÕ / xác nhận lại | xong: `core/wallet.ts` (`checkVersion`, `changedResult`, ORDER_CHANGED kèm `order` + `check`, BLOCKED kèm `verdict` + `orderVersion`, nhật ký một dòng mỗi phiên bản), `core/block-log.ts`, `components/types.ts`, `OrderPanel.tsx` (settle dùng kết quả máy chủ, một chỗ hiện verdict); test `tests/pay-latest.db.test.ts` (7) + kịch bản trình duyệt `paylatest` (9 kiểm tra) |
-| 4 | Kiểm tra hợp lệ bộ dữ liệu (schema + tham chiếu) + API nháp/xuất bản | đang làm |
-| 5 | Trang Thiết kế dữ liệu (biểu mẫu, tìm/lọc, nhân bản, ngừng dùng, lỗi tại trường, lưu nháp, áp dụng) | chưa |
+| 4 | Kiểm tra hợp lệ bộ dữ liệu (schema + tham chiếu) + API nháp/xuất bản | xong: `core/dataset-schema.ts` (mô tả trường + Zod + tham chiếu/nghiệp vụ, lỗi theo đường dẫn), `core/dataset-refs.ts`, `disabled` (ngừng dùng) lọc trong proxy + công nợ, `/api/dataset/draft` (POST đọc, PUT lưu / bắt đầu lại), `/api/dataset/publish` (một transaction); test `dataset-schema.test.ts` (18), `dataset-publish.db.test.ts` (5) |
+| 5 | Trang Thiết kế dữ liệu (biểu mẫu, tìm/lọc, nhân bản, ngừng dùng, lỗi tại trường, lưu nháp, áp dụng) | đang làm |
 | 6 | Bộ dữ liệu mặc định đa dạng hơn | chưa |
 | 7 | Kiểm thử đầu-cuối, cập nhật hướng dẫn/README | chưa |
 
@@ -50,9 +50,10 @@ Nhánh: `khoi/data-designer` (tách từ `khoi/minimal-ui`). Cập nhật sau m�
 ## Kiểm tra đã chạy
 
 - Chặng 1: `pnpm test` 498/498 (thêm 5 test ngữ cảnh bộ dữ liệu; proxy chặn ghi).
+- Chặng 4: `pnpm test` (xem dòng commit); thêm 18 test kiểm tra bộ dữ liệu, 5 test database nháp/xuất bản.
 - Chặng 3: `pnpm test` 510/510; kịch bản trình duyệt paylatest 9/9 (CHẶN khi tăng giá, CẦN LÀM RÕ khi bỏ mã giường qua MoMo, đơn mới hợp lệ phải duyệt lại rồi trả được).
 - Chặng 2: `pnpm test` 503/503 (thêm 5 test database: bộ tùy chỉnh đi qua search/order/verify/pay, cô lập phiên, catalog, reset, phiên cũ).
 
 ## Bước tiếp theo
 
-Chặng 4: `core/dataset-schema.ts` (Zod + kiểm tra tham chiếu, lỗi theo đường dẫn trường), API `/api/dataset/draft` (đọc/lưu nháp theo phiên), `/api/dataset/publish` (kiểm tra, tạo phiên bản bất biến + phiên mới trong một transaction).
+Chặng 5: trang `/thu-nghiem/du-lieu` (client): tab 4 nhóm dịch vụ, danh sách + tìm, biểu mẫu sinh từ `ENTITIES`, thêm/sửa/nhân bản/ngừng dùng/xoá có kiểm tra tham chiếu, lỗi tại trường (dùng `validateDataset` ở client), Lưu nháp, Áp dụng (xuất bản -> chuyển sang phiên mới qua WalletApp; chặn khi đang chờ MoMo). Bật nút ở trang Công cụ.

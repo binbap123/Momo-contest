@@ -14,6 +14,8 @@ export type Dataset = {
   movie: { movies: Movie[]; shows: Show[]; combos: Combo[] };
   utility: { places: Place[]; bills: SeedBill[] };
   mobile: { packages: DataPackage[]; contacts: Contact[]; subscribers: Subscriber[] };
+  /** Bản ghi ngừng dùng, dạng "bus.trips:<mã>": còn trong bộ dữ liệu nhưng luồng nghiệp vụ không thấy. */
+  disabled?: string[];
 };
 
 const store = new AsyncLocalStorage<Dataset>();
@@ -28,14 +30,28 @@ export function currentDataset(): Dataset | undefined {
   return store.getStore();
 }
 
+/** Danh sách đã bỏ bản ghi ngừng dùng; tính một lần cho mỗi (bộ dữ liệu, danh sách) vì bộ đã xuất bản là bất biến. */
+const activeCache = new WeakMap<Dataset, Map<string, unknown[]>>();
+export function activeOf<T>(d: Dataset, items: T[], key?: string, idOf?: (x: T) => string): T[] {
+  if (!key || !idOf || !d.disabled?.length) return items;
+  let byKey = activeCache.get(d);
+  if (!byKey) { byKey = new Map(); activeCache.set(d, byKey); }
+  const hit = byKey.get(key);
+  if (hit) return hit as T[];
+  const off = new Set(d.disabled);
+  const out = items.filter((x) => !off.has(`${key}:${idOf(x)}`));
+  byKey.set(key, out);
+  return out;
+}
+
 const MUTATORS = new Set(["push", "pop", "shift", "unshift", "splice", "sort", "reverse", "fill", "copyWithin"]);
 
 /**
  * Mảng chỉ đọc, luôn trỏ tới danh sách của bộ dữ liệu hiện hành (hoặc bộ mặc định). Dùng được như mảng thường:
  * find, filter, map, length, for..of, spread. Không ghi được (bộ dữ liệu đã xuất bản là bất biến).
  */
-export function scopedList<T>(pick: (d: Dataset) => T[], fallback: T[]): T[] {
-  const resolve = (): T[] => { const d = store.getStore(); return d ? pick(d) : fallback; };
+export function scopedList<T>(pick: (d: Dataset) => T[], fallback: T[], key?: string, idOf?: (x: T) => string): T[] {
+  const resolve = (): T[] => { const d = store.getStore(); return d ? activeOf(d, pick(d), key, idOf) : fallback; };
   return new Proxy([] as T[], {
     get(_t, p) {
       if (typeof p === "string" && MUTATORS.has(p)) {

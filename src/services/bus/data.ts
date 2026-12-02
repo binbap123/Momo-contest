@@ -16,7 +16,7 @@ export const DEFAULT_CITIES: City[] = [
 ];
 
 /** Thành phố của bộ dữ liệu hiện hành (xem core/dataset-context). */
-export const cities: City[] = scopedList((d) => d.bus.cities, DEFAULT_CITIES);
+export const cities: City[] = scopedList((d) => d.bus.cities, DEFAULT_CITIES, "bus.cities", (x) => x.id);
 
 // So tên không phân biệt dấu: "Sai Gon", "da lat" vẫn ra đúng thành phố.
 const foldCity = (s: string) => foldText(s);
@@ -187,7 +187,7 @@ export const DEFAULT_TRIPS: Trip[] = [
 ];
 
 /** Chuyến của bộ dữ liệu hiện hành. */
-export const trips: Trip[] = scopedList((d) => d.bus.trips, DEFAULT_TRIPS);
+export const trips: Trip[] = scopedList((d) => d.bus.trips, DEFAULT_TRIPS, "bus.trips", (x) => x.id);
 
 export const tripById = (id: string) => trips.find((t) => t.id === id);
 

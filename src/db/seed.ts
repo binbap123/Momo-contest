@@ -4,12 +4,13 @@ import { sessions, wallets, bills, billPayments, seatBookings, mandates, orders,
 import type { Dataset } from "../core/dataset-context";
 import { DEFAULT_DATASET } from "../core/dataset";
 import { datasetOfSession } from "../core/session-data";
+import { billsOf } from "../services/utility/data";
 
 /** Số dư thử nghiệm đầu phiên (VND). */
 export const INITIAL_BALANCE_VND = 5_000_000;
 
-/** Công nợ mẫu của bộ dữ liệu (bản sao để không ghi vào bộ dữ liệu). */
-const seedBills = (ds: Dataset) => ds.utility.bills.map((b) => ({ ...b }));
+/** Công nợ mẫu của bộ dữ liệu, bỏ hóa đơn ngừng dùng (bản sao để không ghi vào bộ dữ liệu). */
+const seedBills = (ds: Dataset) => billsOf(ds).map((b) => ({ ...b }));
 
 /**
  * Tạo phiên trong một transaction có sẵn: ví thử nghiệm + công nợ mẫu của bộ dữ liệu.

@@ -142,7 +142,7 @@ export const DEFAULT_PACKAGES: DataPackage[] = [
 ];
 
 /** Gói data của bộ dữ liệu hiện hành. */
-export const packages: DataPackage[] = scopedList((d) => d.mobile.packages, DEFAULT_PACKAGES);
+export const packages: DataPackage[] = scopedList((d) => d.mobile.packages, DEFAULT_PACKAGES, "mobile.packages", (x) => x.id);
 
 /** Danh bạ thuê bao mặc định. "Mẹ" có hai số (ca DATA-05). Số mô phỏng, đuôi 000xxx. */
 export const DEFAULT_CONTACTS: Contact[] = [
@@ -161,8 +161,8 @@ export const DEFAULT_SUBSCRIBERS: Subscriber[] = [
 ];
 
 /** Danh bạ và thuê bao của bộ dữ liệu hiện hành. */
-export const contacts: Contact[] = scopedList((d) => d.mobile.contacts, DEFAULT_CONTACTS);
-export const subscribers: Subscriber[] = scopedList((d) => d.mobile.subscribers, DEFAULT_SUBSCRIBERS);
+export const contacts: Contact[] = scopedList((d) => d.mobile.contacts, DEFAULT_CONTACTS, "mobile.contacts", (x) => x.id);
+export const subscribers: Subscriber[] = scopedList((d) => d.mobile.subscribers, DEFAULT_SUBSCRIBERS, "mobile.subscribers", (x) => x.id);
 
 /**
  * Số nhập tay (không có trong danh bạ): mã "tel:<số>". Nhà mạng nhận diện từ đầu số; không biết loại thuê bao

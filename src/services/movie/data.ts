@@ -19,7 +19,7 @@ export const DEFAULT_MOVIES: Movie[] = [
 ];
 
 /** Phim của bộ dữ liệu hiện hành. */
-export const movies: Movie[] = scopedList((d) => d.movie.movies, DEFAULT_MOVIES);
+export const movies: Movie[] = scopedList((d) => d.movie.movies, DEFAULT_MOVIES, "movie.movies", (x) => x.id);
 
 /** "Mưa Hè", "mua he", "mua_he" -> phim; không nhận ra thì undefined. */
 export function resolveMovie(text: string | null | undefined): Movie | undefined {
@@ -79,7 +79,7 @@ export const DEFAULT_COMBOS: Combo[] = [
 ];
 
 /** Combo của bộ dữ liệu hiện hành. */
-export const combos: Combo[] = scopedList((d) => d.movie.combos, DEFAULT_COMBOS);
+export const combos: Combo[] = scopedList((d) => d.movie.combos, DEFAULT_COMBOS, "movie.combos", (x) => x.id);
 
 export const comboById = (id: string) => combos.find((c) => c.id === id);
 
@@ -199,7 +199,7 @@ export const DEFAULT_SHOWS: Show[] = [
 ];
 
 /** Suất chiếu của bộ dữ liệu hiện hành. */
-export const shows: Show[] = scopedList((d) => d.movie.shows, DEFAULT_SHOWS);
+export const shows: Show[] = scopedList((d) => d.movie.shows, DEFAULT_SHOWS, "movie.shows", (x) => x.id);
 
 export const showById = (id: string) => shows.find((s) => s.id === id);
 export const movieById = (id: string) => movies.find((m) => m.id === id);
