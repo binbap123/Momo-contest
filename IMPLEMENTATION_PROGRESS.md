@@ -38,7 +38,7 @@ Nhánh: `khoi/data-designer` (tách từ `khoi/minimal-ui`). Cập nhật sau m�
 | 4 | Kiểm tra hợp lệ bộ dữ liệu (schema + tham chiếu) + API nháp/xuất bản | xong: `core/dataset-schema.ts` (mô tả trường + Zod + tham chiếu/nghiệp vụ, lỗi theo đường dẫn), `core/dataset-refs.ts`, `disabled` (ngừng dùng) lọc trong proxy + công nợ, `/api/dataset/draft` (POST đọc, PUT lưu / bắt đầu lại), `/api/dataset/publish` (một transaction); test `dataset-schema.test.ts` (18), `dataset-publish.db.test.ts` (5) |
 | 5 | Trang Thiết kế dữ liệu (biểu mẫu, tìm/lọc, nhân bản, ngừng dùng, lỗi tại trường, lưu nháp, áp dụng) | xong: `components/DataDesigner.tsx`, route `(wallet)/thu-nghiem/du-lieu`; WalletApp context thêm `switchSession`, `momoPending` (từ OrderPanel `onMomoWait`), `designer` (giữ nháp đang sửa khi chuyển trang); ToolsPage bật nút, chặn Đặt lại/Phiên mới khi chờ MoMo; `api()` nhận PUT; kịch bản trình duyệt `designer` 9/9 (thêm thành phố, nhân bản + sửa chuyến, lỗi giá âm tại trường, lưu nháp, áp dụng, nhập tay + tìm + trả chuyến mới 320.000đ) |
 | 6 | Bộ dữ liệu mặc định đa dạng hơn | xong: thêm Vũng Tàu, Cần Thơ + 6 chuyến (dưới/bằng/trên mốc 400k, cùng giá khác nhà xe/sơ đồ, hết tầng dưới, hết chỗ, chiều về); phim Gió Bấc + 3 suất (phụ đề/lồng tiếng/3D gần kín) + combo; Nhà bố + 3 hóa đơn (chưa trả trên 500k, đã trả); gói VTL_ST15K_GH tự gia hạn; liên hệ Em gái (VinaPhone). Mọi mã cũ giữ nguyên; test cập nhật danh sách lựa chọn; `pnpm eval:verify` giống báo cáo đã commit; `pnpm eval:intent` 86/86 |
-| 7 | Kiểm thử đầu-cuối, cập nhật hướng dẫn/README | đang làm |
+| 7 | Kiểm thử đầu-cuối, cập nhật hướng dẫn/README | xong: 13 kịch bản trình duyệt qua (nav 25, scenarios 42, urlstate 19, busmap 7, expiry 5, whyfits 5, guide 5, datareceipt 2, intent-ui 17, paylatest 9, designer 10, header 4, bàn phím 3) + designer trên điện thoại 360/390px; `/huong-dan` và README cập nhật; tsc, lint, build sạch; `pnpm test` 533/533 |
 
 ## Migration
 
@@ -54,6 +54,14 @@ Nhánh: `khoi/data-designer` (tách từ `khoi/minimal-ui`). Cập nhật sau m�
 - Chặng 3: `pnpm test` 510/510; kịch bản trình duyệt paylatest 9/9 (CHẶN khi tăng giá, CẦN LÀM RÕ khi bỏ mã giường qua MoMo, đơn mới hợp lệ phải duyệt lại rồi trả được).
 - Chặng 2: `pnpm test` 503/503 (thêm 5 test database: bộ tùy chỉnh đi qua search/order/verify/pay, cô lập phiên, catalog, reset, phiên cũ).
 
+## Giới hạn còn lại
+
+- Chưa chạy migration 0002 trên Supabase (cần `pnpm db:migrate` một lần trước khi deploy); chưa deploy.
+- MoMo chỉ kiểm bằng giả lập (chặn fetch / phản hồi giả trong trình duyệt), chưa thử cổng sandbox thật.
+- Mỗi phiên có một bản nháp; không có lịch sử nhiều phiên bản để quay lại một phiên bản đã xuất bản cụ thể (có "Lấy lại bộ của phiên", "Bắt đầu từ bộ mặc định").
+- Không sửa được danh mục cố định (nhà xe, rạp, đơn vị thu, nhà mạng, sơ đồ ghế) theo thiết kế.
+- Danh mục trên giao diện được tải lại khi đổi phiên; tab đang mở ở phiên cũ (tab khác) không tự cập nhật.
+
 ## Bước tiếp theo
 
-Chặng 7: chạy lại mọi kịch bản trình duyệt (nav, scenarios, urlstate, busmap, expiry, whyfits, guide, datareceipt, intent-ui, paylatest, designer); sửa nav (nút Thiết kế dữ liệu giờ là liên kết); cập nhật /huong-dan, README (migration, Thiết kế dữ liệu); build; commit.
+Tất cả chặng đã xong và đã kiểm chứng. Chờ người dùng xem, push và tạo PR.

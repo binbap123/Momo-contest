@@ -181,7 +181,7 @@ export function DataDesigner() {
               return (
                 <li key={i} className={isOff ? "bg-surface-2" : ""}>
                   <div className="flex flex-wrap items-center gap-2 px-4 py-2.5">
-                    <span className={`min-w-0 flex-1 text-sm ${isOff ? "text-ink-3 line-through" : "text-ink"}`}>{spec.title(x, data) || "(chưa đặt tên)"}</span>
+                    <span className={`min-w-0 basis-full text-sm sm:basis-auto sm:flex-1 ${isOff ? "text-ink-3 line-through" : "text-ink"}`}>{spec.title(x, data) || "(chưa đặt tên)"}</span>
                     {isOff && <Badge>Ngừng dùng</Badge>}
                     {errs.length > 0 && <Badge tone="red" icon="warning">{errs.length} lỗi</Badge>}
                     <Button size="sm" variant="subtle" icon="edit" ariaExpanded={editing === i} onClick={() => setEditing(editing === i ? null : i)}>Sửa</Button>

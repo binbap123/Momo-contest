@@ -60,7 +60,7 @@ pnpm test         # toàn bộ test, gồm cả test ghi nợ trên database tes
 - Lần đầu mở trang app tạo một phiên (lưu trong trình duyệt): ví thử nghiệm 5.000.000đ cùng công nợ điện/nước mẫu. Nút **Công cụ**
   (biểu tượng ống nghiệm, góc trên bên phải) mở trang `/thu-nghiem`: **Thử nhanh các tình huống** (nhà cung cấp sửa đơn đang thử,
   danh sách ca nghiệm thu), **Đặt lại dữ liệu mẫu** (giữ phiên, nạp lại số dư, công nợ, ghế; xoá biên nhận và nhật ký chặn),
-  **Thiết kế dữ liệu** (chưa làm) và **Phiên mới** (một ví khác). Nút **Hướng dẫn** mở `/huong-dan` (giải thích cách dùng và nghiệp vụ).
+  **Thiết kế dữ liệu** (sửa dữ liệu mẫu, xem mục bên dưới) và **Phiên mới** (một ví khác, dữ liệu mặc định). Nút **Hướng dẫn** mở `/huong-dan` (giải thích cách dùng và nghiệp vụ).
   Chuyển sang hai trang này rồi quay lại không mất giao dịch đang làm (câu đang gõ, giấy ủy quyền, lựa chọn, đơn, chờ MoMo).
 - Dừng database: `pnpm db:down` (dữ liệu giữ lại); xoá hẳn: `docker compose down -v`.
 - Bộ đánh giá AI tách lệnh và bộ kiểm tra đơn: xem `eval/README.md`.
@@ -84,6 +84,28 @@ liệt kê từng ca và các bước bấm. Biên nhận và nhật ký chặn 
 
 Đặt `DATABASE_URL` (pooler 6543) và `DIRECT_URL` (cổng 5432) của Supabase trong `.env.local`; khi đó `pnpm db:setup` không đụng
 tới Docker. Đổi schema: `pnpm db:generate` rồi `pnpm db:migrate` (một người chạy).
+
+Migration `drizzle/0002_datasets.sql` (Thiết kế dữ liệu) chỉ **thêm** bảng `dataset_versions`, `dataset_drafts` và cột
+`sessions.dataset_version_id` (để trống = bộ mặc định), không xoá dữ liệu. Database Supabase cần chạy `pnpm db:migrate` một lần
+trước khi deploy bản có Thiết kế dữ liệu; phiên cũ vẫn chạy với bộ mặc định.
+
+## Thiết kế dữ liệu
+
+Trang `/thu-nghiem/du-lieu` (Công cụ → Thiết kế dữ liệu) cho ban giám khảo sửa dữ liệu mẫu bằng biểu mẫu, không cần JSON hay sửa code:
+chuyến xe và thành phố, hóa đơn và địa điểm, phim, suất chiếu, combo, gói data, thuê bao và danh bạ. Thêm, sửa, nhân bản, tìm,
+ngừng dùng (xoá chỉ khi không bản ghi nào tham chiếu). Lỗi hiện ngay tại trường bằng cùng bộ kiểm tra với máy chủ
+(`src/core/dataset-schema.ts`: kiểu, trường bắt buộc, tiền VND nguyên không âm, mã duy nhất, tham chiếu, giờ/kỳ, ghế thuộc sơ đồ,
+đầu số đúng nhà mạng).
+
+- **Lưu nháp** giữ bản đang sửa (thuộc phiên hiện tại). **Áp dụng** kiểm tra toàn bộ, xuất bản thành phiên bản cố định và mở
+  **phiên mới** dùng bộ đó, trong một transaction. Phiên cũ, lịch sử giao dịch và phiên bản đã xuất bản không đổi khi sửa tiếp.
+- Nhà xe, rạp, đơn vị thu, nhà mạng (gắn người nhận đã xác minh) và mẫu sơ đồ ghế là danh mục của hệ thống: chỉ chọn, không sửa.
+- Dữ liệu tùy chỉnh đi vào toàn bộ luồng: mỗi request của phiên chạy với bộ dữ liệu của phiên (`src/core/dataset-context.ts`),
+  nên tách lệnh, tìm, tạo đơn, mô phỏng nhà cung cấp, kiểm tra, kiểm tra lúc trả và ghi kết quả dịch vụ đọc cùng một bộ.
+- **Đặt lại dữ liệu mẫu** khôi phục theo bộ dữ liệu phiên đang dùng; **Phiên mới** dùng bộ mặc định.
+- Bộ mặc định (soạn lúc phát triển) có thêm tuyến TP.HCM → Vũng Tàu / Cần Thơ, chiều về Đà Lạt → TP.HCM, phim Gió Bấc,
+  địa điểm Nhà bố, gói tự gia hạn và liên hệ Em gái, để thử giá dưới/bằng/trên ngân sách, hết chỗ, khác tầng, có/không combo,
+  hóa đơn đã/chưa trả.
 
 ## AI tách lệnh và dự phòng Groq
 
