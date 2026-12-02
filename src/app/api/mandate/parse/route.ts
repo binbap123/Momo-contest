@@ -3,11 +3,13 @@ import { z } from "zod";
 import { db } from "@/db";
 import { mandates } from "@/db/schema";
 import { Conditions } from "@/core/mandate";
-import { normalizeParsed, type ParsedRaw } from "@/core/normalize";
-import { generateJson, LlmUnavailableError, ParseSchema, PARSE_SYSTEM_PROMPT, takeLlmQuota } from "@/core/llm";
+import { normalizeParsed } from "@/core/normalize";
 import { jsonError, readBody } from "@/core/http";
-import { cachedParse } from "@/core/samples";
+import { parseRequest } from "@/core/parseRequest";
 import { preselectForDraft } from "@/services/utility/lookup";
+
+// Chuỗi AI (Gemini rồi Groq) có hạn chót 30 giây (LLM_DEADLINE_MS); chừa thêm cho bước tra database và lưu bản nháp.
+export const maxDuration = 60;
 
 const Body = z.object({ sessionId: z.uuid(), text: z.string().trim().min(1).max(500) });
 
@@ -17,18 +19,10 @@ export async function POST(req: Request) {
   const { sessionId, text } = body.data;
 
   // Câu mẫu dùng đầu ra lưu sẵn, không tốn lượt gọi (hướng dẫn bước 4, tiết kiệm quota).
-  let raw: ParsedRaw | null = cachedParse(text);
-  if (!raw) {
-    if (!takeLlmQuota(sessionId)) {
-      return jsonError("Phiên này đã dùng hết lượt tách lệnh bằng AI. Bạn có thể nhập điều kiện bằng tay.", 429, { fallback: "manual" });
-    }
-    try {
-      raw = await generateJson<ParsedRaw>(PARSE_SYSTEM_PROMPT, text, ParseSchema);
-    } catch (e) {
-      if (e instanceof LlmUnavailableError) return jsonError(e.message, 503, { fallback: "manual" });
-      throw e;
-    }
-  }
+  // Câu khác tốn một lượt của phiên rồi qua chuỗi Gemini -> Groq; không được thì giao diện mở nhập tay.
+  const parsed = await parseRequest(sessionId, text);
+  if (!parsed.ok) return jsonError(parsed.message, parsed.status, { fallback: "manual" });
+  const raw = parsed.raw;
 
   // Câu gốc dùng làm dự phòng khi LLM bỏ mất từ so sánh ngân sách ("dưới" / "tối đa").
   const draft = normalizeParsed(raw, { now: new Date(), text });

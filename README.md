@@ -5,7 +5,7 @@ bộ kiểm tra bằng code đối chiếu đơn cuối, ví chỉ ghi nợ khi 
 
 ## Công nghệ
 
-Next.js (App Router) + TypeScript, PostgreSQL trên Supabase, Drizzle ORM, Zod, Gemini qua `@google/genai`, Vitest, Vercel.
+Next.js (App Router) + TypeScript, PostgreSQL trên Supabase, Drizzle ORM, Zod, Gemini qua `@google/genai` (dự phòng Groq qua API HTTP), Vitest, Vercel.
 
 ## Thư viện, tài sản có sẵn và công cụ AI
 
@@ -34,8 +34,9 @@ Next.js (App Router) + TypeScript, PostgreSQL trên Supabase, Drizzle ORM, Zod, 
 **Công cụ AI:**
 
 - **Trong sản phẩm:** Google **Gemini** (`gemini-3.5-flash-lite`, model dự phòng cấu hình được) tách câu lệnh tiếng Việt thành giấy
-  ủy quyền nháp. Gemini chỉ đề xuất; mọi quyết định cho trả hay chặn là **bộ kiểm tra bằng code** (`src/core/verify.ts`), không qua AI.
-  Không có khóa Gemini thì câu mẫu dùng kết quả lưu sẵn và người dùng nhập điều kiện bằng tay.
+  ủy quyền nháp. Gemini hết lượt, lỗi hoặc trả sai thì **Groq** (model do người vận hành chọn, tùy chọn) tách thay theo cùng
+  hợp đồng JSON. AI chỉ đề xuất; mọi quyết định cho trả hay chặn là **bộ kiểm tra bằng code** (`src/core/verify.ts`), không qua AI.
+  Không có khóa AI nào thì câu mẫu dùng kết quả lưu sẵn và người dùng nhập điều kiện bằng tay.
 - **Khi phát triển:** **Claude Code** (Anthropic) hỗ trợ viết code, test, bộ đánh giá và tài liệu; các commit có AI hỗ trợ ghi
   `Co-Authored-By` trong lịch sử git. Nhóm đọc lại, chạy test và tự quyết định trước khi merge.
 - **Khi làm bài nộp:** **Claude** (Anthropic) hỗ trợ soạn slide trình bày. Số liệu trong slide lấy từ báo cáo đã chạy trong
@@ -55,6 +56,7 @@ pnpm test         # toàn bộ test, gồm cả test ghi nợ trên database tes
 - **Không cần khóa Gemini** để thử trọn luồng: 4 ô câu mẫu (vé xe, tiền điện/nước, vé phim, gói data) dùng kết quả tách lệnh
   lưu sẵn; câu tự gõ thì app báo và chuyển sang nhập điều kiện bằng tay. Muốn AI đọc câu tự do: điền `GEMINI_API_KEY` và `GEMINI_MODEL` trong `.env.local` (khóa miễn phí ở
   Google AI Studio), rồi chạy lại `pnpm dev`.
+- Muốn có AI dự phòng khi Gemini hết lượt: điền thêm `GROQ_API_KEY` và `GROQ_MODEL` (xem mục **AI tách lệnh và dự phòng Groq** bên dưới).
 - Lần đầu mở trang app tạo một phiên (lưu trong trình duyệt): ví thử nghiệm 5.000.000đ cùng công nợ điện/nước mẫu. Nút **Công cụ**
   (biểu tượng ống nghiệm, góc trên bên phải) có **Đặt lại dữ liệu mẫu** (giữ phiên, nạp lại số dư, công nợ, ghế; xoá biên nhận
   và nhật ký chặn) và **Phiên mới** (một ví khác).
@@ -80,6 +82,38 @@ liệt kê từng ca nghiệm thu và các bước bấm. Biên nhận và nhậ
 
 Đặt `DATABASE_URL` (pooler 6543) và `DIRECT_URL` (cổng 5432) của Supabase trong `.env.local`; khi đó `pnpm db:setup` không đụng
 tới Docker. Đổi schema: `pnpm db:generate` rồi `pnpm db:migrate` (một người chạy).
+
+## AI tách lệnh và dự phòng Groq
+
+Chỉ câu tự gõ mới gọi AI; câu mẫu dùng kết quả lưu sẵn. Một câu gửi lên tốn đúng một lượt của phiên (30 lượt/phiên) dù chuỗi
+dưới đây gọi mấy nhà cung cấp; hết lượt thì không gọi AI nào. Thứ tự (`src/core/aiParse.ts`), gọi lần lượt, không song song:
+
+1. **Gemini** `GEMINI_MODEL` (khóa `GEMINI_API_KEY`; khóa `GEMINI_API_KEY_BACKUP` chỉ dùng khi khóa chính bị từ chối, không dùng để
+   "thêm lượt" vì hai khóa cùng project chung hạn mức).
+2. **Gemini dự phòng** `GEMINI_MODEL_FALLBACK` (mặc định `gemini-3.5-flash-lite`).
+3. **Groq** `GROQ_MODEL` (khóa `GROQ_API_KEY`). Thiếu một trong hai biến thì bỏ qua bước này.
+4. **Nhập tay**: giao diện báo lý do của từng nhà cung cấp đã thử và mở form nhập điều kiện.
+
+Chuyển bước khi gặp 429, lỗi 5xx, quá giờ, lỗi mạng, JSON không đọc được hoặc sai hợp đồng; model không có (404) hay yêu cầu bị từ chối
+thì bỏ model đó, không thử lại cùng cấu hình. Mỗi lần gọi có hạn giờ (Gemini 20 giây, Groq 10 giây), cả chuỗi có hạn chót chung
+`LLM_DEADLINE_MS` (mặc định 30 giây; route khai `maxDuration = 60`). Gemini chậm không được ăn hết phần giờ chừa cho Groq.
+Groq báo 429 kèm `retry-after` từ 3 giây trở xuống thì chờ rồi thử lại đúng một lần.
+
+Kết quả từ nhà cung cấp nào cũng qua cùng bộ kiểm tra hợp đồng (Zod, `src/core/parseSchema.ts`) rồi cùng bước chuẩn hóa
+`normalizeParsed`; giấy ủy quyền và API trả về không đổi. Log server chỉ ghi nhà cung cấp, model, thời gian và loại lỗi
+(`[llm] groq model=... attempt=2 ok 812ms`), không ghi khóa hay câu người dùng.
+
+**Chọn model Groq.** Không có model mặc định. Xem model đang có trên tài khoản bằng
+`curl https://api.groq.com/openai/v1/models -H "Authorization: Bearer $GROQ_API_KEY"`, và hạn mức của tài khoản (gói Free có giới hạn
+lượt/phút, lượt/ngày, token/phút theo từng model) ở console.groq.com/settings/limits. Theo tài liệu Groq (đọc ngày 02/12/2026),
+`openai/gpt-oss-20b`, `openai/gpt-oss-120b`, `qwen/qwen3.8-27b` có **strict structured outputs** (đầu ra luôn khớp JSON Schema), nên ưu tiên
+một trong các model này. Model khác vẫn dùng được ở JSON Object mode: schema nằm trong lời dặn và ví kiểm tra lại chặt chẽ, trả sai thì
+chuyển nhập tay.
+
+Thử bằng tay: điền khóa Groq và tạm để `GEMINI_API_KEY` trống (giả lập Gemini không dùng được), chạy `pnpm dev`, gõ một câu tự do và xem log
+`[llm]` trong terminal. In JSON thô của từng nhà cung cấp: `pnpm tsx --env-file=.env.local eval/debug-raw.ts --provider=groq "câu"`.
+Bộ đánh giá phần A chạy riêng từng nhà cung cấp: `pnpm eval:parse -- --provider=groq` (mặc định chỉ Gemini; không tự chuyển nên số
+liệu không lẫn).
 
 ## Thanh toán qua MoMo sandbox
 

@@ -1,14 +1,17 @@
 // Bộ đánh giá phần A (đặc tả mục 8): AI tách lệnh tiếng Việt thành giấy ủy quyền đúng tới đâu.
-// Mỗi câu chạy đúng đường của app: Gemini (generateJson) -> chuẩn hoá (normalizeParsed), rồi so với đáp án trong eval/cases.
+// Mỗi câu chạy đúng đường của app: AI tách câu (parseWithAi, có kiểm tra hợp đồng) -> chuẩn hoá (normalizeParsed), rồi so với đáp án trong eval/cases.
 //
 // Chạy:  pnpm eval:parse                      (mọi dịch vụ có trong eval/cases, 1 lượt)
 //        pnpm eval:parse -- --runs=3          (chạy 3 lượt, báo trung bình; Gemini mỗi lần có thể trả lời hơi khác)
 //        pnpm eval:parse -- --service=bus     (một hoặc vài dịch vụ: --service=electricity,water)    --split=test (chỉ tập kiểm tra)
 //        Chạy một phần thì báo cáo mang tên các dịch vụ (parse-<ngày>-<dịch vụ>.md) để không ghi đè báo cáo đủ bộ.
-// Cần GEMINI_API_KEY và GEMINI_MODEL trong .env.local. Mỗi câu tốn 1 lượt gọi Gemini.
+//        pnpm eval:parse -- --provider=groq        (chỉ Groq; mặc định chỉ Gemini). Bộ đánh giá không tự chuyển provider
+//        để số của Gemini không lẫn câu Groq trả lời (và ngược lại); báo cáo ghi model nào đã trả lời từng câu.
+// Cần GEMINI_API_KEY và GEMINI_MODEL (hoặc GROQ_API_KEY và GROQ_MODEL với --provider=groq) trong .env.local. Mỗi câu tốn ít nhất 1 lượt gọi.
 import { readdirSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { generateJson, PARSE_SYSTEM_PROMPT, ParseSchema } from "@/core/llm";
+import { LlmUnavailableError, PARSE_SYSTEM_PROMPT, parseWithAi } from "@/core/llm";
+import type { Provider } from "@/core/aiParse";
 import { normalizeParsed, type ParsedRaw } from "@/core/normalize";
 
 /** "Hôm nay" cố định để đáp án ngày không đổi: thứ Tư 25/11/2026, 13:00 giờ Việt Nam. */
@@ -28,6 +31,7 @@ export type CaseResult = {
   askExpected: string[];                 // trường phải hỏi lại
   askedOk: boolean | null;               // null = câu không cần hỏi lại
   extraAsks: string[];                   // hỏi lại thừa ở câu đủ thông tin
+  answeredBy?: string;                   // "<provider>/<model>" đã trả lời câu này
   error?: string;
 };
 
@@ -64,14 +68,17 @@ export function grade(c: Case, conditions: Record<string, unknown>, missing: str
 
 const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
 
-/** Gọi Gemini; gặp giới hạn lượt gọi mỗi phút (429) thì chờ rồi thử lại, để câu không bị bỏ khỏi số liệu. */
-async function parseWithRetry(text: string, tries = 4): Promise<ParsedRaw> {
+let provider: Provider = "gemini";
+
+/** Gọi đúng một provider; gặp giới hạn lượt gọi mỗi phút (429) thì chờ rồi thử lại, để câu không bị bỏ khỏi số liệu. */
+async function parseWithRetry(text: string, tries = 4): Promise<{ raw: ParsedRaw; by: string }> {
   for (let i = 1; ; i++) {
     try {
-      return await generateJson<ParsedRaw>(PARSE_SYSTEM_PROMPT, text, ParseSchema);
+      const r = await parseWithAi(PARSE_SYSTEM_PROMPT, text, { only: [provider] });
+      return { raw: r.raw, by: `${r.provider}/${r.model}` };
     } catch (e) {
-      // Hết lượt mỗi phút (429), lỗi mạng hoặc máy chủ Gemini quá tải: chờ rồi thử lại để câu không bị bỏ khỏi số liệu.
-      const transient = e instanceof Error && /429|hết lượt|kết nối|fetch failed|quá chậm|5\d\d|quá tải/.test(e.message);
+      // Hết lượt mỗi phút (429), lỗi mạng, quá chậm hoặc máy chủ quá tải: chờ rồi thử lại để câu không bị bỏ khỏi số liệu.
+      const transient = e instanceof LlmUnavailableError && e.attempts.some((a) => ["quota", "network", "timeout", "server", "deadline"].includes(a.kind ?? ""));
       if (!transient || i >= tries) throw e;
       console.log(`  (${e instanceof Error ? e.message.slice(0, 60) : "lỗi"}; chờ 30 giây rồi thử lại lần ${i + 1})`);
       await sleep(30_000);
@@ -82,9 +89,9 @@ async function parseWithRetry(text: string, tries = 4): Promise<ParsedRaw> {
 export async function runCase(c: Case): Promise<CaseResult> {
   const base = { id: c.id, split: c.split, kind: c.kind, text: c.text };
   try {
-    const raw = await parseWithRetry(c.text);
+    const { raw, by } = await parseWithRetry(c.text);
     const draft = normalizeParsed(raw, { now: EVAL_NOW, text: c.text });
-    return { ...base, ...grade(c, draft.conditions, draft.missing) };
+    return { ...base, ...grade(c, draft.conditions, draft.missing), answeredBy: by };
   } catch (e) {
     return { ...base, fields: [], askExpected: c.expectMissing ?? [], askedOk: null, extraAsks: [], error: e instanceof Error ? e.message : String(e) };
   }
@@ -114,12 +121,20 @@ export function summarize(service: string, split: string, results: CaseResult[])
 
 const pct = (a: number, b: number) => (b === 0 ? "–" : `${((100 * a) / b).toFixed(1)}%`);
 
-function report(all: { service: string; runs: CaseResult[][] }[], model: string, runs: number): string {
+/** Đếm câu theo model đã trả lời (Gemini có model dự phòng nên một lượt chạy có thể có hai model). */
+export function answeredByCounts(results: CaseResult[]): string {
+  const n = new Map<string, number>();
+  for (const r of results) if (r.answeredBy) n.set(r.answeredBy, (n.get(r.answeredBy) ?? 0) + 1);
+  return n.size ? [...n].map(([k, v]) => `\`${k}\` ${v} câu`).join(", ") : "(không câu nào có kết quả)";
+}
+
+function report(all: { service: string; runs: CaseResult[][] }[], runs: number): string {
   const lines: string[] = [];
   const stamp = new Date().toISOString().slice(0, 16).replace("T", " ");
   lines.push(`# Đánh giá AI tách lệnh (phần A)`, "",
-    `- Chạy lúc: ${stamp} UTC · model: \`${model}\` · số lượt: ${runs} · "hôm nay" cố định: 25/11/2026 13:00 (giờ VN)`,
-    `- Mỗi câu đi đúng đường của app: Gemini tách câu → chuẩn hoá → so với đáp án trong \`eval/cases\`.`,
+    `- Chạy lúc: ${stamp} UTC · provider: ${provider} · số lượt: ${runs} · "hôm nay" cố định: 25/11/2026 13:00 (giờ VN)`,
+    `- Model đã trả lời: ${answeredByCounts(all.flatMap((a) => a.runs.flat()))}`,
+    `- Mỗi câu đi đúng đường của app: AI tách câu → kiểm tra hợp đồng → chuẩn hoá → so với đáp án trong \`eval/cases\`.`,
     `- **Chỉ công bố số của tập \`test\`** (câu diễn đạt mới). Tập \`dev\` là câu đã dùng khi sửa lời dặn, chỉ để tham khảo.`, "",
     "| Dịch vụ | Tập | Số câu | Trích đúng trường | Hỏi lại đúng (câu thiếu/mơ hồ) | Câu đủ mà hỏi thừa | Lỗi gọi AI |",
     "|---|---|---:|---:|---:|---:|---:|");
@@ -157,6 +172,9 @@ async function main() {
   const onlyServices = arg("service")?.split(",");
   const onlySplit = arg("split");
   const delayMs = Number(arg("delay") ?? 5000); // gói miễn phí: 15 lượt/phút/model -> giãn 5 giây mỗi câu
+  const p = arg("provider") ?? "gemini";
+  if (p !== "gemini" && p !== "groq") throw new Error(`--provider chỉ nhận gemini hoặc groq (nhận "${p}")`);
+  provider = p;
   const dir = join(process.cwd(), "eval", "cases");
   const files = readdirSync(dir).filter((f) => f.endsWith(".json"));
   const all: { service: string; runs: CaseResult[][] }[] = [];
@@ -180,10 +198,10 @@ async function main() {
     all.push({ service: data.service, runs: perRun });
   }
 
-  const md = report(all, process.env.GEMINI_MODEL ?? "?", runs);
+  const md = report(all, runs);
   const out = join(process.cwd(), "eval", "results");
   mkdirSync(out, { recursive: true });
-  const file = join(out, `parse-${new Date().toISOString().slice(0, 10)}${onlyServices ? `-${onlyServices.join("-")}` : ""}.md`);
+  const file = join(out, `parse-${new Date().toISOString().slice(0, 10)}${provider === "groq" ? "-groq" : ""}${onlyServices ? `-${onlyServices.join("-")}` : ""}.md`);
   writeFileSync(file, md, "utf-8");
   console.log("\n" + md.split("\n## ")[0]);
   console.log(`Đã ghi báo cáo: ${file}`);
