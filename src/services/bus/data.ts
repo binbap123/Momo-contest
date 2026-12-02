@@ -3,16 +3,20 @@
 // Tên nhà xe, giá và sơ đồ đều tự đặt, không trùng dữ liệu thật.
 import type { VerifiedPayee } from "@/core/verify";
 import { deaccent, foldName as foldText } from "@/core/text";
+import { scopedList } from "@/core/dataset-context";
 
 // ---------------------------------------------------------------- Thành phố
 
 export type City = { id: string; name: string; aliases: string[] };
 
-/** Bí danh viết thường, bỏ dấu cách và dấu câu (xem foldCity). */
-export const cities: City[] = [
+/** Bí danh viết thường, bỏ dấu cách và dấu câu (xem foldCity). Bộ mặc định; phiên có thể dùng bộ dữ liệu khác. */
+export const DEFAULT_CITIES: City[] = [
   { id: "hcm", name: "TP.HCM", aliases: ["tphcm", "hcm", "hồchíminh", "tphồchíminh", "thànhphốhồchíminh", "sàigòn", "saigon", "sg"] },
   { id: "dalat", name: "Đà Lạt", aliases: ["đàlạt", "dalat"] },
 ];
+
+/** Thành phố của bộ dữ liệu hiện hành (xem core/dataset-context). */
+export const cities: City[] = scopedList((d) => d.bus.cities, DEFAULT_CITIES);
 
 // So tên không phân biệt dấu: "Sai Gon", "da lat" vẫn ra đúng thành phố.
 const foldCity = (s: string) => foldText(s);
@@ -171,7 +175,7 @@ export type Trip = {
  * - bxl_2015: đúng khung giờ nhưng 2 × 480.000đ vượt ngân sách.
  * - bxl_2230: đạt nhưng sau 21 giờ, phải hỏi (XE-02 khi chuyến 19:30 hết cặp giường tầng dưới).
  */
-export const trips: Trip[] = [
+export const DEFAULT_TRIPS: Trip[] = [
   { id: "gcn_0800", operatorId: "op_gio_cao_nguyen", origin: "hcm", destination: "dalat", departAt: "08:00", durationMin: 420,
     layoutId: "sleeper_2_1", priceVnd: { lower: 380_000, upper: 350_000 }, sold: [] },
   { id: "gcn_1930", operatorId: "op_gio_cao_nguyen", origin: "hcm", destination: "dalat", departAt: "19:30", durationMin: 450,
@@ -181,6 +185,9 @@ export const trips: Trip[] = [
   { id: "bxl_2230", operatorId: "op_bien_xanh", origin: "hcm", destination: "dalat", departAt: "22:30", durationMin: 420,
     layoutId: "sleeper_1_2", priceVnd: { lower: 400_000, upper: 380_000 }, sold: [] },
 ];
+
+/** Chuyến của bộ dữ liệu hiện hành. */
+export const trips: Trip[] = scopedList((d) => d.bus.trips, DEFAULT_TRIPS);
 
 export const tripById = (id: string) => trips.find((t) => t.id === id);
 

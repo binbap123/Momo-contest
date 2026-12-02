@@ -3,6 +3,7 @@
 // Tên phim, rạp, giá và sơ đồ phòng đều tự đặt, không trùng dữ liệu thật.
 import type { VerifiedPayee } from "@/core/verify";
 import { deaccent, foldName, mentions } from "@/core/text";
+import { scopedList } from "@/core/dataset-context";
 
 // So tên không phân biệt dấu: "mua he", "anh sao" vẫn ra đúng phim, rạp.
 const fold = (s: string) => foldName(s);
@@ -11,11 +12,14 @@ const fold = (s: string) => foldName(s);
 
 export type Movie = { id: string; name: string; aliases: string[]; durationMin: number };
 
-/** Bí danh viết thường, bỏ dấu cách và dấu câu (xem fold). */
-export const movies: Movie[] = [
+/** Bí danh viết thường, bỏ dấu cách và dấu câu (xem fold). Bộ mặc định. */
+export const DEFAULT_MOVIES: Movie[] = [
   { id: "mua_he", name: "Mưa Hè", aliases: ["muahe", "phimmưahè"], durationMin: 112 },
   { id: "duong_ve_bien", name: "Đường Về Biển", aliases: ["duongvebien", "đườngvề"], durationMin: 98 },
 ];
+
+/** Phim của bộ dữ liệu hiện hành. */
+export const movies: Movie[] = scopedList((d) => d.movie.movies, DEFAULT_MOVIES);
 
 /** "Mưa Hè", "mua he", "mua_he" -> phim; không nhận ra thì undefined. */
 export function resolveMovie(text: string | null | undefined): Movie | undefined {
@@ -68,11 +72,14 @@ export const approvedFees: { code: string; services: VerifiedPayee["services"] }
 export type Combo = { id: string; cinemaId: string; name: string; priceVnd: number };
 
 /** Combo bán kèm. Có một combo 0đ để thử "không combo thì chặn cả combo 0đ" (đặc tả 4.2). */
-export const combos: Combo[] = [
+export const DEFAULT_COMBOS: Combo[] = [
   { id: "as_bap_nuoc", cinemaId: "anh_sao", name: "Combo bắp nước (1 bắp, 2 nước)", priceVnd: 75_000 },
   { id: "as_tang_kem", cinemaId: "anh_sao", name: "Combo tặng kèm (nước nhỏ)", priceVnd: 0 },
   { id: "tn_bap_nuoc", cinemaId: "trang_ngan", name: "Combo bắp nước (1 bắp, 1 nước)", priceVnd: 65_000 },
 ];
+
+/** Combo của bộ dữ liệu hiện hành. */
+export const combos: Combo[] = scopedList((d) => d.movie.combos, DEFAULT_COMBOS);
 
 export const comboById = (id: string) => combos.find((c) => c.id === id);
 
@@ -182,7 +189,7 @@ export type Show = {
  * - tn_mh_2000_sub: rạp Trăng Ngàn, ngoài phạm vi rạp đã chọn.
  * - as_dvb_1930_sub: phim khác.
  */
-export const shows: Show[] = [
+export const DEFAULT_SHOWS: Show[] = [
   { id: "as_mh_1400_sub", movieId: "mua_he", cinemaId: "anh_sao", roomId: "P1", startAt: "14:00", language: "subtitled", format: "2D", priceVnd: 90_000, sold: [] },
   { id: "as_mh_1900_sub", movieId: "mua_he", cinemaId: "anh_sao", roomId: "P1", startAt: "19:00", language: "subtitled", format: "2D", priceVnd: 110_000, sold: ["E1", "E2", "E3", "E4", "E5"] },
   { id: "as_mh_1915_dub", movieId: "mua_he", cinemaId: "anh_sao", roomId: "P2", startAt: "19:15", language: "dubbed", format: "2D", priceVnd: 110_000, sold: [] },
@@ -190,6 +197,9 @@ export const shows: Show[] = [
   { id: "tn_mh_2000_sub", movieId: "mua_he", cinemaId: "trang_ngan", roomId: "P2", startAt: "20:00", language: "subtitled", format: "2D", priceVnd: 100_000, sold: [] },
   { id: "as_dvb_1930_sub", movieId: "duong_ve_bien", cinemaId: "anh_sao", roomId: "P2", startAt: "19:30", language: "subtitled", format: "2D", priceVnd: 100_000, sold: [] },
 ];
+
+/** Suất chiếu của bộ dữ liệu hiện hành. */
+export const shows: Show[] = scopedList((d) => d.movie.shows, DEFAULT_SHOWS);
 
 export const showById = (id: string) => shows.find((s) => s.id === id);
 export const movieById = (id: string) => movies.find((m) => m.id === id);

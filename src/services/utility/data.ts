@@ -1,6 +1,7 @@
 // Dữ liệu hư cấu cho tiền điện và tiền nước: danh bạ địa điểm, mã khách, đơn vị thu, công nợ mẫu.
 // Tên đơn vị, địa chỉ, mã khách và mã hóa đơn đều tự đặt, không trùng dữ liệu thật.
 import type { VerifiedPayee } from "@/core/verify";
+import { currentDataset, scopedList } from "@/core/dataset-context";
 
 export type UtilityService = "electricity" | "water";
 
@@ -22,8 +23,8 @@ export type Place = {
   accounts: Record<UtilityService, Account>;
 };
 
-/** Danh bạ địa điểm của phiên thử nghiệm. Mã khách chỉ lấy từ đây, không để mô hình suy ra từ địa chỉ. */
-export const places: Place[] = [
+/** Danh bạ địa điểm mặc định. Mã khách chỉ lấy từ danh bạ, không để mô hình suy ra từ địa chỉ. */
+export const DEFAULT_PLACES: Place[] = [
   {
     id: "place_nha_me", name: "Nhà mẹ", aliases: ["nhà mẹ", "nhà của mẹ", "nhà má", "mẹ", "má"],
     address: "12 đường Hoa Sứ, phường Bến Gỗ (hư cấu)",
@@ -42,6 +43,9 @@ export const places: Place[] = [
   },
 ];
 
+/** Danh bạ địa điểm của bộ dữ liệu hiện hành. */
+export const places: Place[] = scopedList((d) => d.utility.places, DEFAULT_PLACES);
+
 export type SeedBill = {
   providerId: string;
   customerCode: string;
@@ -58,8 +62,7 @@ export type SeedBill = {
  * - một hóa đơn đã trả (điện nhà mẹ kỳ 09/2026);
  * - hai hóa đơn cùng kỳ của một mã khách (nước căn hộ kỳ 08/2026) để thử ca phải chọn hóa đơn cụ thể.
  */
-export function initialBills(): SeedBill[] {
-  return [
+export const DEFAULT_BILLS: SeedBill[] = [
     // Điện, nhà mẹ
     { providerId: "dl_phuong_nam", customerCode: "PN01004417", billCode: "HDD-2610-004417", period: "2026-10", amountVnd: 420_000, status: "unpaid" },
     { providerId: "dl_phuong_nam", customerCode: "PN01004417", billCode: "HDD-2609-004417", period: "2026-09", amountVnd: 385_000, status: "paid" },
@@ -74,7 +77,11 @@ export function initialBills(): SeedBill[] {
     { providerId: "cn_suoi_mat", customerCode: "SM0581274", billCode: "HDN-2609-581274", period: "2026-09", amountVnd: 118_000, status: "unpaid" },
     { providerId: "cn_suoi_mat", customerCode: "SM0581274", billCode: "HDN-2608-581274", period: "2026-08", amountVnd: 95_000, status: "unpaid" },
     { providerId: "cn_suoi_mat", customerCode: "SM0581274", billCode: "HDN-2608-581274-DC", period: "2026-08", amountVnd: 12_000, status: "unpaid" }, // hóa đơn điều chỉnh
-  ];
+];
+
+/** Công nợ nạp vào bảng bills khi tạo/đặt lại phiên: lấy từ bộ dữ liệu hiện hành (bản sao). */
+export function initialBills(): SeedBill[] {
+  return (currentDataset()?.utility.bills ?? DEFAULT_BILLS).map((b) => ({ ...b }));
 }
 
 /** Danh bạ người nhận đã xác minh (hư cấu), suy ra từ danh sách đơn vị thu. */

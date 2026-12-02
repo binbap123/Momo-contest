@@ -2,6 +2,7 @@
 // Danh mục cố định để trong file, không lưu database (hướng dẫn Bước 2).
 import type { VerifiedPayee } from "@/core/verify";
 import { CARRIERS, detectCarrier, findMsisdnIn, formatMsisdn, normalizeMsisdn } from "./carriers";
+import { scopedList } from "@/core/dataset-context";
 
 export type Network = "4g" | "5g";
 export type Allocation = "daily" | "total";
@@ -71,7 +72,7 @@ const SMS_RENEW = "Đăng ký qua tin nhắn: tự động gia hạn khi hết c
  * Gói mua qua ví không tự gia hạn; bản "đăng ký qua tin nhắn" của gói MFB30 tự gia hạn (dùng cho ca DATA-02).
  * Thuê bao, số điện thoại và việc kích hoạt gói vẫn là mô phỏng.
  */
-export const packages: DataPackage[] = [
+export const DEFAULT_PACKAGES: DataPackage[] = [
   // ---- MobiFone
   mbf({ code: "2H1", name: "Gói 2 giờ 500MB", priceVnd: 2_500, days: 0, hours: 2, gb: 0.5, hot: true }),
   mbf({ code: "1D7", name: "Gói ngày 2GB", priceVnd: 8_800, days: 1, gb: 2 }),
@@ -140,14 +141,17 @@ export const packages: DataPackage[] = [
   vnp({ code: "VD150", name: "Gói tháng 2GB/ngày kèm gọi", priceVnd: 150_000, days: 30, allocation: "daily", gb: 2, perk: "Gọi nội mạng 10 phút/cuộc" }),
 ];
 
-/** Danh bạ thuê bao của phiên thử nghiệm. "Mẹ" có hai số (ca DATA-05). Số mô phỏng, đuôi 000xxx. */
-export const contacts: Contact[] = [
+/** Gói data của bộ dữ liệu hiện hành. */
+export const packages: DataPackage[] = scopedList((d) => d.mobile.packages, DEFAULT_PACKAGES);
+
+/** Danh bạ thuê bao mặc định. "Mẹ" có hai số (ca DATA-05). Số mô phỏng, đuôi 000xxx. */
+export const DEFAULT_CONTACTS: Contact[] = [
   { id: "contact_me", name: "Mẹ", aliases: ["mẹ", "má", "mẹ tôi", "số của mẹ"] },
   { id: "contact_bo", name: "Bố", aliases: ["bố", "ba", "bố tôi"] },
   { id: "contact_toi", name: "Tôi", aliases: ["tôi", "mình", "số của tôi", "số tôi"] },
 ];
 
-export const subscribers: Subscriber[] = [
+export const DEFAULT_SUBSCRIBERS: Subscriber[] = [
   // Mẹ: hai số đều chỉ 4G (ca DATA-06: gói 5G Viettel đưa vào đơn của số Viettel của mẹ)
   { id: "sub_me_mbf", contactId: "contact_me", carrierId: "mobifone", msisdn: "0900000101", type: "prepaid", supports5g: false },
   { id: "sub_me_vtl", contactId: "contact_me", carrierId: "viettel", msisdn: "0960000102", type: "prepaid", supports5g: false },
@@ -155,6 +159,10 @@ export const subscribers: Subscriber[] = [
   { id: "sub_bo_mbf", contactId: "contact_bo", carrierId: "mobifone", msisdn: "0900000201", type: "postpaid", supports5g: true },
   { id: "sub_toi_vtl", contactId: "contact_toi", carrierId: "viettel", msisdn: "0970000301", type: "postpaid", supports5g: true },
 ];
+
+/** Danh bạ và thuê bao của bộ dữ liệu hiện hành. */
+export const contacts: Contact[] = scopedList((d) => d.mobile.contacts, DEFAULT_CONTACTS);
+export const subscribers: Subscriber[] = scopedList((d) => d.mobile.subscribers, DEFAULT_SUBSCRIBERS);
 
 /**
  * Số nhập tay (không có trong danh bạ): mã "tel:<số>". Nhà mạng nhận diện từ đầu số; không biết loại thuê bao
