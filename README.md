@@ -171,12 +171,19 @@ Người dùng có thể để ví chọn thay một số mục: "phim nào cũn
   - vé xe và vé phim: `budget` là tổng đơn, `unitPrice` là giá mỗi vé, có ít nhất một;
   - nói giá mà không rõ áp cho mỗi vé hay tổng thì lưu tạm `pendingPrice` và hỏi, chưa xác nhận được;
   - gói data: giá gói;
-  - điện, nước: hạn mức tổng tùy chọn, số tiền hóa đơn không bao giờ bị đổi.
+  - điện, nước: hạn mức tổng tùy chọn, số tiền hóa đơn không bao giờ bị đổi; tổng hóa đơn không đạt hạn mức thì bước tìm dừng
+    và nêu lý do, không cho tạo đơn.
 - **Hiểu câu**: đọc trên câu gốc và thắng đầu ra AI.
   - "đúng" → =; "không dưới / ít nhất" → ≥; "trên A nhưng dưới B", "từ A đến B" → khoảng.
   - "tầm / khoảng X" → hỏi cách so.
   - Số trơn → ≤ và tô vàng.
   - Vế từ chối ("đừng lấy vé dưới 400k", "trên 600k thì đừng trả") được hiểu ngược chiều và tô vàng.
+  - Ký hiệu `<`, `<=`, `≤`, `>`, `>=`, `≥`, `=`, viết cách hay sát số ("tổng=150k", "giá <=70000"); "≠" thì hỏi lại.
+  - Số viết liền không đơn vị là đồng khi có căn cứ: từ so sánh, từ chỉ tiền ("tổng", "giá gói", "số tiền hóa đơn") hoặc "/vé".
+    Số vé, giờ, ngày, GB, số điện thoại, mã khách hàng không bị đọc thành giá.
+  - Ví và AI đọc khác nhau mà câu không rõ (vd "tổng đúng 500", số AI đọc có trong câu nhưng không có căn cứ là tiền): ví giữ cách
+    so đã hiểu, để trống số tiền, hỏi kèm nút gợi ý; giấy ủy quyền chưa xác nhận được tới khi người dùng chốt. Điện/nước: câu có nói
+    tiền thì không coi là "không đặt hạn mức".
   - AI trả `price_conditions` theo schema chặt.
 - **Tương thích**: giấy ủy quyền cũ chỉ có `lte` / `lt` đọc và chạy y như trước. Không cần migration.
 - Bộ đánh giá với model thật: `pnpm eval:price` (xem `eval/README.md`, **chưa chạy**).

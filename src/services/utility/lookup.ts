@@ -8,7 +8,7 @@ import type { ElecCond, WaterCond } from "@/core/mandate";
 import type { NewOrder, SearchOption, SearchResult } from "@/core/service-api";
 import { formatVnd } from "@/core/normalize";
 import { budgetFit, type Fit } from "@/core/fits";
-import { priceOk } from "@/core/price";
+import { priceLabel, priceOk } from "@/core/price";
 import {
   type Place, type UtilityService, SERVICE_LABEL, dueDateOf, formatPeriod, maskCode, placeById, providerById,
 } from "./data";
@@ -183,6 +183,13 @@ export async function lookupBills(tx: Tx, mandate: MandateRow): Promise<SearchRe
       message: paid.length === rows.length
         ? `Hóa đơn ${which} của ${label} đã được thanh toán. Không cần trả thêm.`
         : `Hóa đơn ${which} của ${label} đã được thanh toán. Hãy bỏ chọn hóa đơn đó trên giấy ủy quyền rồi xác nhận lại.` };
+  }
+  if (!withinCap && b) {
+    // Không đạt điều kiện tổng tiền: dừng như hóa đơn đã trả (hiện hóa đơn để người dùng thấy số thật, không cho tạo đơn).
+    // Ví không đổi số tiền hóa đơn hay trả một phần cho khớp; người dùng sửa điều kiện trên thẻ rồi xác nhận lại.
+    return { status: "stop", options: [option],
+      message: `Tổng hóa đơn ${formatVnd(total)} không đạt điều kiện tổng tiền ${priceLabel(b)}. Ví không đổi số tiền hóa đơn; `
+        + "hãy sửa điều kiện trên giấy ủy quyền rồi xác nhận lại nếu muốn trả." };
   }
   return { status: "found", options: [option],
     message: rows.length === 1

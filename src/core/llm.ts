@@ -20,6 +20,10 @@ Quy tắc:
   scope: "mỗi vé", "giá vé", "/vé" = unit; "tổng", "cả hai vé", giá gói data, tổng hóa đơn = total; không nói rõ = unknown.
   "tầng trên", "tầng dưới", "hàng trên" là vị trí ghế, không phải điều kiện giá. "200k" là tiền; "k gia hạn" không phải tiền.
   "tối thiểu 5GB" là dung lượng, không phải giá.
+  Ký hiệu, viết cách hay sát số: "<" = lt, "<=" và "≤" = lte, ">" = gt, ">=" và "≥" = gte, "=" = eq ("tổng=150k", "tổng = 150.000đ",
+  "tổng đúng 150000" là cùng một điều kiện eq 150000). "tổng >=100000 và <150000" = range, min gồm biên, max không gồm biên.
+  Số viết liền không đơn vị là đồng khi đi cùng từ so sánh hoặc từ chỉ tiền ("tổng đúng 500000" = 500000đ, "giá <=70000" = 70000đ);
+  amount_vnd là số nguyên đồng, giữ đúng từng đồng (125501 là 125501). Số điện thoại, mã khách hàng, số vé, giờ, ngày, GB không phải giá.
 - Ngày và giờ tách riêng: thứ trong tuần hoặc ngày ("thứ Bảy", "mai", "25/12") vào date_text; buổi hoặc giờ ("tối", "sau 19h") vào time_text.
   Câu "tối thứ Bảy" thì date_text = "tối thứ Bảy", time_text = "tối". Đã có thứ hoặc ngày thì không ghi "date" vào missing.
 - Vé xe: tên nhà xe người dùng chọn chép vào operator_text. Vé phim: "2D"/"3D" chép vào format_text.

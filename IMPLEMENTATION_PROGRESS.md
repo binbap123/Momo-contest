@@ -1,3 +1,70 @@
+# Tiến độ: số tiền viết liền và ký hiệu so sánh (nhánh `khoi/price-digits`, tách từ `khoi/price-conditions`)
+
+## Lỗi gốc và nguyên nhân
+
+- **Ca thử:** hóa đơn điện 420.000đ, AI giả lập đọc đúng điều kiện "tổng = 500.000đ".
+- **Trước khi sửa:** cả hai câu đều **PAID** đơn 420.000đ và ghi nợ 1 giao dịch.
+  - "Đóng điện nhà mẹ, tổng đúng 500000": điều kiện lưu là `null`. Bộ đọc câu chỉ nhận tiền có đơn vị hoặc dấu chấm ngăn nghìn.
+    Câu "không có số tiền" nên điều kiện của AI bị coi là "AI tự thêm" và bị xóa; với điện/nước không có câu hỏi nào.
+  - "Đóng điện nhà mẹ, tổng = 500k": điều kiện lưu là `≤ 500.000đ`. Ký hiệu "=" không có trong bộ từ so sánh, nên số bị coi là
+    số trơn và mặc định ≤.
+- **Sau khi sửa:** cả hai đều lưu `= 500.000đ`.
+  - Bước tìm dừng và nêu "420.000đ không đạt điều kiện tổng tiền = 500.000đ".
+  - Đơn tạo thẳng qua route, đơn nhà cung cấp gửi thẳng, và MoMo đều bị CHẶN (C2). Không ghi nợ, không gọi MoMo.
+
+## Đã làm
+
+- **`intent.ts`:**
+  - Ký hiệu `<`, `<=`, `≤`, `>`, `>=`, `≥`, `=`, viết cách hay sát số; "<=" và ">=" là một toán tử.
+  - "≠" / "!=" thì hỏi lại. Trước đây bỏ dấu biến "≠" thành "=", và "!" bị coi là dấu ngắt câu.
+  - Số viết liền là đồng khi có căn cứ: từ hoặc ký hiệu so sánh, từ chỉ tiền đứng trước, "/vé" đứng sau, hoặc nối khoảng.
+  - Loại số đứng trước đơn vị không phải tiền (GB, vé, giờ, ngày, tuổi…) và số định danh (mã, SĐT, thuê bao, mã KH, số 0 đầu).
+  - Sửa lỗi cũ: "2026 đóng tiền" bị đọc thành 2.026 đồng.
+- **Chưa đọc chắc:** ví giữ phần đã hiểu (cách so), để trống số tiền, hỏi kèm nút gợi ý. Zod chặn xác nhận tới khi người dùng chốt
+  trên thẻ hoặc bấm "Phân tích lại". Các trường hợp:
+  - "tổng đúng 500" (thiếu đơn vị);
+  - AI có giá và số đó có trong câu nhưng không có căn cứ;
+  - tiền bằng chữ mà cách so AI đọc lệch với câu;
+  - điện/nước có tiền bằng chữ.
+  - Câu không có tiền thì vẫn là "không đặt điều kiện".
+- **Thẻ:** nút gợi ý hiện cả khi ô có cách so nhưng thiếu số tiền. Ô hạn mức điện/nước có viền đỏ, nhãn "Cần xác nhận", câu hỏi
+  và nút gợi ý.
+- **Tìm điện/nước:** tổng hóa đơn không đạt hạn mức thì dừng (như hóa đơn đã trả), nêu lý do, không cho tạo đơn. Trước đây vẫn
+  "tìm thấy 1 lựa chọn đạt đủ điều kiện" kèm nhãn đỏ. Server vẫn chặn khi trả tiền.
+- **Lời dặn AI:** thêm quy tắc ký hiệu, số viết liền và số định danh.
+- **Bộ đánh giá:** thêm 6 câu ký hiệu và số viết liền vào `eval/price-cases.ts` (37 câu, **chưa chạy** với model thật).
+- **Tài liệu:** README, Hướng dẫn trong app.
+
+## Kiểm tra đã chạy
+
+- `tsc`, `eslint` sạch; `next build` thành công.
+- `vitest`: 773/773 (35 file), database Docker cổng 5434, AI và MoMo giả lập.
+- `tests/price-digits.test.ts` (56): bảng 5 toán tử × 6 mức tiền (1.000 đến 2.345.678, có 125.501) × nhiều cách viết.
+  - Cách viết: chữ, ký hiệu, sát số, không dấu, viết tắt.
+  - Mỗi ca thử n−1, n, n+1; khoảng thử cả hai biên.
+  - "tổng đúng 150000" = "tổng = 150.000đ" = "tổng=150k".
+  - Số vé, giờ, ngày, GB, SĐT, mã khách hàng không thành giá.
+  - AI đúng, bỏ sót, hoặc đọc sai toán tử.
+- `tests/price-digits.db.test.ts` (10), qua route thật tới bước thanh toán:
+  - điện: hai lỗi gốc (ví, MoMo, đơn nhà cung cấp); hóa đơn đúng 500.000đ trả được bằng ví và MoMo tạo được yêu cầu; AI bỏ sót
+    hoặc đọc ≤; "tổng đúng 500" chưa xác nhận được tới khi chọn gợi ý; câu không có điều kiện giá;
+  - nước: "tong =132000" trả được; nhà cung cấp thu thêm sau khi đơn hợp lệ thì CHẶN;
+  - vé xe: mỗi vé ≤ 460k và tổng ≤ 1 triệu; vé 480k + 450k (tổng đạt, một vé vượt) CHẶN C6; nhà cung cấp tăng giá thì CHẶN;
+  - vé phim: mỗi vé = 110.000 (AI đọc ≤) chỉ ra suất 110k, trả được; giá vé thành 110.001đ thì CHẶN;
+  - gói data: giá gói ≤ 70000 cạnh số điện thoại (thuê bao giữ nguyên), trả được; giá gói thành 70.001đ thì CHẶN.
+- `pnpm eval:intent` (không gọi AI): không có câu sai. Bộ câu giá với code một mình: 37/37.
+- 17 kịch bản trình duyệt qua, gồm `digits-ui` mới. Server để trống khóa AI: 0 lượt gọi AI.
+
+## Chưa xác minh
+
+- Chưa chạy `pnpm eval:price` với Gemini/Groq.
+- Số viết liền không có căn cứ ("Đóng điện nhà mẹ 500000") không được nhận là tiền. Nếu AI đọc ra điều kiện có đúng số đó thì ví hỏi
+  lại; nếu AI cũng không đọc ra thì coi như không đặt điều kiện.
+- "giá 500" (dưới 1.000) chỉ được đánh dấu chưa chắc khi có từ chỉ tiền; gợi ý ×1.000 là phỏng đoán để người dùng bấm, không tự áp.
+- Chưa thử MoMo sandbox thật và Supabase.
+
+---
+
 # Tiến độ: bỏ ô trả lời bổ sung, phân tích lại, và điều kiện giá đầy đủ (nhánh `khoi/price-conditions`)
 
 ## Mục tiêu
