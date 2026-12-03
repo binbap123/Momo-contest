@@ -371,7 +371,13 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
               onChange={(codes) => withAuto("period", false, { billCodes: codes.length ? codes : undefined })} />
           </Field>,
         ],
-        optional: [<OptionalCap key="cap" id={fid("budget")} budget={budget} onChange={(b) => set("budget", b)} />],
+        optional: [<OptionalCap key="cap" id={fid("budget")} budget={budget} onChange={(b) => set("budget", b)}
+          // Đã đặt điều kiện nhưng ví chưa đọc chắc: tô đỏ, nêu đoạn câu gốc và cách hiểu đề xuất, gợi ý một chạm; xác nhận bị chặn tới khi
+          // ô hợp lệ. Câu gốc có điều kiện thì không bỏ chọn được (máy chủ cũng chặn); muốn bỏ thì sửa câu rồi Phân tích lại.
+          attention={(missing.has("budget") || errorSet.has("budget")) && !PriceCond.safeParse(budget).success}
+          hint={missing.has("budget") ? draft.clarify?.budget?.question : undefined}
+          locked={reviewed("budget")}
+          suggest={budgetSuggest} />],
       };
       case "mobile_data": {
         const subs = draft.choices.subscriberId?.length ? draft.choices.subscriberId
@@ -474,8 +480,15 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
   const questions = [...missing].filter((k) => questionOf(k) && !((billNotice || empty) && k === "billCodes"));
   const corrections = confirmed ? [] : (draft.corrections ?? []).filter((x) => !touched.has(x.field));
   const autoNote = draft.autoNote && !touched.has("billCodes") ? draft.autoNote : null;
-  const budgetSuggest = !budget?.op && !touched.has("budget") ? draft.clarify?.budget?.suggest : undefined;
-  const unitSuggest = !unitPrice?.op && !touched.has("unitPrice") ? draft.clarify?.unitPrice?.suggest : undefined;
+  // Gợi ý (vd "Dùng = 500.000đ") còn hiện khi ô giá chưa hợp lệ: chưa có cách so ("tầm 300k") hoặc chưa có số tiền ("tổng đúng 500").
+  const budgetSuggest = !PriceCond.safeParse(budget).success && !touched.has("budget") ? draft.clarify?.budget?.suggest : undefined;
+  const unitSuggest = !PriceCond.safeParse(unitPrice).success && !touched.has("unitPrice") ? draft.clarify?.unitPrice?.suggest : undefined;
+  /** Trường giá câu gốc có nói mà ví chưa đọc trọn (cùng quy tắc với route xác nhận, core/price-review.ts). */
+  function reviewed(k: "budget" | "unitPrice"): boolean {
+    return !!draft.clarify?.[k] && draft.conditions[k] !== undefined && !PriceCond.safeParse(draft.conditions[k]).success;
+  }
+  /** Ô giá cần xác nhận: nêu đoạn câu gốc và cách hiểu đề xuất ngay tại ô tới khi ô hợp lệ. */
+  const reviewHint = (k: "budget" | "unitPrice") => reviewed(k) && !PriceCond.safeParse(c[k]).success ? draft.clarify?.[k]?.question : undefined;
   const ticketService = service === "bus" || service === "movie";
   /** Xe/phim: tổng tiền và mỗi vé đều tùy chọn nhưng cần ít nhất một; ô có số mà chưa đủ (vd chưa chọn cách so) thì tô đỏ. */
   const priceTone = (key: "budget" | "unitPrice"): Tone => {
@@ -564,7 +577,8 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
               )}
               {!isBill && (
                 <Field fieldKey="budget" wide label={service === "mobile_data" ? "Giá gói" : ticketService ? "Tổng tiền" : "Ngân sách"} tone={priceTone("budget")}
-                  hint={ticketService ? "Tổng đơn sau phí và combo" : undefined}>
+                  attention={!!reviewHint("budget")}
+                  hint={reviewHint("budget") ?? (ticketService ? "Tổng đơn sau phí và combo" : undefined)}>
                   <PriceInput id={fid("budget")} name={service === "mobile_data" ? "giá gói" : "tổng tiền"} value={budget}
                     optional={ticketService} onChange={(v) => set("budget", v)} />
                   {budgetSuggest && (
@@ -575,7 +589,8 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
                 </Field>
               )}
               {ticketService && (
-                <Field fieldKey="unitPrice" wide label="Mỗi vé" tone={priceTone("unitPrice")} hint="Từng vé phải đạt, không tính trung bình">
+                <Field fieldKey="unitPrice" wide label="Mỗi vé" tone={priceTone("unitPrice")} attention={!!reviewHint("unitPrice")}
+                  hint={reviewHint("unitPrice") ?? "Từng vé phải đạt, không tính trung bình"}>
                   <PriceInput id={fid("unitPrice")} name="giá mỗi vé" value={unitPrice} optional onChange={(v) => set("unitPrice", v)} />
                   {unitSuggest && (
                     <div className="mt-2">
@@ -776,25 +791,38 @@ function BillPicker({ sessionId, service, placeId, placeName, picked, onChange, 
 
 /** Hạn mức tổng cho hóa đơn: không bắt buộc, vì số phải trả đã là tổng các hóa đơn được chọn. Chỉ để kiểm tra:
  * ví không đổi hay trả một phần hóa đơn cho khớp điều kiện. */
-function OptionalCap({ id, budget, onChange }: {
+function OptionalCap({ id, budget, onChange, attention = false, hint, suggest, locked = false }: {
   id: string; budget: PriceDraft | undefined; onChange: (b: PriceDraft | undefined) => void;
+  attention?: boolean; hint?: string; suggest?: { label: string; value: unknown };
+  /** Câu gốc có đặt điều kiện: không bỏ chọn được (sửa câu rồi Phân tích lại nếu muốn bỏ). */ locked?: boolean;
 }) {
   const on = budget !== undefined;
   return (
-    <div data-field="budget" className="rounded-ctl-lg p-2 sm:col-span-2">
-      <label className="flex min-h-10 items-center gap-2.5 text-sm font-medium text-ink">
-        <input type="checkbox" className="size-[18px]" checked={on}
-          onChange={(e) => onChange(e.target.checked ? { op: "lte", amountVnd: undefined } : undefined)} />
-        Điều kiện tổng tiền hóa đơn (tùy chọn)
-      </label>
+    <div data-field="budget" className={`rounded-ctl-lg border p-2 sm:col-span-2 ${attention ? "border-danger-stroke bg-danger-bg/70" : "border-transparent"}`}>
+      <div className="flex flex-wrap items-center gap-2.5">
+        <label className="flex min-h-10 items-center gap-2.5 text-sm font-medium text-ink">
+          <input type="checkbox" className="size-[18px]" checked={on} disabled={locked && on}
+            title={locked && on ? "Câu gốc có điều kiện này; muốn bỏ thì sửa câu rồi bấm Phân tích lại" : undefined}
+            onChange={(e) => onChange(e.target.checked ? { op: "lte", amountVnd: undefined } : undefined)} />
+          Điều kiện tổng tiền hóa đơn (tùy chọn)
+        </label>
+        {attention && <Badge tone="red" icon="warning">Cần xác nhận</Badge>}
+      </div>
+      {hint && <p className="mt-1 text-sm text-ink-2">{hint}</p>}
       {on && <div className="mt-1.5"><PriceInput id={id} name="tổng tiền hóa đơn" value={budget} onChange={(v) => onChange(v ?? { op: "lte" })} /></div>}
+      {suggest && (
+        <div className="mt-2">
+          <Button size="sm" variant="secondary" onClick={() => onChange(suggest.value as PriceDraft)}>{suggest.label}</Button>
+        </div>
+      )}
     </div>
   );
 }
 
 /** Ô điều kiện. htmlFor: ô chỉ có một control (nhãn gắn với control); không có thì cả ô là một nhóm có nhãn. */
-function Field({ label, tone, hint, children, wide, htmlFor, fieldKey }: {
+function Field({ label, tone, hint, children, wide, htmlFor, fieldKey, attention = false }: {
   label: string; tone: Tone; hint?: ReactNode; children: ReactNode; wide?: boolean; htmlFor?: string; fieldKey?: string;
+  /** Câu gốc có nói mà ví chưa đọc trọn: nhãn "Cần xác nhận" thay "Thiếu". */ attention?: boolean;
 }) {
   const id = useId();
   const ring = tone === "missing" ? "border-danger-stroke bg-danger-bg/70" : tone === "assumed" ? "border-warning-stroke bg-warning-bg/80" : "border-transparent";
@@ -805,11 +833,11 @@ function Field({ label, tone, hint, children, wide, htmlFor, fieldKey }: {
       className={`min-w-0 rounded-ctl-lg border px-2.5 py-2 ${ring} ${wide ? "sm:col-span-2" : ""}`}>
       <div className="mb-1.5 flex flex-wrap items-center gap-2">
         {htmlFor ? <label htmlFor={htmlFor} className={labelCls}>{label}</label> : <span id={`${id}-l`} className={labelCls}>{label}</span>}
-        {tone === "missing" && <Badge tone="red" icon="warning">Thiếu</Badge>}
+        {attention ? <Badge tone="red" icon="warning">Cần xác nhận</Badge> : tone === "missing" && <Badge tone="red" icon="warning">Thiếu</Badge>}
         {tone === "assumed" && <Badge tone="amber" icon="sparkle">AI tự hiểu</Badge>}
       </div>
       {children}
-      {hint && <p id={`${id}-h`} className="mt-1.5 text-sm text-ink-3">{hint}</p>}
+      {hint && <p id={`${id}-h`} className={`mt-1.5 text-sm ${attention ? "text-ink-2" : "text-ink-3"}`}>{hint}</p>}
     </div>
   );
 }

@@ -1,5 +1,6 @@
 // Gọi API route của ứng dụng. Lỗi mạng hoặc lỗi máy chủ trả về { error } bằng tiếng Việt để giao diện hiện.
-export type ApiError = { error: string; status?: number; fallback?: string; issues?: string[]; code?: string };
+export type ApiError = { error: string; status?: number; fallback?: string; issues?: string[]; code?: string;
+  /** Route xác nhận: trường giá đã nói mà ví chưa đọc trọn còn bỏ trống (lý do nằm trong error). */ review?: boolean };
 
 export async function api<T>(path: string, body: unknown, method: "POST" | "PATCH" | "PUT" = "POST"): Promise<T | ApiError> {
   try {

@@ -1,3 +1,154 @@
+# Tiến độ: bốn lỗi hiểu điều kiện giá (nhánh `khoi/price-bounds`, tách từ `khoi/price-digits` 1291247)
+
+## Chặng 1: tái hiện (hóa đơn điện mẫu 420.000đ, AI giả lập đọc đúng ý người dùng)
+
+Trên 1291247, cả bốn câu đều PAID đơn 420.000đ:
+
+| Câu | Nghĩa đúng | Bản 1291247 lưu | Nguyên nhân |
+|---|---|---|---|
+| tổng đúng 500 000 đồng | = 500.000đ | không có điều kiện | "500 000" (nhóm nghìn bằng dấu cách) không được nhận là tiền; câu "không có số" nên điều kiện của AI bị coi là AI tự thêm và bị xóa |
+| tổng phải bằng: 500000 đồng | = 500.000đ | ≤ 500.000đ | dấu ":" chặn việc nhận từ so sánh "bằng"; số thành số trơn, mặc định ≤ |
+| tổng từ 425000 đến dưới 500000 | [425.000đ, 500.000đ) | < 500.000đ | khoảng chỉ ghép khi đầu trên không có từ so sánh; 425000 bị bỏ như giá tham khảo |
+| tổng không được thấp hơn 500000 | ≥ 500.000đ | < 500.000đ | "không được" đứng trước "thấp hơn" bị bỏ qua |
+
+## Chặng 2: bộ đọc (`core/intent.ts`), sửa theo cơ chế
+
+- Số nhóm nghìn bằng dấu cách (kể cả NBSP) được nối khi có căn cứ là tiền: đơn vị đồng đứng sau, từ so sánh hoặc từ chỉ tiền đứng
+  trước, "mỗi vé" đứng sau, nằm trong khoảng. "2 vé 150 000 mỗi vé" và "mua 2 150 000đ mỗi vé" vẫn là 2 vé, mỗi vé 150.000đ;
+  số điện thoại có dấu cách không bị nối.
+- Dấu hai chấm giữa từ so sánh và số được bỏ qua.
+- Khoảng: mỗi đầu giữ từ so sánh của nó ("từ A đến dưới B", "từ trên A tới B", "từ A trở lên đến dưới B", "từ A tới không quá B").
+- Phủ định trước từ so sánh đảo chiều ("không được / không thể / chẳng được / đừng / cấm" + "thấp hơn / dưới / vượt quá / quá / trên…").
+  "quá" đứng một mình là "trên". "đúng" (bỏ dấu trùng "đừng") không bị đảo.
+- "mỗi vé" xa số tiền hơn 25 ký tự (cụm phủ định dài) từng làm mất phạm vi: nới thành 40 ký tự trong cùng vế câu.
+- Đọc chưa trọn (`PriceRead.partial`): khoảng bỏ lửng "từ X", mức tiền thừa cùng vế, "hoặc / trừ khi / ngoại trừ", phủ định chưa giải
+  thích được ngay trước cụm giá.
+
+## Chặng 3: chỉ tự chốt khi hiểu trọn; xác nhận trên thẻ và chặn ở máy chủ
+
+- Ba trường hợp: không đặt điều kiện / đã hiểu đủ (ví sửa AI theo câu như trước) / đã nói nhưng chưa hiểu đủ.
+- Chưa hiểu đủ (vế chưa trọn, hoặc AI dùng một số trong câu mà ví không nhận ra là tiền): không ghi đè cách hiểu của AI bằng một vế.
+  Đề xuất cách hiểu của AI khi mọi số AI dùng có trong câu và AI giữ nguyên phần ví đọc chắc (cùng cận, cùng chiều, cùng gồm biên);
+  không thì không đề xuất, yêu cầu nhập đủ. Trường để ở dạng chưa đủ (giữ cách so / cận đã biết, bỏ số).
+  Số ví đã thấy và có lý do bỏ (giá tham khảo, mức người dùng rút lại, mã khách hàng) không gây hỏi: vẫn sửa theo câu như trước.
+- AI đọc thêm một trường giá từ số có trong câu mà ví không dùng: hỏi kèm cách hiểu của AI thay vì âm thầm bỏ.
+- Thẻ: ô giá ghi "Cần xác nhận", nêu đoạn câu gốc và câu đề xuất dạng "425.000đ ≤ tổng hóa đơn < 500.000đ" ngay tại ô, nút "Dùng …";
+  sửa được cách so, số tiền, từng cận tại ô. Hạn mức điện/nước câu đã nói thì không bỏ chọn được. Không có ô trả lời bổ sung.
+- Máy chủ (`core/price-review.ts`): bản nháp lưu câu hỏi và đề xuất cùng điều kiện (khóa `priceReview`, mất khi xác nhận). Route
+  xác nhận đòi trường đó có điều kiện hợp lệ (400 kèm lý do, kể cả khi bỏ trống hạn mức điện/nước); route đọc lại trả câu hỏi và đề
+  xuất để thẻ hiện lại sau khi tải trang. Không đổi schema database, không cần migration.
+- Phân tích lại: bản nháp cũ bị thay (409 khi xác nhận bản cũ), như trước.
+- Lời dặn AI thêm các quy tắc trên; bộ câu đánh giá model thật thêm 6 câu (43 câu, chưa chạy với model thật).
+
+## Chặng 4: kiểm tra từ tìm kiếm đến thanh toán
+
+Không đổi bộ so sánh: tìm, tạo đơn, verify, ví thử nghiệm và MoMo đều dùng `priceOk()`; khi bấm trả máy chủ đọc lại đơn và phiên bản.
+`tests/price-bounds.db.test.ts` (16, route thật, database test, AI và MoMo giả lập; ca bị chặn kiểm cả số dư, số giao dịch, số lần gọi MoMo):
+
+- Điện, bốn câu gốc × AI đúng / bỏ sót / đọc trái: lưu đúng điều kiện; bước tìm dừng; đơn tạo thẳng qua route và đơn nhà cung cấp gửi
+  thẳng đều CHẶN (C2) ở ví và MoMo; số dư không đổi, 0 giao dịch, 0 lần gọi MoMo.
+- Chiều ngược lại: [425.000, 500.000) với 424.999 / 425.000 / 499.999 / 500.000 → CHẶN / PAID / PAID / CHẶN; "không được thấp hơn
+  500000" với 499.999 / 500.000 → CHẶN / PAID; "đúng 500 000 đồng" với hóa đơn 500.000đ trả được, MoMo tạo được yêu cầu.
+- Ví chỉ đọc một vế ("tổng từ 425000, nhưng dưới 500000"): không thành < 500.000đ; xác nhận nguyên bản nháp, bỏ trống hạn mức, gọi
+  thẳng API đều 400; tải lại trang trả lại đề xuất; tìm trước khi xác nhận bị từ chối; dùng đề xuất thì lưu đúng khoảng và hóa đơn
+  420.000đ bị CHẶN; người dùng sửa khoảng khác tại ô thì giá đó được lưu và hóa đơn đạt thì PAID; AI bỏ sót hoặc trái thì không đề xuất.
+- Vé xe "mỗi vé từ 400 000 đến dưới 460 000 đồng, tổng không được vượt quá 900000" (AI mất cận dưới và đảo "không được vượt quá"):
+  giữ cả hai; PAID; nhà cung cấp đổi một vé thành đúng 460.000đ (tổng vẫn đạt) → CHẶN C6, không C2; đổi cặp giường mà vẫn đạt → bấm
+  trả theo bản đã xem bị dừng (ORDER_CHANGED, KHỚP, không trừ tiền), duyệt bản mới thì PAID.
+- Vé phim "mỗi vé không được thấp hơn 110 000 đồng" (AI đọc <): chỉ suất ≥ 110k, PAID; hạ còn 109.999đ → CHẶN C6.
+- Nước không dấu "tong tu 100 000 den duoi 150 000 dong": hóa đơn 132.000đ PAID; nhà cung cấp thu thêm thành 162.000đ → CHẶN C2.
+- Gói data "giá gói phải bằng: 30 000 đồng" cạnh số điện thoại (AI đọc ≤): gói 30.000đ PAID; đổi thành 30.001đ → CHẶN C2.
+- Hóa đơn không có điều kiện giá: không hạn mức, không hỏi, PAID 420.000đ.
+
+## Kiểm tra đã chạy
+
+- `tests/price-bounds.test.ts` (46, hàm thuần): bốn nhóm cách viết × nhiều mức tiền × có dấu / không dấu, NBSP, biên từng đồng,
+  đọc chưa trọn và các ca không được hỏi thừa, AI đúng / bỏ sót / trái, mã khách hàng AI lấy nhầm, quy tắc chặn ở máy chủ.
+- Sửa đáp án một test cũ có chủ đích: "tổng quá 900k thì thôi" trước là số trơn, nay đọc đúng là chỉ trả khi ≤ 900.000đ.
+- `tsc`, `eslint` sạch; `next build` thành công.
+- `vitest`: 835/835 (37 file), database Docker cổng 5434 (`vi_test`), AI và MoMo giả lập.
+- `pnpm eval:intent` (không gọi AI): không có câu sai, không hỏi thừa. Bộ câu giá với code một mình: 43/43.
+- Trình duyệt (server để trống khóa AI, 0 lượt gọi AI): `bounds-ui` mới (ô "Cần xác nhận" với khoảng và với giá mỗi vé, nút
+  xác nhận chung bị từ chối, dùng đề xuất rồi bước tìm dừng với 420.000đ, 390px) và 17 kịch bản cũ đều qua.
+
+## Chưa xác minh
+
+- Chưa chạy `pnpm eval:price` / `eval:parse` với Gemini/Groq sau khi đổi lời dặn.
+- Kiểm tra trình duyệt dùng câu mẫu và sửa phản hồi tách câu trong trang (không gọi AI); chặn ở máy chủ và tải lại trang được kiểm qua
+  route thật trong test database, chưa bấm trong trình duyệt với bản nháp do máy chủ lưu.
+- Bộ phát hiện "đọc chưa trọn" dựa trên dấu hiệu trong câu; cách nói lạ không có dấu hiệu nào mà AI và ví cùng đọc thiếu thì vẫn lọt.
+- "mua 2 150 000đ" được hiểu là 2 + 150.000đ (ưu tiên số lượng sau "mua / lấy / đặt"); câu thật sự là 2.150.000đ sẽ bị đọc sai.
+- Chưa thử MoMo sandbox thật và Supabase.
+
+---
+
+# Tiến độ: số tiền viết liền và ký hiệu so sánh (nhánh `khoi/price-digits`, tách từ `khoi/price-conditions`)
+
+## Lỗi gốc và nguyên nhân
+
+- **Ca thử:** hóa đơn điện 420.000đ, AI giả lập đọc đúng điều kiện "tổng = 500.000đ".
+- **Trước khi sửa:** cả hai câu đều **PAID** đơn 420.000đ và ghi nợ 1 giao dịch.
+  - "Đóng điện nhà mẹ, tổng đúng 500000": điều kiện lưu là `null`. Bộ đọc câu chỉ nhận tiền có đơn vị hoặc dấu chấm ngăn nghìn.
+    Câu "không có số tiền" nên điều kiện của AI bị coi là "AI tự thêm" và bị xóa; với điện/nước không có câu hỏi nào.
+  - "Đóng điện nhà mẹ, tổng = 500k": điều kiện lưu là `≤ 500.000đ`. Ký hiệu "=" không có trong bộ từ so sánh, nên số bị coi là
+    số trơn và mặc định ≤.
+- **Sau khi sửa:** cả hai đều lưu `= 500.000đ`.
+  - Bước tìm dừng và nêu "420.000đ không đạt điều kiện tổng tiền = 500.000đ".
+  - Đơn tạo thẳng qua route, đơn nhà cung cấp gửi thẳng, và MoMo đều bị CHẶN (C2). Không ghi nợ, không gọi MoMo.
+
+## Đã làm
+
+- **`intent.ts`:**
+  - Ký hiệu `<`, `<=`, `≤`, `>`, `>=`, `≥`, `=`, viết cách hay sát số; "<=" và ">=" là một toán tử.
+  - "≠" / "!=" thì hỏi lại. Trước đây bỏ dấu biến "≠" thành "=", và "!" bị coi là dấu ngắt câu.
+  - Số viết liền là đồng khi có căn cứ: từ hoặc ký hiệu so sánh, từ chỉ tiền đứng trước, "/vé" đứng sau, hoặc nối khoảng.
+  - Loại số đứng trước đơn vị không phải tiền (GB, vé, giờ, ngày, tuổi…) và số định danh (mã, SĐT, thuê bao, mã KH, số 0 đầu).
+  - Sửa lỗi cũ: "2026 đóng tiền" bị đọc thành 2.026 đồng.
+- **Chưa đọc chắc:** ví giữ phần đã hiểu (cách so), để trống số tiền, hỏi kèm nút gợi ý. Zod chặn xác nhận tới khi người dùng chốt
+  trên thẻ hoặc bấm "Phân tích lại". Các trường hợp:
+  - "tổng đúng 500" (thiếu đơn vị);
+  - AI có giá và số đó có trong câu nhưng không có căn cứ;
+  - tiền bằng chữ mà cách so AI đọc lệch với câu;
+  - điện/nước có tiền bằng chữ.
+  - Câu không có tiền thì vẫn là "không đặt điều kiện".
+- **Thẻ:** nút gợi ý hiện cả khi ô có cách so nhưng thiếu số tiền. Ô hạn mức điện/nước có viền đỏ, nhãn "Cần xác nhận", câu hỏi
+  và nút gợi ý.
+- **Tìm điện/nước:** tổng hóa đơn không đạt hạn mức thì dừng (như hóa đơn đã trả), nêu lý do, không cho tạo đơn. Trước đây vẫn
+  "tìm thấy 1 lựa chọn đạt đủ điều kiện" kèm nhãn đỏ. Server vẫn chặn khi trả tiền.
+- **Lời dặn AI:** thêm quy tắc ký hiệu, số viết liền và số định danh.
+- **Bộ đánh giá:** thêm 6 câu ký hiệu và số viết liền vào `eval/price-cases.ts` (37 câu, **chưa chạy** với model thật).
+- **Tài liệu:** README, Hướng dẫn trong app.
+
+## Kiểm tra đã chạy
+
+- `tsc`, `eslint` sạch; `next build` thành công.
+- `vitest`: 773/773 (35 file), database Docker cổng 5434, AI và MoMo giả lập.
+- `tests/price-digits.test.ts` (56): bảng 5 toán tử × 6 mức tiền (1.000 đến 2.345.678, có 125.501) × nhiều cách viết.
+  - Cách viết: chữ, ký hiệu, sát số, không dấu, viết tắt.
+  - Mỗi ca thử n−1, n, n+1; khoảng thử cả hai biên.
+  - "tổng đúng 150000" = "tổng = 150.000đ" = "tổng=150k".
+  - Số vé, giờ, ngày, GB, SĐT, mã khách hàng không thành giá.
+  - AI đúng, bỏ sót, hoặc đọc sai toán tử.
+- `tests/price-digits.db.test.ts` (10), qua route thật tới bước thanh toán:
+  - điện: hai lỗi gốc (ví, MoMo, đơn nhà cung cấp); hóa đơn đúng 500.000đ trả được bằng ví và MoMo tạo được yêu cầu; AI bỏ sót
+    hoặc đọc ≤; "tổng đúng 500" chưa xác nhận được tới khi chọn gợi ý; câu không có điều kiện giá;
+  - nước: "tong =132000" trả được; nhà cung cấp thu thêm sau khi đơn hợp lệ thì CHẶN;
+  - vé xe: mỗi vé ≤ 460k và tổng ≤ 1 triệu; vé 480k + 450k (tổng đạt, một vé vượt) CHẶN C6; nhà cung cấp tăng giá thì CHẶN;
+  - vé phim: mỗi vé = 110.000 (AI đọc ≤) chỉ ra suất 110k, trả được; giá vé thành 110.001đ thì CHẶN;
+  - gói data: giá gói ≤ 70000 cạnh số điện thoại (thuê bao giữ nguyên), trả được; giá gói thành 70.001đ thì CHẶN.
+- `pnpm eval:intent` (không gọi AI): không có câu sai. Bộ câu giá với code một mình: 37/37.
+- 17 kịch bản trình duyệt qua, gồm `digits-ui` mới. Server để trống khóa AI: 0 lượt gọi AI.
+
+## Chưa xác minh
+
+- Chưa chạy `pnpm eval:price` với Gemini/Groq.
+- Số viết liền không có căn cứ ("Đóng điện nhà mẹ 500000") không được nhận là tiền. Nếu AI đọc ra điều kiện có đúng số đó thì ví hỏi
+  lại; nếu AI cũng không đọc ra thì coi như không đặt điều kiện.
+- "giá 500" (dưới 1.000) chỉ được đánh dấu chưa chắc khi có từ chỉ tiền; gợi ý ×1.000 là phỏng đoán để người dùng bấm, không tự áp.
+- Chưa thử MoMo sandbox thật và Supabase.
+
+---
+
 # Tiến độ: bỏ ô trả lời bổ sung, phân tích lại, và điều kiện giá đầy đủ (nhánh `khoi/price-conditions`)
 
 ## Mục tiêu

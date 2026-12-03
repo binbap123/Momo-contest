@@ -43,7 +43,7 @@ function writeFlowUrl(p: FlowParams, mode: "push" | "replace") {
 }
 
 /** Giấy ủy quyền đọc lại theo mã (/api/mandate/view). */
-type MandateView = Confirmed & { rawText: string; missing: string[] };
+type MandateView = Confirmed & { rawText: string; missing: string[]; clarify?: MandateDraft["clarify"] };
 const LINK_GONE = "Không mở được liên kết: giấy ủy quyền thuộc phiên khác hoặc đã bị xóa khi đặt lại dữ liệu.";
 const LINK_REPLACED = "Giấy ủy quyền trong liên kết đã được thay bằng yêu cầu phân tích lại sau đó.";
 const MOMO_WAIT = "Đang chờ MoMo xác nhận đơn hiện tại. Có kết quả rồi hãy phân tích lại.";
@@ -297,7 +297,8 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
       // Zod trả đường dẫn kèm tiền tố "conditions." (body route confirm); bỏ tiền tố để ra tên trường dễ đọc.
       const paths = (r.issues ?? []).map((raw) => raw.replace(/^conditions\./, ""));
       const fields = [...new Set(paths.map((p) => FIELD_LABEL[p] ?? FIELD_LABEL[p.split(".")[0]] ?? p))];
-      setConfirmError({ message: fields.length ? `Còn thiếu hoặc chưa hợp lệ: ${fields.join(", ")}.` : r.error, keys: paths });
+      // Trường giá đã nói mà ví chưa đọc trọn: máy chủ nêu lý do riêng (không bỏ trống được), hiện nguyên văn.
+      setConfirmError({ message: r.review || !fields.length ? r.error : `Còn thiếu hoặc chưa hợp lệ: ${fields.join(", ")}.`, keys: paths });
       return;
     }
     setConfirmed(r);
@@ -369,7 +370,8 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
     const found = o && !("error" in o) && o.mandateId === m.mandateId ? o : null;
     setRestoring(false);
     clearFlow(); setTurn(null); setParseError(null);
-    setDraft({ mandateId: m.mandateId, conditions: m.conditions, missing: m.missing, assumptions: [], choices: {}, rawText: m.rawText });
+    setDraft({ mandateId: m.mandateId, conditions: m.conditions, missing: m.missing, assumptions: [], choices: {}, rawText: m.rawText,
+      ...(m.clarify ? { clarify: m.clarify } : {}) });
     if (m.rawText && !composer.current?.get().trim()) composer.current?.set(m.rawText); // "Sửa yêu cầu" mở ra đúng câu đã gõ
     if (m.status === "draft") {
       writeFlowUrl({ m: m.mandateId }, "replace");

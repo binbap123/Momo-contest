@@ -95,4 +95,32 @@ export const PRICE_CASES: PriceCase[] = [
     expect: { budget: at("eq", 420_000) } },
   { id: "pc-u04", service: "water", kind: "lt", text: "dong tien nuoc can ho cua toi, duoi 300k thi tra",
     expect: { budget: at("lt", 300_000) } },
+
+  // ---------------------------------------------------------------- Ký hiệu và số viết liền không đơn vị
+  { id: "pc-s01", service: "electricity", kind: "eq", text: "Đóng điện nhà mẹ, tổng đúng 500000",
+    expect: { budget: at("eq", 500_000) }, note: "lỗi gốc: từng bị bỏ mất điều kiện" },
+  { id: "pc-s02", service: "electricity", kind: "eq", text: "Đóng điện nhà mẹ, tổng = 500k",
+    expect: { budget: at("eq", 500_000) }, note: "lỗi gốc: “=” từng thành ≤" },
+  { id: "pc-s03", service: "movie", kind: "scope", text: "2 vé Mưa Hè tối thứ Bảy Ánh Sao, mỗi vé <=125501, tổng <250000",
+    expect: { unitPrice: at("lte", 125_501), budget: at("lt", 250_000) } },
+  { id: "pc-s04", service: "bus", kind: "range", text: "2 vé Đà Lạt thứ Bảy, tổng >=800000 và <900000",
+    expect: { budget: range(800_000, true, 900_000, false) } },
+  { id: "pc-s05", service: "mobile_data", kind: "trap", text: "Mua gói >=5GB cho số 0900000101, giá <=70000",
+    expect: { budget: at("lte", 70_000) }, note: "5GB là dung lượng, số điện thoại không phải giá" },
+  { id: "pc-s06", service: "water", kind: "gte", text: "dong nuoc can ho cua toi ma KH SM0581274, tong>=100000",
+    expect: { budget: at("gte", 100_000) }, note: "mã khách hàng giữ nguyên" },
+
+  // ---------------------------------------------------------------- Nhóm nghìn bằng dấu cách, dấu hai chấm, khoảng có từ so sánh, phủ định
+  { id: "pc-s07", service: "electricity", kind: "eq", text: "Đóng điện nhà mẹ, tổng đúng 500 000 đồng",
+    expect: { budget: at("eq", 500_000) }, note: "lỗi gốc: số có dấu cách từng bị bỏ" },
+  { id: "pc-s08", service: "electricity", kind: "eq", text: "Đóng điện nhà mẹ, tổng phải bằng: 500000 đồng",
+    expect: { budget: at("eq", 500_000) }, note: "lỗi gốc: dấu hai chấm từng làm “bằng” thành ≤" },
+  { id: "pc-s09", service: "electricity", kind: "range", text: "Đóng điện nhà mẹ, tổng từ 425000 đến dưới 500000",
+    expect: { budget: range(425_000, true, 500_000, false) }, note: "lỗi gốc: từng mất cận dưới" },
+  { id: "pc-s10", service: "electricity", kind: "gte", text: "Đóng điện nhà mẹ, tổng không được thấp hơn 500000",
+    expect: { budget: at("gte", 500_000) }, note: "lỗi gốc: từng đảo thành <" },
+  { id: "pc-s11", service: "bus", kind: "lte", text: "2 vé Đà Lạt thứ Bảy, mỗi vé không được vượt quá 450 000 đồng",
+    expect: { unitPrice: at("lte", 450_000) } },
+  { id: "pc-s12", service: "movie", kind: "range", text: "2 vé Mưa Hè tối thứ Bảy Ánh Sao, mỗi vé từ trên 90k đến 120k",
+    expect: { unitPrice: range(90_000, false, 120_000, true) } },
 ];

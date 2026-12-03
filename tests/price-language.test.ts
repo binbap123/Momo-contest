@@ -160,7 +160,7 @@ describe("vế từ chối: điều kiện là chiều ngược lại, tô vàng
     ["không mua gói rẻ hơn 50k", inv("gte", 50_000, "total")],
     ["dung chon ve tren 500k", inv("lte", 500_000)],
     ["nếu hóa đơn trên 600 nghìn thì đừng trả", inv("lte", 600_000)],
-    ["tổng quá 900k thì thôi", null], // "quá" đứng một mình không phải từ so sánh của ví: số trơn
+    ["tổng quá 900k thì thôi", inv("lte", 900_000, "total")], // "quá" là "trên" (từ khoảng price-bounds); vế từ chối -> ≤
     ["trên 1 triệu thì hỏi tôi", inv("lte", 1_000_000)],
     ["dưới 300k thì trả", inv("lt", 300_000)], // vế đồng ý: giữ nguyên chiều
   ])("%s", (text, want) => {
