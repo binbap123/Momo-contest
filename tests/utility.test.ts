@@ -169,11 +169,11 @@ describe("chuẩn hoá lệnh điện/nước", () => {
     expect(dueDateOf("2026-12")).toBe("2027-02-05");
   });
 
-  it("thiếu địa điểm khi có hai căn nhà thì hỏi lại kèm danh sách (CH-05)", () => {
+  it("thiếu địa điểm khi có nhiều địa điểm thì hỏi lại kèm danh sách (CH-05)", () => {
     const d = normalizeParsed({ service: "water", place_alias: null, period_text: "tháng trước", budget_text: "200k", missing: [] }, { now: NOW });
     expect(d.missing).toContain("placeId");
     expect(d.conditions.period).toBe("2026-10");
-    expect(d.choices?.placeId.map((c) => c.id)).toEqual(["place_nha_me", "place_can_ho"]);
+    expect(d.choices?.placeId.map((c) => c.id)).toEqual(["place_nha_me", "place_can_ho", "place_nha_bo"]);
     expect(d.assumptions).not.toContain("placeId");
   });
 

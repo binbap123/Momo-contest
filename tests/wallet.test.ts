@@ -52,7 +52,9 @@ describe.skipIf(!TEST_DB)("pay() trên database thật", async () => {
   it("phiên bản đơn lệch thì ORDER_CHANGED, không trừ tiền (CH-03)", async () => {
     const { sessionId, orderId } = await setup();
     await db.update(orders).set({ version: 2 }).where(eq(orders.id, orderId));
-    expect(await pay(sessionId, orderId, 1)).toEqual({ status: "ORDER_CHANGED", currentVersion: 2 });
+    // Không trả; kèm đơn mới nhất và kết quả kiểm tra của chính phiên bản đó (giao diện hiện ngay, không cần Kiểm tra lại)
+    expect(await pay(sessionId, orderId, 1)).toMatchObject({ status: "ORDER_CHANGED", currentVersion: 2,
+      order: { id: orderId, version: 2 }, check: { orderVersion: 2 } });
     expect(await balance(sessionId)).toBe(1_000_000);
   });
 

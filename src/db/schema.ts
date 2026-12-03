@@ -1,4 +1,5 @@
 import type { Conditions } from "../core/mandate";
+import type { Dataset } from "../core/dataset-context";
 import { pgTable, uuid, text, integer, bigint, jsonb, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 
 /** Một dòng tiền trên đơn cuối. kind "fee" là phí; chỉ phí có mã trong danh mục dịch vụ mới được coi là đã thỏa thuận. */
@@ -12,7 +13,31 @@ export type OrderLine = {
 const vnd = (n: string) => bigint(n, { mode: "number" });
 const now = () => timestamp("created_at", { withTimezone: true }).defaultNow().notNull();
 
-export const sessions = pgTable("sessions", { id: uuid("id").primaryKey().defaultRandom(), createdAt: now() });
+/** Phiên bản bộ dữ liệu mẫu đã xuất bản: bất biến, phiên trỏ tới để mọi request của phiên đọc cùng một bộ. */
+export const datasetVersions = pgTable("dataset_versions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  data: jsonb("data").$type<Dataset>().notNull(),
+  label: text("label").notNull().default(""),
+  createdBySession: uuid("created_by_session"),
+  createdAt: now(),
+});
+
+/** Phiên thử nghiệm. datasetVersionId null = bộ dữ liệu mặc định đóng gói cùng mã nguồn (phiên cũ, Phiên mới). */
+export const sessions = pgTable("sessions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  datasetVersionId: uuid("dataset_version_id").references(() => datasetVersions.id),
+  createdAt: now(),
+});
+
+/** Bản nháp bộ dữ liệu, thuộc về một phiên (chỉ phiên đó đọc/sửa được). Sửa nháp không đụng phiên bản đã xuất bản. */
+export const datasetDrafts = pgTable("dataset_drafts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  ownerSessionId: uuid("owner_session_id").notNull().references(() => sessions.id),
+  baseVersionId: uuid("base_version_id").references(() => datasetVersions.id),
+  data: jsonb("data").$type<Dataset>().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  createdAt: now(),
+}, (t) => [uniqueIndex("dataset_draft_owner").on(t.ownerSessionId)]);
 
 export const wallets = pgTable("wallets", {
   sessionId: uuid("session_id").primaryKey().references(() => sessions.id),

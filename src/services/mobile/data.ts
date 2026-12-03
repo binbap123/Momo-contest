@@ -2,6 +2,7 @@
 // Danh mục cố định để trong file, không lưu database (hướng dẫn Bước 2).
 import type { VerifiedPayee } from "@/core/verify";
 import { CARRIERS, detectCarrier, findMsisdnIn, formatMsisdn, normalizeMsisdn } from "./carriers";
+import { scopedList } from "@/core/dataset-context";
 
 export type Network = "4g" | "5g";
 export type Allocation = "daily" | "total";
@@ -71,7 +72,7 @@ const SMS_RENEW = "Đăng ký qua tin nhắn: tự động gia hạn khi hết c
  * Gói mua qua ví không tự gia hạn; bản "đăng ký qua tin nhắn" của gói MFB30 tự gia hạn (dùng cho ca DATA-02).
  * Thuê bao, số điện thoại và việc kích hoạt gói vẫn là mô phỏng.
  */
-export const packages: DataPackage[] = [
+export const DEFAULT_PACKAGES: DataPackage[] = [
   // ---- MobiFone
   mbf({ code: "2H1", name: "Gói 2 giờ 500MB", priceVnd: 2_500, days: 0, hours: 2, gb: 0.5, hot: true }),
   mbf({ code: "1D7", name: "Gói ngày 2GB", priceVnd: 8_800, days: 1, gb: 2 }),
@@ -111,6 +112,9 @@ export const packages: DataPackage[] = [
   vtl({ code: "MI5K", name: "Gói ngày 200MB", priceVnd: 5_000, days: 1, gb: 0.2, eligibleTypes: ["prepaid"],
     note: "Chỉ dành cho thuê bao trả trước." }),
   vtl({ code: "ST15K", name: "Gói 3 ngày 3GB", priceVnd: 15_000, days: 3, gb: 3, hot: true }),
+  // Cùng gói và giá ST15K nhưng đăng ký qua tin nhắn nên tự gia hạn (lưu được; bị chặn khi người dùng không muốn tự gia hạn)
+  { ...vtl({ code: "ST15K", name: "Gói 3 ngày 3GB (đăng ký qua tin nhắn)", priceVnd: 15_000, days: 3, gb: 3,
+    autoRenew: true, termsVersion: "2026.11-sms", note: SMS_RENEW }), id: "VTL_ST15K_GH" },
   vtl({ code: "5G20", name: "Gói 5G 3 ngày 6GB", priceVnd: 20_000, days: 3, gb: 6, network: "5g",
     note: "Cần máy hỗ trợ 5G và vùng phủ sóng 5G." }),
   vtl({ code: "3N", name: "Gói 3 ngày 5GB/ngày kèm gọi", priceVnd: 30_000, days: 3, allocation: "daily", gb: 5,
@@ -140,21 +144,31 @@ export const packages: DataPackage[] = [
   vnp({ code: "VD150", name: "Gói tháng 2GB/ngày kèm gọi", priceVnd: 150_000, days: 30, allocation: "daily", gb: 2, perk: "Gọi nội mạng 10 phút/cuộc" }),
 ];
 
-/** Danh bạ thuê bao của phiên thử nghiệm. "Mẹ" có hai số (ca DATA-05). Số mô phỏng, đuôi 000xxx. */
-export const contacts: Contact[] = [
+/** Gói data của bộ dữ liệu hiện hành. */
+export const packages: DataPackage[] = scopedList((d) => d.mobile.packages, DEFAULT_PACKAGES, "mobile.packages", (x) => x.id);
+
+/** Danh bạ thuê bao mặc định. "Mẹ" có hai số (ca DATA-05). Số mô phỏng, đuôi 000xxx. */
+export const DEFAULT_CONTACTS: Contact[] = [
   { id: "contact_me", name: "Mẹ", aliases: ["mẹ", "má", "mẹ tôi", "số của mẹ"] },
   { id: "contact_bo", name: "Bố", aliases: ["bố", "ba", "bố tôi"] },
   { id: "contact_toi", name: "Tôi", aliases: ["tôi", "mình", "số của tôi", "số tôi"] },
+  { id: "contact_em", name: "Em gái", aliases: ["em gái", "em", "số của em", "số em gái"] },
 ];
 
-export const subscribers: Subscriber[] = [
+export const DEFAULT_SUBSCRIBERS: Subscriber[] = [
   // Mẹ: hai số đều chỉ 4G (ca DATA-06: gói 5G Viettel đưa vào đơn của số Viettel của mẹ)
   { id: "sub_me_mbf", contactId: "contact_me", carrierId: "mobifone", msisdn: "0900000101", type: "prepaid", supports5g: false },
   { id: "sub_me_vtl", contactId: "contact_me", carrierId: "viettel", msisdn: "0960000102", type: "prepaid", supports5g: false },
   // Bố: cùng nhà mạng MobiFone với số của mẹ (ca DATA-03 đổi số nhận dù cùng nhà mạng)
   { id: "sub_bo_mbf", contactId: "contact_bo", carrierId: "mobifone", msisdn: "0900000201", type: "postpaid", supports5g: true },
   { id: "sub_toi_vtl", contactId: "contact_toi", carrierId: "viettel", msisdn: "0970000301", type: "postpaid", supports5g: true },
+  // Em gái: VinaPhone trả trước, hỗ trợ 5G (gói VinaPhone; gói chỉ cho trả trước)
+  { id: "sub_em_vnp", contactId: "contact_em", carrierId: "vinaphone", msisdn: "0910000401", type: "prepaid", supports5g: true },
 ];
+
+/** Danh bạ và thuê bao của bộ dữ liệu hiện hành. */
+export const contacts: Contact[] = scopedList((d) => d.mobile.contacts, DEFAULT_CONTACTS, "mobile.contacts", (x) => x.id);
+export const subscribers: Subscriber[] = scopedList((d) => d.mobile.subscribers, DEFAULT_SUBSCRIBERS, "mobile.subscribers", (x) => x.id);
 
 /**
  * Số nhập tay (không có trong danh bạ): mã "tel:<số>". Nhà mạng nhận diện từ đầu số; không biết loại thuê bao

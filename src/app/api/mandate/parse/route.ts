@@ -7,6 +7,7 @@ import { normalizeParsed } from "@/core/normalize";
 import { jsonError, readBody } from "@/core/http";
 import { parseRequest } from "@/core/parseRequest";
 import { preselectForDraft } from "@/services/utility/lookup";
+import { withSessionData } from "@/core/session-data";
 
 // Chuỗi AI (Gemini rồi Groq) có hạn chót 30 giây (LLM_DEADLINE_MS); chừa thêm cho bước tra database và lưu bản nháp.
 export const maxDuration = 60;
@@ -17,6 +18,7 @@ export async function POST(req: Request) {
   const body = await readBody(req, Body);
   if ("error" in body) return body.error;
   const { sessionId, text } = body.data;
+  return withSessionData(sessionId, async () => {
 
   // Câu mẫu dùng đầu ra lưu sẵn, không tốn lượt gọi (hướng dẫn bước 4, tiết kiệm quota).
   // Câu khác tốn một lượt của phiên rồi qua chuỗi Gemini -> Groq; không được thì giao diện mở nhập tay.
@@ -49,4 +51,5 @@ export async function POST(req: Request) {
     ...(draft.intent?.corrections.length ? { corrections: draft.intent.corrections } : {}),
     ...(draft.intent?.defaults.length ? { defaults: draft.intent.defaults } : {}),
     ...(bills.notice ? { billNotice: { message: bills.notice, nothingToPay: !!bills.nothingToPay, ...(bills.suggest ? { suggest: bills.suggest } : {}) } } : {}) });
+  });
 }

@@ -53,15 +53,17 @@ export function ToolsPage() {
       {/* B. Đặt lại dữ liệu mẫu */}
       <section aria-labelledby="t-reset" className="space-y-3">
         <h2 id="t-reset" className="text-lg font-semibold text-ink">Đặt lại dữ liệu mẫu</h2>
-        <p className="text-sm text-ink-2">Số dư {vnd(5_000_000)}, công nợ và ghế về ban đầu; xóa biên nhận, nhật ký chặn, đơn của phiên.</p>
-        <Button variant="secondary" icon="reset" busy={w.resetting} disabled={!w.sessionId} onClick={() => void w.resetSession()}>Đặt lại dữ liệu mẫu</Button>
+        <p className="text-sm text-ink-2">Theo bộ dữ liệu phiên đang dùng ({w.datasetVersionId ? "tùy chỉnh" : "mặc định"}): số dư {vnd(5_000_000)}, công nợ và ghế về ban đầu; xóa biên nhận, nhật ký chặn, đơn của phiên.</p>
+        <Button variant="secondary" icon="reset" busy={w.resetting} disabled={!w.sessionId || w.momoPending} onClick={() => void w.resetSession()}>Đặt lại dữ liệu mẫu</Button>
+        {w.momoPending && <p className="text-sm text-warning">Đang chờ MoMo. Đặt lại sau khi giao dịch xong.</p>}
         {w.toolsMsg && <Notice tone="green" live="polite">{w.toolsMsg}</Notice>}
       </section>
 
       {/* C. Thiết kế dữ liệu: chưa triển khai */}
       <section aria-labelledby="t-design" className="space-y-3">
         <h2 id="t-design" className="text-lg font-semibold text-ink">Thiết kế dữ liệu</h2>
-        <Button variant="secondary" icon="edit" disabled>Thiết kế dữ liệu</Button>
+        <p className="text-sm text-ink-2">Phiên đang dùng: <b className="text-ink">{w.datasetVersionId ? `bộ tùy chỉnh ${w.datasetVersionId.slice(0, 8)}` : "bộ mặc định"}</b></p>
+        <ButtonLink href="/thu-nghiem/du-lieu" icon="edit">Thiết kế dữ liệu</ButtonLink>
       </section>
 
       {/* Phụ: phiên */}
@@ -69,7 +71,7 @@ export function ToolsPage() {
         <h2 id="t-session" className="text-base font-semibold text-ink">Phiên</h2>
         <div className="flex flex-wrap items-center gap-3">
           <span className="text-sm text-ink-2">Mã phiên <span className="font-mono text-ink">{w.sessionId ? w.sessionId.slice(0, 8) : "…"}</span></span>
-          <Button size="sm" variant="secondary" icon="add" onClick={w.newSession}>Phiên mới</Button>
+          <Button size="sm" variant="secondary" icon="add" disabled={w.momoPending} onClick={w.newSession}>Phiên mới (dữ liệu mặc định)</Button>
         </div>
       </section>
     </div>

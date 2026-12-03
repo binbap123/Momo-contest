@@ -3,6 +3,7 @@
 // Tên phim, rạp, giá và sơ đồ phòng đều tự đặt, không trùng dữ liệu thật.
 import type { VerifiedPayee } from "@/core/verify";
 import { deaccent, foldName, mentions } from "@/core/text";
+import { scopedList } from "@/core/dataset-context";
 
 // So tên không phân biệt dấu: "mua he", "anh sao" vẫn ra đúng phim, rạp.
 const fold = (s: string) => foldName(s);
@@ -11,11 +12,15 @@ const fold = (s: string) => foldName(s);
 
 export type Movie = { id: string; name: string; aliases: string[]; durationMin: number };
 
-/** Bí danh viết thường, bỏ dấu cách và dấu câu (xem fold). */
-export const movies: Movie[] = [
+/** Bí danh viết thường, bỏ dấu cách và dấu câu (xem fold). Bộ mặc định. */
+export const DEFAULT_MOVIES: Movie[] = [
   { id: "mua_he", name: "Mưa Hè", aliases: ["muahe", "phimmưahè"], durationMin: 112 },
   { id: "duong_ve_bien", name: "Đường Về Biển", aliases: ["duongvebien", "đườngvề"], durationMin: 98 },
+  { id: "gio_bac", name: "Gió Bấc", aliases: ["giobac", "phimgióbấc"], durationMin: 125 },
 ];
+
+/** Phim của bộ dữ liệu hiện hành. */
+export const movies: Movie[] = scopedList((d) => d.movie.movies, DEFAULT_MOVIES, "movie.movies", (x) => x.id);
 
 /** "Mưa Hè", "mua he", "mua_he" -> phim; không nhận ra thì undefined. */
 export function resolveMovie(text: string | null | undefined): Movie | undefined {
@@ -68,11 +73,15 @@ export const approvedFees: { code: string; services: VerifiedPayee["services"] }
 export type Combo = { id: string; cinemaId: string; name: string; priceVnd: number };
 
 /** Combo bán kèm. Có một combo 0đ để thử "không combo thì chặn cả combo 0đ" (đặc tả 4.2). */
-export const combos: Combo[] = [
+export const DEFAULT_COMBOS: Combo[] = [
   { id: "as_bap_nuoc", cinemaId: "anh_sao", name: "Combo bắp nước (1 bắp, 2 nước)", priceVnd: 75_000 },
   { id: "as_tang_kem", cinemaId: "anh_sao", name: "Combo tặng kèm (nước nhỏ)", priceVnd: 0 },
   { id: "tn_bap_nuoc", cinemaId: "trang_ngan", name: "Combo bắp nước (1 bắp, 1 nước)", priceVnd: 65_000 },
+  { id: "tn_bap_lon", cinemaId: "trang_ngan", name: "Combo bắp lớn (1 bắp lớn, 2 nước)", priceVnd: 95_000 },
 ];
+
+/** Combo của bộ dữ liệu hiện hành. */
+export const combos: Combo[] = scopedList((d) => d.movie.combos, DEFAULT_COMBOS, "movie.combos", (x) => x.id);
 
 export const comboById = (id: string) => combos.find((c) => c.id === id);
 
@@ -182,14 +191,22 @@ export type Show = {
  * - tn_mh_2000_sub: rạp Trăng Ngàn, ngoài phạm vi rạp đã chọn.
  * - as_dvb_1930_sub: phim khác.
  */
-export const shows: Show[] = [
+export const DEFAULT_SHOWS: Show[] = [
   { id: "as_mh_1400_sub", movieId: "mua_he", cinemaId: "anh_sao", roomId: "P1", startAt: "14:00", language: "subtitled", format: "2D", priceVnd: 90_000, sold: [] },
   { id: "as_mh_1900_sub", movieId: "mua_he", cinemaId: "anh_sao", roomId: "P1", startAt: "19:00", language: "subtitled", format: "2D", priceVnd: 110_000, sold: ["E1", "E2", "E3", "E4", "E5"] },
   { id: "as_mh_1915_dub", movieId: "mua_he", cinemaId: "anh_sao", roomId: "P2", startAt: "19:15", language: "dubbed", format: "2D", priceVnd: 110_000, sold: [] },
   { id: "as_mh_2130_3d", movieId: "mua_he", cinemaId: "anh_sao", roomId: "P1", startAt: "21:30", language: "subtitled", format: "3D", priceVnd: 140_000, sold: [] },
   { id: "tn_mh_2000_sub", movieId: "mua_he", cinemaId: "trang_ngan", roomId: "P2", startAt: "20:00", language: "subtitled", format: "2D", priceVnd: 100_000, sold: [] },
   { id: "as_dvb_1930_sub", movieId: "duong_ve_bien", cinemaId: "anh_sao", roomId: "P2", startAt: "19:30", language: "subtitled", format: "2D", priceVnd: 100_000, sold: [] },
+  // Phim thêm "Gió Bấc" (không đổi các ca Mưa Hè): phụ đề / lồng tiếng cùng giờ khác rạp, 3D đông khách gần kín hàng giữa.
+  { id: "as_gb_2000_sub", movieId: "gio_bac", cinemaId: "anh_sao", roomId: "P2", startAt: "20:00", language: "subtitled", format: "2D", priceVnd: 95_000, sold: ["C1", "C2"] },
+  { id: "tn_gb_2000_dub", movieId: "gio_bac", cinemaId: "trang_ngan", roomId: "P1", startAt: "20:00", language: "dubbed", format: "2D", priceVnd: 95_000, sold: [] },
+  { id: "tn_gb_2215_3d", movieId: "gio_bac", cinemaId: "trang_ngan", roomId: "P1", startAt: "22:15", language: "subtitled", format: "3D", priceVnd: 150_000,
+    sold: ["C", "D"].flatMap((r) => Array.from({ length: 10 }, (_, i) => `${r}${i + 1}`)) },
 ];
+
+/** Suất chiếu của bộ dữ liệu hiện hành. */
+export const shows: Show[] = scopedList((d) => d.movie.shows, DEFAULT_SHOWS, "movie.shows", (x) => x.id);
 
 export const showById = (id: string) => shows.find((s) => s.id === id);
 export const movieById = (id: string) => movies.find((m) => m.id === id);

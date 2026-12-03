@@ -106,7 +106,7 @@ describe("chuẩn hoá lệnh xe: tra bí danh thành phố", () => {
     const d = normalizeParsed({ ...raw, destination: "Hà Nội" }, { now: NOW });
     expect(d.missing).toContain("destination");
     expect(d.conditions).not.toHaveProperty("destination");
-    expect(d.choices?.destination?.map((x) => x.id)).toEqual(["TP.HCM", "Đà Lạt"]);
+    expect(d.choices?.destination?.map((x) => x.id)).toEqual(["TP.HCM", "Đà Lạt", "Vũng Tàu", "Cần Thơ"]);
   });
 
   it("thiếu điểm đi thì hỏi lại", () => {

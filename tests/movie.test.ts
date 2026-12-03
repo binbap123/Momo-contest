@@ -117,7 +117,7 @@ describe("chuẩn hoá lệnh phim", () => {
   it("phim không có trong danh mục thì hỏi lại", () => {
     const d = normalizeParsed({ ...raw, movie_text: "Phim Lạ" }, { now: NOW });
     expect(d.missing).toContain("movieId");
-    expect(d.choices?.movieId?.map((x) => x.id)).toEqual(["mua_he", "duong_ve_bien"]);
+    expect(d.choices?.movieId?.map((x) => x.id)).toEqual(["mua_he", "duong_ve_bien", "gio_bac"]);
   });
 
   it("không nói phiên bản thì để 'bản nào cũng được'", () => {

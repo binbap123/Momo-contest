@@ -1,18 +1,21 @@
 "use client";
 // Đơn cuối, kiểm tra trước duyệt, duyệt chi (đặc tả mục 7.4, 7.5) và bảng nhà cung cấp mô phỏng để giám khảo sửa đơn.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import type { Catalog, MomoStartResponse, MomoStatusResponse, Order, PayResponse, Service, VerifyResponse, Violation } from "./types";
+import type { Catalog, MomoStartResponse, MomoStatusResponse, Order, PayResponse, Service, Verdict, VerifyResponse, Violation } from "./types";
 import { DETAIL_LABEL, SERVICE_LABEL, detailValue, vnd } from "./format";
 import { api } from "./api";
 import { Badge, Button, ButtonLink, Notice, SectionTitle, Spinner, VerdictBanner, ViolationList } from "./ui";
 import { Icon, ServiceIcon } from "./icons";
 
 type Compare = { before: Order; after: Order; note: string };
+
+/** Như core/verify decide(): CHẶN thắng CẦN LÀM RÕ (dùng khi máy chủ cũ chưa trả verdict). */
+const decide = (vs: Violation[]): Verdict => vs.some((v) => v.level === "BLOCK") ? "BLOCK" : vs.some((v) => v.level === "CLARIFY") ? "CLARIFY" : "MATCH";
 /** Kết quả gần nhất của bảng nhà cung cấp (trước/sau, thông báo). Giữ ở WalletApp để không mất khi rời trang Công cụ. */
 export type SupplierView = { compare: Compare | null; msg: { tone: "red" | "green" | "blue"; text: string } | null };
 
 export function OrderPanel({ sessionId, initial, service, catalog, onWalletChange, mandateDirty = false, mandateExpired = false,
-  supplierSent = null, onSupplierSeen }: {
+  supplierSent = null, onSupplierSeen, onMomoWait }: {
   sessionId: string; initial: Order; service: Service; catalog: Catalog; onWalletChange: () => void;
   /** Người dùng đang sửa giấy ủy quyền (chưa xác nhận lại): kết quả kiểm tra hiện tại theo điều kiện cũ, chưa cho duyệt. */
   mandateDirty?: boolean;
@@ -21,6 +24,8 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
   /** Phiên bản đơn nhà cung cấp mô phỏng vừa gửi (bảng nằm trong Công cụ thử nghiệm); ví chưa được báo. */
   supplierSent?: number | null;
   onSupplierSeen?: () => void;
+  /** Báo nơi gọi khi bắt đầu / thôi chờ MoMo (để không đổi phiên lúc đang chờ). */
+  onMomoWait?: (waiting: boolean) => void;
 }) {
   const [order, setOrder] = useState<Order>(initial);          // bản ví đang nhìn thấy
   const [check, setCheck] = useState<VerifyResponse | null>(null);
@@ -74,12 +79,31 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
   }
 
   /** Nhận kết quả duyệt chi (ví hoặc MoMo): hiện kết quả, cập nhật số dư/biên nhận, đơn đổi thì tải lại. */
+  /**
+   * Nhận kết quả duyệt chi (ví hoặc MoMo). Máy chủ đã kiểm tra lại đơn mới nhất: kết quả kiểm tra hiện ở một chỗ
+   * (khối Kết quả kiểm tra), thay kết quả cũ, đúng phiên bản máy chủ đã kiểm tra.
+   */
   async function settle(r: PayResponse, checkedVersion: number) {
     setPay(r);
     onWalletChange();
     if (r.status === "ORDER_CHANGED") {
-      await reload(`Ví phát hiện đơn đã đổi từ phiên bản ${checkedVersion} sang ${r.currentVersion} sau khi bạn xem. Hãy xem lại rồi duyệt lại.`);
-      setPay(r);
+      if (r.order && r.check) {
+        // Đơn mới nhất và kết quả của chính phiên bản đó: hiện ngay, không cần Kiểm tra lại. KHỚP thì phải duyệt lại.
+        onSupplierSeen?.();
+        setWalletCompare({ before: order, after: r.order, note: r.check.verdict === "MATCH"
+          ? `Phiên bản ${checkedVersion} → ${r.currentVersion}. Đơn mới khớp giấy ủy quyền: xem lại rồi duyệt lại.`
+          : `Phiên bản ${checkedVersion} → ${r.currentVersion}. Chưa trừ tiền.` });
+        setOrder(r.order);
+        setCheck({ orderId: r.order.id, orderVersion: r.check.orderVersion, verdict: r.check.verdict, violations: r.check.violations });
+        setError(null);
+      } else {
+        await reload(`Phiên bản ${checkedVersion} → ${r.currentVersion}. Xem lại rồi duyệt lại.`);
+        setPay(r);
+      }
+    }
+    if (r.status === "BLOCKED") {
+      const violations = [...r.result.violations, ...r.live.violations];
+      setCheck({ orderId: order.id, orderVersion: r.orderVersion ?? checkedVersion, verdict: r.verdict ?? decide(violations), violations });
     }
   }
 
@@ -101,6 +125,11 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
     setMomoWait({ momoOrderId: r.momoOrderId, payUrl: r.payUrl,
       message: tab ? "Đã mở MoMo ở tab mới." : "Trình duyệt chặn tab mới. Bấm “Mở lại trang MoMo”." });
   }
+
+  useEffect(() => {
+    onMomoWait?.(momoWait !== null);
+    return () => onMomoWait?.(false);
+  }, [momoWait, onMomoWait]);
 
   // Hỏi trạng thái MoMo mỗi 3 giây trong lúc chờ (tối đa 15 phút).
   const momoOrderId = momoWait?.momoOrderId;
@@ -262,16 +291,14 @@ function PayOutcome({ pay }: { pay: PayResponse | null }) {
           )}
         </Notice>
       );
-    case "BLOCKED": {
-      const all: Violation[] = [...pay.result.violations, ...pay.live.violations];
+    case "BLOCKED":
+      // CHẶN / CẦN LÀM RÕ và lý do đã hiện ở khối Kết quả kiểm tra (đọc verdict thực tế); ở đây chỉ báo chưa trừ tiền.
       return (
         <div className="space-y-2.5">
-          <VerdictBanner verdict="BLOCK">Chặn lúc trừ tiền. Số dư giữ nguyên, đã ghi nhật ký chặn.</VerdictBanner>
+          <Notice tone="zinc" live="polite">Chưa trừ tiền.{(pay.verdict ?? "BLOCK") === "BLOCK" ? " Đã ghi nhật ký chặn." : ""}</Notice>
           {pay.refund && <Notice tone={pay.refund.ok ? "amber" : "red"} title="Hoàn tiền MoMo">{pay.refund.message}</Notice>}
-          <ViolationList violations={all} />
         </div>
       );
-    }
     case "ORDER_CHANGED":
       return pay.refund ? <Notice tone={pay.refund.ok ? "amber" : "red"} title="Hoàn tiền MoMo">{pay.refund.message}</Notice> : null; // trước/sau đã hiện ở trên
     case "INSUFFICIENT_FUNDS":

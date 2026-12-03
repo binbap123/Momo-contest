@@ -1,6 +1,7 @@
 // Dữ liệu hư cấu cho tiền điện và tiền nước: danh bạ địa điểm, mã khách, đơn vị thu, công nợ mẫu.
 // Tên đơn vị, địa chỉ, mã khách và mã hóa đơn đều tự đặt, không trùng dữ liệu thật.
 import type { VerifiedPayee } from "@/core/verify";
+import { activeOf, currentDataset, scopedList, type Dataset } from "@/core/dataset-context";
 
 export type UtilityService = "electricity" | "water";
 
@@ -22,8 +23,8 @@ export type Place = {
   accounts: Record<UtilityService, Account>;
 };
 
-/** Danh bạ địa điểm của phiên thử nghiệm. Mã khách chỉ lấy từ đây, không để mô hình suy ra từ địa chỉ. */
-export const places: Place[] = [
+/** Danh bạ địa điểm mặc định. Mã khách chỉ lấy từ danh bạ, không để mô hình suy ra từ địa chỉ. */
+export const DEFAULT_PLACES: Place[] = [
   {
     id: "place_nha_me", name: "Nhà mẹ", aliases: ["nhà mẹ", "nhà của mẹ", "nhà má", "mẹ", "má"],
     address: "12 đường Hoa Sứ, phường Bến Gỗ (hư cấu)",
@@ -40,7 +41,18 @@ export const places: Place[] = [
       water: { providerId: "cn_suoi_mat", customerCode: "SM0581274" },
     },
   },
+  {
+    id: "place_nha_bo", name: "Nhà bố", aliases: ["nhà bố", "nhà của bố", "nhà ba", "nhà của ba"],
+    address: "45 đường Cỏ May, phường Đồi Thông (hư cấu)",
+    accounts: {
+      electricity: { providerId: "dl_phuong_nam", customerCode: "PN01007760" },
+      water: { providerId: "cn_suoi_mat", customerCode: "SM0599120" },
+    },
+  },
 ];
+
+/** Danh bạ địa điểm của bộ dữ liệu hiện hành. */
+export const places: Place[] = scopedList((d) => d.utility.places, DEFAULT_PLACES, "utility.places", (x) => x.id);
 
 export type SeedBill = {
   providerId: string;
@@ -58,8 +70,7 @@ export type SeedBill = {
  * - một hóa đơn đã trả (điện nhà mẹ kỳ 09/2026);
  * - hai hóa đơn cùng kỳ của một mã khách (nước căn hộ kỳ 08/2026) để thử ca phải chọn hóa đơn cụ thể.
  */
-export function initialBills(): SeedBill[] {
-  return [
+export const DEFAULT_BILLS: SeedBill[] = [
     // Điện, nhà mẹ
     { providerId: "dl_phuong_nam", customerCode: "PN01004417", billCode: "HDD-2610-004417", period: "2026-10", amountVnd: 420_000, status: "unpaid" },
     { providerId: "dl_phuong_nam", customerCode: "PN01004417", billCode: "HDD-2609-004417", period: "2026-09", amountVnd: 385_000, status: "paid" },
@@ -74,7 +85,20 @@ export function initialBills(): SeedBill[] {
     { providerId: "cn_suoi_mat", customerCode: "SM0581274", billCode: "HDN-2609-581274", period: "2026-09", amountVnd: 118_000, status: "unpaid" },
     { providerId: "cn_suoi_mat", customerCode: "SM0581274", billCode: "HDN-2608-581274", period: "2026-08", amountVnd: 95_000, status: "unpaid" },
     { providerId: "cn_suoi_mat", customerCode: "SM0581274", billCode: "HDN-2608-581274-DC", period: "2026-08", amountVnd: 12_000, status: "unpaid" }, // hóa đơn điều chỉnh
-  ];
+    // Nhà bố: điện kỳ 10 cao hơn mốc 500k thường dùng, kỳ 09 đã trả; nước kỳ 10 chưa trả
+    { providerId: "dl_phuong_nam", customerCode: "PN01007760", billCode: "HDD-2610-007760", period: "2026-10", amountVnd: 512_000, status: "unpaid" },
+    { providerId: "dl_phuong_nam", customerCode: "PN01007760", billCode: "HDD-2609-007760", period: "2026-09", amountVnd: 468_000, status: "paid" },
+    { providerId: "cn_suoi_mat", customerCode: "SM0599120", billCode: "HDN-2610-599120", period: "2026-10", amountVnd: 88_000, status: "unpaid" },
+];
+
+/** Công nợ nạp vào bảng bills khi tạo/đặt lại phiên: lấy từ bộ dữ liệu hiện hành (bản sao). */
+export function initialBills(): SeedBill[] {
+  return billsOf(currentDataset()).map((b) => ({ ...b }));
+}
+
+/** Hóa đơn mẫu của một bộ dữ liệu (bỏ hóa đơn ngừng dùng). Không truyền bộ dữ liệu = bộ mặc định. */
+export function billsOf(d: Dataset | undefined): SeedBill[] {
+  return d ? activeOf(d, d.utility.bills, "utility.bills", (b) => `${b.providerId}:${b.billCode}`) : DEFAULT_BILLS;
 }
 
 /** Danh bạ người nhận đã xác minh (hư cấu), suy ra từ danh sách đơn vị thu. */

@@ -56,13 +56,18 @@ export function GuidePage() {
         <li><b>Ví thử nghiệm</b>: trừ vào số dư thử nghiệm của phiên; ví chạy lại bộ kiểm tra ngay trước khi trừ.</li>
         <li><b>MoMo sandbox</b>: mở cổng MoMo thử nghiệm ở tab mới (chọn thẻ ATM nội địa với thẻ test của MoMo, hoặc quét QR bằng app MoMo bản test). Ví kiểm tra lại đơn lần cuối rồi mới ghi biên nhận; số dư thử nghiệm không bị trừ. “Thôi chờ” chỉ dừng chờ trên ví, không hủy giao dịch bên MoMo. MoMo đã thu mà ví chặn thì ví hoàn tiền.</li>
         <li>Cổng MoMo thử nghiệm chỉ nhận máy ở Việt Nam; không gọi được thì dùng ví thử nghiệm.</li>
-        <li>Đơn bị nhà cung cấp sửa sau khi bạn xem: ví phát hiện khi Kiểm tra lại hoặc khi duyệt, hiện trước/sau và chặn nếu vi phạm. Biên nhận và nhật ký chặn ở cột Lịch sử.</li>
+        <li>Mỗi lần bấm trả (ví thử nghiệm hoặc MoMo), máy chủ đọc lại đơn mới nhất và kiểm tra lại. Nếu nhà cung cấp đã sửa đơn sau khi bạn xem: không trừ tiền, hiện ngay trước/sau và kết quả của phiên bản mới (<b>CHẶN</b>, <b>CẦN LÀM RÕ</b>, hoặc KHỚP thì bạn xem rồi duyệt lại). Đơn không được phép thì không mở cổng MoMo.</li>
+        <li>Biên nhận và nhật ký chặn ở cột Lịch sử; mỗi phiên bản đơn bị chặn ghi một dòng.</li>
       </Part>
 
       <Part id="g-5" title="5. Công cụ thử nghiệm">
         <li><b>Thử nhanh các tình huống</b>: nhà cung cấp sửa đơn đang thử (kịch bản có sẵn, sửa tay người nhận hoặc tổng tiền, hóa đơn đã trả ở kênh khác); ví không được báo, phải tự phát hiện. Danh sách ca nghiệm thu có nút điền câu.</li>
         <li><b>Đặt lại dữ liệu mẫu</b>: giữ phiên; đưa số dư về 5.000.000đ, nạp lại công nợ điện/nước và ghế trống; xóa biên nhận, nhật ký chặn và đơn của phiên. Nên đặt lại trước khi thử ca trả tiền.</li>
-        <li><b>Phiên mới</b>: tạo một ví thử nghiệm khác; phiên cũ không bị xóa, chỉ không dùng trên trình duyệt này nữa.</li>
+        <li><b>Thiết kế dữ liệu</b>: thêm, sửa, nhân bản, ngừng dùng dữ liệu mẫu của vé xe, điện/nước, vé phim, gói data bằng biểu mẫu; lỗi hiện ngay tại trường.
+          <b>Lưu nháp</b> giữ bản đang sửa; <b>Áp dụng</b> kiểm tra toàn bộ, xuất bản thành một phiên bản cố định và mở phiên mới dùng bộ đó (phiên cũ, lịch sử cũ không đổi).
+          Nhà xe, rạp, đơn vị thu, nhà mạng và sơ đồ ghế là danh mục của hệ thống, chỉ chọn được. Dữ liệu hợp lệ nhưng không hợp một yêu cầu (gói tự gia hạn, combo, ghế cách lối đi) vẫn lưu được; bộ kiểm tra đơn quyết định khi giao dịch.</li>
+        <li><b>Đặt lại dữ liệu mẫu</b> khôi phục theo bộ dữ liệu phiên đang dùng (kể cả bộ tùy chỉnh). Muốn về bộ mặc định: <b>Phiên mới (dữ liệu mặc định)</b>.</li>
+        <li><b>Phiên mới</b>: tạo một ví thử nghiệm khác; phiên cũ không bị xóa, chỉ không dùng trên trình duyệt này nữa. Đang chờ MoMo thì chưa đổi được phiên.</li>
         <li>Mọi dữ liệu (chuyến, suất, hóa đơn, thuê bao) là hư cấu.</li>
       </Part>
     </div>

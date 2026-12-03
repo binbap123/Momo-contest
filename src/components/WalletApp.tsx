@@ -48,6 +48,8 @@ const LINK_GONE = "Không mở được liên kết: giấy ủy quyền thuộc
 export type WalletContextValue = {
   catalog: Catalog;
   sessionId: string | null;
+  /** Phiên bản bộ dữ liệu mẫu của phiên; null = bộ mặc định. */
+  datasetVersionId: string | null;
   /** Đường quay lại màn giao dịch, mang mã luồng hiện tại (?m=&s=&o=). */
   returnHref: string;
   order: Order | null;
@@ -64,6 +66,13 @@ export type WalletContextValue = {
   /** Trước/sau và thông báo gần nhất của bảng nhà cung cấp cho đơn đang thử (giữ khi rời trang Công cụ). */
   supplierView: SupplierView | null;
   onSupplierView: (v: SupplierView) => void;
+  /** Đang chờ kết quả MoMo của đơn đang xem: không đổi/đặt lại phiên lúc này để không mất theo dõi giao dịch. */
+  momoPending: boolean;
+  /** Chuyển sang phiên khác (vừa xuất bản bộ dữ liệu): xoá luồng đang làm của phiên cũ, tải lại ví và danh mục. */
+  switchSession: (sessionId: string) => Promise<void>;
+  /** Bản nháp đang sửa ở trang Thiết kế dữ liệu (giữ khi chuyển trang); chủ sở hữu là phiên hiện tại. */
+  designer: { sessionId: string; data: unknown; dirty: boolean } | null;
+  setDesigner: (v: { sessionId: string; data: unknown; dirty: boolean } | null) => void;
 };
 const WalletContext = createContext<WalletContextValue | null>(null);
 export function useWallet(): WalletContextValue {
@@ -72,8 +81,11 @@ export function useWallet(): WalletContextValue {
   return v;
 }
 
-export function WalletApp({ catalog, children }: { catalog: Catalog; children?: ReactNode }) {
+export function WalletApp({ catalog: initialCatalog, children }: { catalog: Catalog; children?: ReactNode }) {
   const pathname = usePathname();
+  // Danh mục hiển thị: bộ mặc định dựng sẵn ở layout, rồi thay bằng danh mục theo bộ dữ liệu của phiên.
+  const [catalog, setCatalog] = useState<Catalog>(initialCatalog);
+  const [datasetVersionId, setDatasetVersionId] = useState<string | null>(null);
   const router = useRouter();
   const onWallet = pathname === "/";
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -95,6 +107,8 @@ export function WalletApp({ catalog, children }: { catalog: Catalog; children?: 
   const [supplierSent, setSupplierSent] = useState<number | null>(null);
   const clearSupplierSent = useCallback(() => setSupplierSent(null), []);
   const [supplierView, setSupplierView] = useState<{ orderId: string; view: SupplierView } | null>(null);
+  const [momoPending, setMomoPending] = useState(false);
+  const [designer, setDesigner] = useState<WalletContextValue["designer"]>(null);
 
   const [search, setSearch] = useState<SearchResult | null>(null);
   const [searching, setSearching] = useState(false);
@@ -124,6 +138,17 @@ export function WalletApp({ catalog, children }: { catalog: Catalog; children?: 
   }, []);
 
   // ------------------------------------------------------------ Phiên
+
+  useEffect(() => {
+    if (!sessionId) return;
+    let stop = false;
+    void api<{ catalog: Catalog; datasetVersionId: string | null }>("/api/catalog", { sessionId }).then((r) => {
+      if (stop || "error" in r) return;
+      setCatalog(r.catalog);
+      setDatasetVersionId(r.datasetVersionId);
+    });
+    return () => { stop = true; };
+  }, [sessionId]);
 
   const refresh = useCallback(async (id: string) => {
     const r = await api<SessionState>("/api/session/state", { sessionId: id });
@@ -392,12 +417,18 @@ export function WalletApp({ catalog, children }: { catalog: Catalog; children?: 
     pendingFocus.current = false;
     requestAnimationFrame(() => { scrollToEl(document.getElementById("step-1")); composer.current?.focus(); });
   }, [onWallet]);
+  async function switchSession(id: string) {
+    store(id);
+    setToolsMsg(null); clearFlow(); setTurn(null); setLinkNote(null); writeFlowUrl({}, "replace");
+    setSessionId(id);
+    await refresh(id);
+  }
   function newSession() {
     setToolsMsg(null); clearFlow(); setTurn(null); setLinkNote(null); writeFlowUrl({}, "replace");
     void createSession().then(() => setToolsMsg("Đã tạo phiên mới."));
   }
   const tools: WalletContextValue = {
-    catalog, sessionId, returnHref, order, service, paid, resetting, toolsMsg, resetSession, newSession,
+    catalog, sessionId, datasetVersionId, returnHref, order, service, paid, resetting, toolsMsg, resetSession, newSession,
     fillSample: (text) => {
       composer.current?.set(text);
       setParseError(null);
@@ -408,6 +439,7 @@ export function WalletApp({ catalog, children }: { catalog: Catalog; children?: 
     onSupplierSent: setSupplierSent,
     supplierView: order && supplierView?.orderId === order.id ? supplierView.view : null,
     onSupplierView: (v) => { if (order) setSupplierView({ orderId: order.id, view: v }); },
+    momoPending, switchSession, designer, setDesigner,
   };
 
   return (
@@ -536,7 +568,7 @@ export function WalletApp({ catalog, children }: { catalog: Catalog; children?: 
             <StepSection step={4} title={STEP_TITLES[4]} state={view.states[4]} open={open[4]}>
               <OrderPanel key={order.id} sessionId={sessionId} initial={order} service={service} catalog={catalog}
                 onWalletChange={walletChange} mandateDirty={mandateDirty} mandateExpired={mandateExpired}
-                supplierSent={supplierSent} onSupplierSeen={clearSupplierSent} />
+                supplierSent={supplierSent} onSupplierSeen={clearSupplierSent} onMomoWait={setMomoPending} />
               <div className="mt-5 flex flex-col-reverse gap-2.5 border-t border-stroke pt-4 sm:flex-row sm:justify-end">
                 <Button variant="secondary" icon="add" onClick={newTask}>Giao việc mới</Button>
                 {pendingNext && (
