@@ -181,6 +181,18 @@ Người dùng có thể để ví chọn thay một số mục: "phim nào cũn
   - Ký hiệu `<`, `<=`, `≤`, `>`, `>=`, `≥`, `=`, viết cách hay sát số ("tổng=150k", "giá <=70000"); "≠" thì hỏi lại.
   - Số viết liền không đơn vị là đồng khi có căn cứ: từ so sánh, từ chỉ tiền ("tổng", "giá gói", "số tiền hóa đơn") hoặc "/vé".
     Số vé, giờ, ngày, GB, số điện thoại, mã khách hàng không bị đọc thành giá.
+  - Nhóm nghìn bằng dấu cách ("500 000 đồng") là một số tiền khi có căn cứ; "2 vé 150 000 mỗi vé" vẫn là 2 vé, mỗi vé 150.000đ.
+    Dấu hai chấm sau từ so sánh ("phải bằng: 500000") không đổi nghĩa.
+  - Mỗi đầu khoảng giữ từ so sánh của nó: "từ 425000 đến dưới 500000" = [425.000đ, 500.000đ). Phủ định trước từ so sánh đảo chiều:
+    "không được thấp hơn 500000" = ≥, "không được vượt quá 500k" = ≤.
+  - Ba trường hợp tách bạch: **không đặt điều kiện** (không có ô giá; điện/nước không hạn mức), **đã hiểu đủ** (số, cách so, phạm vi,
+    các cận đều có căn cứ trong câu; ví sửa AI theo câu nếu AI sai), **đã nói nhưng chưa hiểu đủ** (khoảng bỏ lửng "từ 425k", số tiền
+    thừa cùng vế, "hoặc / trừ khi", phủ định chưa giải thích được, hoặc AI dùng một số trong câu mà ví không nhận ra là tiền). Trường
+    hợp cuối: ví không ghi đè cách hiểu của AI bằng một vế; ô giá "Cần xác nhận" nêu đoạn câu gốc và cách hiểu đề xuất (của AI, khi
+    khớp phần ví đọc chắc) để bấm dùng, hoặc sửa tại ô.
+  - Chặn ở máy chủ (`core/price-review.ts`): bản nháp lưu trường đó ở dạng chưa đủ kèm câu hỏi và đề xuất; route xác nhận đòi trường
+    đó phải có điều kiện hợp lệ (không bỏ trống được, kể cả hạn mức điện/nước) nên tải lại trang, mở tab khác hay gọi thẳng API đều
+    không bỏ qua được. Muốn bỏ điều kiện thì sửa câu rồi bấm "Phân tích lại".
   - Ví và AI đọc khác nhau mà câu không rõ (vd "tổng đúng 500", số AI đọc có trong câu nhưng không có căn cứ là tiền): ví giữ cách
     so đã hiểu, để trống số tiền, hỏi kèm nút gợi ý; giấy ủy quyền chưa xác nhận được tới khi người dùng chốt. Điện/nước: câu có nói
     tiền thì không coi là "không đặt hạn mức".

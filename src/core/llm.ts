@@ -22,6 +22,9 @@ Quy tắc:
   "tối thiểu 5GB" là dung lượng, không phải giá.
   Ký hiệu, viết cách hay sát số: "<" = lt, "<=" và "≤" = lte, ">" = gt, ">=" và "≥" = gte, "=" = eq ("tổng=150k", "tổng = 150.000đ",
   "tổng đúng 150000" là cùng một điều kiện eq 150000). "tổng >=100000 và <150000" = range, min gồm biên, max không gồm biên.
+  Mỗi đầu khoảng giữ từ so sánh của nó: "từ 425000 đến dưới 500000" = range min 425000 gồm biên, max 500000 không gồm biên.
+  Phủ định trước từ so sánh đảo chiều: "không được thấp hơn 500000" = gte 500000, "không được vượt quá 500k" = lte 500000.
+  "500 000 đồng" (nhóm nghìn cách nhau bằng dấu cách) = 500000; dấu hai chấm sau từ so sánh ("phải bằng: 500000") không đổi nghĩa.
   Số viết liền không đơn vị là đồng khi đi cùng từ so sánh hoặc từ chỉ tiền ("tổng đúng 500000" = 500000đ, "giá <=70000" = 70000đ);
   amount_vnd là số nguyên đồng, giữ đúng từng đồng (125501 là 125501). Số điện thoại, mã khách hàng, số vé, giờ, ngày, GB không phải giá.
 - Ngày và giờ tách riêng: thứ trong tuần hoặc ngày ("thứ Bảy", "mai", "25/12") vào date_text; buổi hoặc giờ ("tối", "sau 19h") vào time_text.

@@ -71,6 +71,14 @@ export function priceLabel(c: PriceCond): string {
   return `${OP_SYMBOL[c.op]} ${vnd(c.amountVnd)}`;
 }
 
+/** Cách hiểu viết thành câu so sánh với tên đại lượng: "425.000đ ≤ tổng < 500.000đ", "tổng = 500.000đ", "mỗi vé ≥ 400.000đ". */
+export function priceSentence(c: PriceCond, noun: string): string {
+  if (c.op === "range") {
+    return `${vnd(c.min.amountVnd)} ${c.min.inclusive ? "≤" : "<"} ${noun} ${c.max.inclusive ? "≤" : "<"} ${vnd(c.max.amountVnd)}`;
+  }
+  return `${noun} ${OP_SYMBOL[c.op]} ${vnd(c.amountVnd)}`;
+}
+
 /** Điều kiện có trần (lt, lte, eq, khoảng): dùng cho các câu "vượt"; không trần thì nói "chưa đạt". */
 export function priceFailWord(amountVnd: number, c: PriceCond): string {
   const { lo, hi } = priceInterval(c);

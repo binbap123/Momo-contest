@@ -12,7 +12,7 @@
 import { deaccent } from "./text";
 import { formatVnd, parseVnd, type Draft } from "./normalize";
 import { cities, resolveCity, type City } from "@/services/bus/data";
-import { PriceCond, priceLabel, type PriceOp } from "./price";
+import { PriceCond, priceLabel, priceSentence, type PriceDraft, type PriceOp } from "./price";
 
 export type IntentStatus = "verified" | "corrected" | "clarify" | "unverified" | "not_mentioned";
 /** Đoạn câu gốc làm bằng chứng; start/end tính trên câu gốc (rawText), không phải chuỗi đã bỏ dấu. */
@@ -68,7 +68,7 @@ const E = "(?![a-z0-9])";  // cuối từ
 // Từ so sánh (chuỗi đã bỏ dấu). Cụm dài đứng trước để "không dưới" không bị đọc thành "dưới" (regex lấy chỗ khớp sớm nhất bên trái).
 const LT = "duoi|nho hon|it hon|thap hon|re hon|chua toi|chua den|khong toi|khong den|khong toi muc";
 const LTE = "toi da|khong qua|khong vuot qua|khong vuot|khong hon|khong cao hon|khong lon hon|khong mac hon|khong tren|nhieu nhat|cao nhat|trong vong|max";
-const GT = "tren|hon|cao hon|lon hon|mac hon|nhieu hon|vuot";
+const GT = "tren|hon|cao hon|lon hon|mac hon|nhieu hon|vuot qua|vuot|qua";
 const GTE = "toi thieu|it nhat|thap nhat|khong duoi|khong it hon|khong thap hon|khong nho hon|khong re hon|min";
 const EQ = "dung gia|dung bang|dung|chinh xac|bang dung|bang|vua dung|vua";
 const APPROX = "khoang|tam|tam tam|chung|xap xi|co le|hon kem|quanh|quanh quan|do";
@@ -79,7 +79,11 @@ const withShortNeg = (list: string) => list.replace(/khong /g, "(?:khong|ko|k|kh
 // Ký hiệu, viết sát hay cách số: "<=" / ">=" là một toán tử (đứng trước "<" / ">"); "!=" (từ "≠") ví không biểu diễn được nên hỏi.
 const SYM = "<=|>=|≤|≥|!=|<|>|=";
 const SYM_OP: Record<string, PriceOp | "approx"> = { "<=": "lte", "≤": "lte", ">=": "gte", "≥": "gte", "<": "lt", ">": "gt", "=": "eq", "!=": "approx" };
-const OP_BEFORE = new RegExp(`(?:${W}(${[LT, LTE, GTE, EQ, APPROX, GT].map(withShortNeg).join("|")})|(${SYM}))${FILLER}\\s*$`);
+// Dấu hai chấm giữa toán tử và số ("tổng phải bằng: 500000", "giá: <= 70k") không đổi nghĩa.
+const OP_BEFORE = new RegExp(`(?:${W}(${[LT, LTE, GTE, EQ, APPROX, GT].map(withShortNeg).join("|")})|(${SYM}))${FILLER}\\s*:?\\s*$`);
+// Phủ định đứng trước một từ so sánh: "không được thấp hơn", "đừng vượt quá", "chẳng được dưới", "không thể rẻ hơn", "cấm trên".
+// Nghĩa là chiều ngược lại của từ so sánh, rõ như "không dưới" nên không tô vàng. "đừng" bỏ dấu trùng "đúng": xét chữ gốc.
+const NEG_MODAL = /(?<![a-z0-9])(khong|ko|k|kh|hok|hong|chang|cha|dung|cam)\s+(?:(?:duoc phep|duoc|dc|the|nen|phai|bi|de)\s+){0,2}$/;
 const OP_AFTER = /^\s*(tro xuong|do lai|tro lai|la toi da|la max|la cung|tro len|tro len tren|tro di|la it nhat|la toi thieu)(?![a-z0-9])/;
 const AFTER_OP: Record<string, PriceOp> = { "tro xuong": "lte", "do lai": "lte", "tro lai": "lte", "la toi da": "lte", "la max": "lte", "la cung": "lte",
   "tro len": "gte", "tro len tren": "gte", "tro di": "gte", "la it nhat": "gte", "la toi thieu": "gte" };
@@ -113,6 +117,33 @@ const RANGE_LEAD = /(?<![a-z0-9])(tu|giua|trong khoang|khoang|tam|trong tam|tu k
  * Không dùng "đồng"/"tiền" vì bỏ dấu trùng "đóng tiền điện"; "trăm" phải có số đứng trước để không nhầm "trạm xe". */
 const MONEY_WORDS = /(?<![a-z0-9])(nghin|ngan|trieu|(mot|hai|ba|bon|nam|sau|bay|tam|chin|muoi)\s+tram)(?![a-z0-9])/;
 
+/** "500 000 đồng", "1 250 000đ": nhóm nghìn ngăn bằng dấu cách. Chỉ nối khi có căn cứ là tiền (đơn vị đồng đứng sau, từ so sánh / từ chỉ
+ * tiền đứng trước, "mỗi vé" đứng sau, nằm trong khoảng giá), nên "2 vé 150000 mỗi vé", "lúc 21 30", "số 0900 000 101" không bị gộp.
+ * Nhóm đầu đứng ngay sau "mua / lấy / đặt" là số lượng ("mua 2 150 000đ mỗi vé"), không gộp vào số tiền. */
+const SPACED = /(?<![\d.,])(\d{1,3})((?:[   ]\d{3})+)(?![\d.,]|[   ]\d)/g;
+const QTY_VERB = /(?<![a-z0-9])(?:mua|lay|dat|can|chon|book)\s*$/;
+function joinSpaced(f: Folded): Folded {
+  let s = "", last = 0;
+  const map: number[] = [];
+  const keep = (a: number, b: number) => { s += f.s.slice(a, b); map.push(...f.map.slice(a, b)); };
+  for (const m of f.s.matchAll(SPACED)) {
+    let start = m.index!;
+    const end = start + m[0].length;
+    const before = f.s.slice(Math.max(0, start - 40), start), after = f.s.slice(end);
+    const money = /^\s*(?:dong|vnd|d)(?![a-z])/.test(after) || MONEY_AFTER.test(after) || OP_BEFORE.test(before) || MONEY_BEFORE.test(before)
+      || RANGE_LEAD.test(before) || /(?:-|–|(?<![a-z0-9])(?:den|toi))\s*$/.test(before);
+    if (!money) continue;
+    if (QTY_VERB.test(before) && m[2].length > 4) start += m[1].length + 1;
+    keep(last, start);
+    for (let i = start; i < end; i++) if (!/[   ]/.test(f.s[i])) { s += f.s[i]; map.push(f.map[i]); }
+    last = end;
+  }
+  if (last === 0) return f;
+  keep(last, f.s.length);
+  map.push(f.map[f.s.length]);
+  return { s, map };
+}
+
 const opOf = (raw: string): PriceOp | "approx" => {
   if (SYM_OP[raw]) return SYM_OP[raw];
   const word = raw.replace(NEG_SHORT, "khong ");
@@ -126,13 +157,15 @@ export type PriceMention = { amount: number; op: PriceOp | "approx" | null; scop
   /** Có căn cứ là tiền nhưng chưa chắc số ("giá 500" viết liền, quá nhỏ): ví giữ cách so và hỏi số tiền. */
   unsure?: boolean };
 
-export function findPriceMentions(text: string): { mentions: PriceMention[]; ranges: { lo: PriceMention; hi: PriceMention }[]; folded: Folded } {
-  const f = foldWithMap(text.normalize("NFC"));
+export function findPriceMentions(text: string): { mentions: PriceMention[]; ranges: { lo: PriceMention; hi: PriceMention; loIn: boolean; hiIn: boolean }[];
+  folded: Folded; /** Số có trong câu mà ví biết chắc không phải tiền (mã khách hàng, số thuê bao, "5GB", "2 vé"). */ notMoney: Set<number> } {
+  const raw = text.normalize("NFC");
+  const f = joinSpaced(foldWithMap(raw));
   const s = f.s;
   const out: PriceMention[] = [];
   const scopeAt = (start: number, end: number): PriceMention["scope"] => {
     const [ca, cb] = clauseOf(s, start);
-    const before = s.slice(Math.max(ca, start - 25), start), after = s.slice(end, cb);
+    const before = s.slice(Math.max(ca, start - 40), start), after = s.slice(end, cb);
     if (PER_BEFORE.test(before) || PER_AFTER.test(after)) return "unit";
     return TOTAL.test(s.slice(ca, cb)) ? "total" : null;
   };
@@ -145,7 +178,13 @@ export function findPriceMentions(text: string): { mentions: PriceMention[]; ran
     const word = ob[1] ?? ob[2];
     // "giường tầng dưới 450k": "dưới" chỉ vị trí, không phải so sánh.
     if (/^(tren|duoi)$/.test(word) && POSITION_BEFORE.test(before.slice(0, ob.index!))) return null;
-    return { word, index: ob.index!, before };
+    // "không được thấp hơn 500k" = ≥ 500k: phủ định nằm ngay trước từ so sánh (không phải "đúng" bị bỏ dấu thành "dung").
+    const neg = before.slice(0, ob.index!).match(NEG_MODAL);
+    const at = (i: number) => start - before.length + i;
+    if (neg && !(neg[1] === "dung" && !/^đừng/i.test(raw.slice(f.map[at(neg.index!)], f.map[at(neg.index! + 4)])))) {
+      return { word, index: neg.index!, before, negated: true };
+    }
+    return { word, index: ob.index!, before, negated: false };
   };
   const push = (amount: number, start: number, end: number, unsure = false) => {
     const [, cb] = clauseOf(s, start);
@@ -155,6 +194,7 @@ export function findPriceMentions(text: string): { mentions: PriceMention[]; ran
     const ob = found ? { 1: found.word, index: found.index } : null;
     const oa = after.match(OP_AFTER);
     let op = ob ? opOf(ob[1]) : oa ? AFTER_OP[oa[1]] : null;
+    if (found?.negated && op && op !== "approx") op = INVERT[op];
     let phraseStart = ob ? start - before.length + ob.index! : start, phraseEnd = oa ? end + oa[0].length : end;
     let inverted = false;
     if (op && op !== "approx") {
@@ -172,15 +212,18 @@ export function findPriceMentions(text: string): { mentions: PriceMention[]; ran
   };
   /** Số viết liền không đơn vị ("500000", "125500"): là tiền khi có căn cứ trong câu, không dựa riêng vào số chữ số.
    * Trả "money" (nhận), "unsure" (có căn cứ là tiền nhưng số quá nhỏ, vd "giá 500": hỏi lại) hoặc null (không phải tiền). */
-  const bareKind = (digits: string, start: number, end: number, prevEnd: number | null): "money" | "unsure" | null => {
+  const bareKind = (digits: string, start: number, end: number, prevEnd: number | null): "money" | "unsure" | "not" | null => {
     const [ca, cb] = clauseOf(s, start);
     const before = s.slice(Math.max(ca, start - 40), start), after = s.slice(end, cb);
-    if ((BARE_UNIT_AFTER.test(after) && !MONEY_AFTER.test(after)) || ID_BEFORE.test(before)) return null; // 5GB, 2 vé, 21 giờ, 27/11; mã khách, số thuê bao
-    if (/^0\d{5,}/.test(digits)) return null;                               // số điện thoại, mã có số 0 đứng đầu
+    if ((BARE_UNIT_AFTER.test(after) && !MONEY_AFTER.test(after)) || ID_BEFORE.test(before)) return "not"; // 5GB, 2 vé, 21 giờ, 27/11; mã khách, số thuê bao
+    if (/^0\d{5,}/.test(digits)) return "not";                               // số điện thoại, mã có số 0 đứng đầu
     const amount = Number(digits);
-    const byOp = !!opBefore(start), byKey = MONEY_BEFORE.test(before) || MONEY_AFTER.test(after);
-    // Khoảng không đơn vị: "từ 100000 đến 150000", "100000-150000" (vế đầu cần vế sau, vế sau nối với vế đầu đã nhận)
-    const byRange = (RANGE_LEAD.test(before) || MONEY_IN.test(s.slice(ca, cb))) && /^\s*(?:-|–|den|toi|cho den)\s*\d/.test(after);
+    const byOp = !!opBefore(start) || OP_AFTER.test(after), byKey = MONEY_BEFORE.test(before) || MONEY_AFTER.test(after);
+    // Khoảng không đơn vị: "từ 100000 đến 150000", "100000-150000", "từ 425000 (trở lên) đến dưới 500000" (vế đầu cần vế sau, vế sau
+    // nối với vế đầu đã nhận). "tổng từ 425000" bỏ lửng vẫn là tiền (câu có từ chỉ tiền); bộ đọc sẽ báo khoảng chưa trọn.
+    const moneyClause = MONEY_IN.test(s.slice(ca, cb));
+    const byRange = ((RANGE_LEAD.test(before) || moneyClause) && /^\s*(?:(?:tro len|tro di)\s+)?(?:-|–|den|toi|cho den)(?:\s*[^\s\d]+){0,3}?\s*\d/.test(after))
+      || (RANGE_LEAD.test(before) && moneyClause);
     const joined = prevEnd !== null && RANGE_GAP.test(s.slice(prevEnd, start));
     if (!byOp && !byKey && !byRange && !joined) return null;
     if (amount >= 1000) return "money";
@@ -197,7 +240,7 @@ export function findPriceMentions(text: string): { mentions: PriceMention[]; ran
     sharedSpans.push([start, start + m[0].length]);
   }
   let prevBare: number | null = null;
-  const raw = text.normalize("NFC");
+  const notMoney = new Set<number>();
   for (const m of s.matchAll(AMOUNT)) {
     const [, digits, unit, , , curRaw] = m;
     let whole = m[0];
@@ -214,45 +257,50 @@ export function findPriceMentions(text: string): { mentions: PriceMention[]; ran
       if (!/^\d+$/.test(digits)) continue;
       const bareEnd = start + digits.length;
       const kind = bareKind(digits, start, bareEnd, prevBare);
-      if (!kind) continue;
+      if (kind === "not") notMoney.add(Number(digits));
+      if (!kind || kind === "not") continue;
       prevBare = bareEnd;
       push(Number(digits), start, bareEnd, kind === "unsure");
       continue;
     }
-    if (/^0\d{8,}/.test(digits.replace(/[.,]/g, ""))) continue;  // số điện thoại
+    if (/^0\d{8,}/.test(digits.replace(/[.,]/g, ""))) { notMoney.add(Number(digits.replace(/[.,]/g, ""))); continue; } // số điện thoại
     const amount = parseVnd(s.slice(start, end));
     if (!amount || (!unit && amount < 1000)) continue;
     push(amount, start, end);
   }
   out.sort((a, b) => a.start - b.start);
   // Khoảng: hai số liền nhau nối bằng "đến/-/và", có "từ/giữa/khoảng" đứng trước hoặc dùng gạch nối / "đến".
-  const ranges: { lo: PriceMention; hi: PriceMention }[] = [];
+  // Mỗi đầu giữ từ so sánh của nó: "từ 425k đến dưới 500k" = [425k, 500k); "từ trên 400k tới 500k" = (400k, 500k].
+  // Đầu dưới chỉ nhận >, ≥ (hoặc không có), đầu trên chỉ nhận <, ≤: "từ dưới 400k đến 500k" không phải khoảng, để bộ đọc hỏi.
+  const ranges: { lo: PriceMention; hi: PriceMention; loIn: boolean; hiIn: boolean }[] = [];
   for (let i = 0; i + 1 < out.length; i++) {
     const a = out[i], b = out[i + 1];
-    const gap = s.slice(a.end, b.phraseStart);
-    if (!RANGE_GAP.test(gap) || (b.op !== null && b.op !== "approx")) continue;
-    const lead = s.slice(Math.max(0, a.start - 20), a.start);
+    const gap = s.slice(Math.max(a.end, a.phraseEnd), b.phraseStart);
+    if (!RANGE_GAP.test(gap) || !(b.op === null || b.op === "approx" || b.op === "lt" || b.op === "lte")) continue;
+    if (!(a.op === null || a.op === "approx" || a.op === "gt" || a.op === "gte") || a.inverted || b.inverted) continue;
+    const lead = s.slice(Math.max(0, a.phraseStart - 20), a.phraseStart);
     const led = RANGE_LEAD.test(lead) || a.op === "approx";
     if (!led && !/^\s*(?:-|–|den|toi|cho den)\s*$/.test(gap)) continue; // "100k và 200k" không có "từ/giữa" thì không phải khoảng
-    if (a.op !== null && a.op !== "approx") continue;
     const m = lead.match(RANGE_LEAD);
-    a.phraseStart = m ? a.start - (lead.length - m.index!) : a.phraseStart;
+    a.phraseStart = m ? a.phraseStart - (lead.length - m.index!) : a.phraseStart;
+    ranges.push({ lo: a, hi: b, loIn: a.op !== "gt", hiIn: b.op !== "lt" });
     a.op = null; b.op = null;
     b.scope = a.scope = a.scope ?? b.scope;
-    ranges.push({ lo: a, hi: b });
     i++;
   }
-  return { mentions: out, ranges, folded: f };
+  return { mentions: out, ranges, folded: f, notMoney };
 }
 
 /** Điều kiện giá đọc được: cond đủ (op + số) hoặc chỉ có số khi "tầm/khoảng" (chưa có cách so, thẻ hỏi). */
 /** inverted: đọc từ vế từ chối ("đừng lấy vé dưới 400k" -> ≥ 400k), ví tô vàng để người dùng xem lại. */
 /** unsure: có căn cứ là tiền nhưng chưa chắc số ("giá 500"): ví giữ cách so, để trống số tiền và hỏi. */
+/** partial: vế giá còn phần bộ đọc chưa giải thích được (khoảng bỏ lửng "từ 425k", số tiền thừa cùng vế, phủ định hay ngoại lệ chưa hiểu):
+ *  không coi phần đọc được là toàn bộ yêu cầu; ev là cả vế câu để nêu lại cho người dùng. */
 export type PriceRead = { cond: PriceCond | { amountVnd: number }; scope: "unit" | "total" | null; stated: boolean; approx: boolean; ev: Evidence;
-  inverted?: boolean; unsure?: boolean };
+  inverted?: boolean; unsure?: boolean; partial?: Evidence };
 export type PriceVerdict =
   | { kind: "none"; moneyWords: boolean }
-  | { kind: "read"; items: PriceRead[] }
+  | { kind: "read"; items: PriceRead[]; /** Mức người dùng tự rút lại ("900k, à không, tối đa 800k"). */ retracted?: number[] }
   | { kind: "clarify"; reason: "multiple"; ev: Evidence; amounts: number[] };
 
 /** Đọc mọi điều kiện giá trong câu gốc: toán tử, khoảng, phạm vi (mỗi vé / tổng). singleUnit: mua đúng một phần thì giá mỗi vé là tổng.
@@ -268,16 +316,18 @@ export function readPrices(text: string, opts: { singleUnit?: boolean } = {}): P
   for (let i = mentions.length - 1; i > 0; i--) {
     if (CORRECTION.test(folded.s.slice(mentions[i - 1].end, mentions[i].phraseStart))) { mentions = mentions.slice(i); break; }
   }
+  const retracted = found.mentions.filter((m) => !mentions.includes(m)).map((m) => m.amount);
   const live = new Set(mentions);
   if (opts.singleUnit) for (const m of mentions) if (m.scope === "unit") m.scope = "total";
-  type Item = PriceRead & { at: number };
+  type Item = PriceRead & { at: number; ps: number };
   const items: Item[] = [];
   const used = new Set<PriceMention>();
   for (const r of found.ranges) {
     if (!live.has(r.lo) || !live.has(r.hi)) continue;
     used.add(r.lo); used.add(r.hi);
-    items.push({ cond: { op: "range", min: { amountVnd: r.lo.amount, inclusive: true }, max: { amountVnd: r.hi.amount, inclusive: true } },
-      scope: opts.singleUnit && r.lo.scope === "unit" ? "total" : r.lo.scope, stated: true, approx: false, ev: ev(r.lo.phraseStart, r.hi.phraseEnd), at: r.lo.start });
+    items.push({ cond: { op: "range", min: { amountVnd: r.lo.amount, inclusive: r.loIn }, max: { amountVnd: r.hi.amount, inclusive: r.hiIn } },
+      scope: opts.singleUnit && r.lo.scope === "unit" ? "total" : r.lo.scope, stated: true, approx: false, ev: ev(r.lo.phraseStart, r.hi.phraseEnd), at: r.lo.start,
+      ps: r.lo.phraseStart });
   }
   const rest = mentions.filter((m) => !used.has(m));
   // Cùng phạm vi: một vế dưới (>, ≥) và một vế trên (<, ≤) thành khoảng ("trên 100k nhưng dưới 150k", "không dưới 100k, không quá 150k").
@@ -294,13 +344,14 @@ export function readPrices(text: string, opts: { singleUnit?: boolean } = {}): P
     used.add(lo); used.add(hi);
     const [a, b] = lo.start < hi.start ? [lo, hi] : [hi, lo];
     items.push({ cond: { op: "range", min: { amountVnd: lo.amount, inclusive: lo.op === "gte" }, max: { amountVnd: hi.amount, inclusive: hi.op === "lte" } },
-      scope: lo.scope, stated: true, approx: false, ev: ev(a.phraseStart, b.phraseEnd), at: a.start, ...(lo.inverted || hi.inverted ? { inverted: true } : {}),
+      scope: lo.scope, stated: true, approx: false, ev: ev(a.phraseStart, b.phraseEnd), at: a.start, ps: a.phraseStart,
+      ...(lo.inverted || hi.inverted ? { inverted: true } : {}),
       ...(lo.unsure || hi.unsure ? { unsure: true } : {}) });
   }
   for (const m of rest) {
     if (used.has(m)) continue;
     items.push({ cond: m.op && m.op !== "approx" ? { op: m.op, amountVnd: m.amount } : { amountVnd: m.amount }, scope: m.scope,
-      stated: m.op !== null && m.op !== "approx", approx: m.op === "approx", ev: ev(m.phraseStart, m.phraseEnd), at: m.start,
+      stated: m.op !== null && m.op !== "approx", approx: m.op === "approx", ev: ev(m.phraseStart, m.phraseEnd), at: m.start, ps: m.phraseStart,
       ...(m.inverted ? { inverted: true } : {}), ...(m.unsure ? { unsure: true } : {}) });
   }
   items.sort((a, b) => a.at - b.at);
@@ -308,6 +359,24 @@ export function readPrices(text: string, opts: { singleUnit?: boolean } = {}): P
   // Mức "tầm/khoảng" đi cùng một điều kiện có từ so sánh cũng chỉ là giá tham khảo ("giá tầm 400k một vé, tổng tối đa 800k").
   let keep = items.some((x) => x.stated) ? items.filter((x) => x.stated) : items.some((x) => x.approx) ? items.filter((x) => x.approx) : items;
   keep = [...new Map(keep.map((x) => [`${x.scope}|${JSON.stringify(x.cond)}`, x])).values()];
+  // Phần chưa giải thích được trong vế giá (xem PriceRead.partial). Chỉ xét trong cùng vế câu để "vé 450k, tối đa 900k cho cả hai"
+  // (giá tham khảo ở vế khác) vẫn đọc như trước.
+  const s = folded.s;
+  const isOpen = (y: Item) => !("op" in y.cond) && !y.approx && RANGE_OPEN.test(s.slice(Math.max(clauseOf(s, y.at)[0], y.ps - 12), y.ps));
+  for (const x of keep) {
+    const [ca, cb] = clauseOf(s, x.at);
+    const sameClause = (y: Item) => y.at >= ca && y.at < cb;
+    const fits = (y: Item) => y.scope === x.scope || y.scope === null || x.scope === null;
+    // Mức bị bỏ: cùng vế câu, hoặc là đầu "từ X" bỏ lửng ở bất kỳ đâu (không bao giờ là giá tham khảo).
+    const left = items.filter((y) => !keep.includes(y) && !y.approx && fits(y) && (sameClause(y) || isOpen(y))
+      && !keep.some((k) => JSON.stringify(k.cond) === JSON.stringify(y.cond)));
+    const neg = NEG_LEFT.test(s.slice(Math.max(ca, x.ps - 30), x.ps));
+    const except = EXCEPTION.test(s.slice(ca, cb));
+    if (isOpen(x) || left.length || neg || except) {
+      const spans = [x, ...left].map((y) => clauseOf(s, y.at));
+      x.partial = ev(Math.min(...spans.map((p) => p[0])), Math.max(...spans.map((p) => p[1])));
+    }
+  }
   // Một mức chưa rõ phạm vi đi cùng một mức đã rõ: mức còn lại là phạm vi kia ("2 vé đúng 150k, tổng tối đa 300k").
   const nulls = keep.filter((x) => x.scope === null);
   if (keep.length === 2 && nulls.length === 1) {
@@ -323,8 +392,16 @@ export function readPrices(text: string, opts: { singleUnit?: boolean } = {}): P
     }
   }
   return { kind: "read", items: keep.map((x) => ({ cond: x.cond, scope: x.scope, stated: x.stated, approx: x.approx, ev: x.ev,
-    ...(x.inverted ? { inverted: true } : {}), ...(x.unsure ? { unsure: true } : {}) })) };
+    ...(x.inverted ? { inverted: true } : {}), ...(x.unsure ? { unsure: true } : {}), ...(x.partial ? { partial: x.partial } : {}) })),
+    ...(retracted.length ? { retracted } : {}) };
 }
+
+/** "từ 425k" / "giữa 400k" bỏ lửng: mới có một đầu của khoảng. */
+const RANGE_OPEN = /(?<![a-z0-9])(?:tu|giua)\s*$/;
+/** Phủ định còn sót ngay trước cụm giá (chưa được đọc thành từ so sánh hay vế từ chối): "không phải tầm…", "chưa chắc dưới…". */
+const NEG_LEFT = /(?<![a-z0-9])(?:khong|ko|chang|cam|chua|tru)(?:\s+[a-z0-9]+)?\s*$/;
+/** Ngoại lệ, lựa chọn khác trong cùng vế giá: "dưới 300k hoặc trên 500k", "tối đa 500k trừ khi…". */
+const EXCEPTION = /(?<![a-z0-9])(?:hoac|tru khi|ngoai tru|tru phi|tru truong hop|neu khong|ngoai le|ke ca khi)(?![a-z0-9])/;
 
 /** Từ so sánh đứng trước cụm tiền bằng chữ đầu tiên ("tối đa năm trăm nghìn" -> lte); không có thì undefined. */
 function opBeforeMoneyWords(text: string): PriceOp | "approx" | undefined {
@@ -462,6 +539,21 @@ const MISSING_ALIASES: Record<string, string[]> = {
   seatsAdjacent: ["seatsAdjacent"], noCombo: ["noCombo", "combo", "combo_text"], autoRenew: ["autoRenew", "renew", "renew_text"],
 };
 
+/** Cách hiểu của AI có giữ nguyên phần ví đọc chắc không: cùng cận (số, chiều, gồm biên hay không); số trơn / "từ X" thì AI phải dùng X
+ *  làm đầu dưới hoặc mức "=". Dùng để quyết định có đề xuất cách hiểu của AI khi ví chỉ đọc được một phần. */
+function compatible(code: PriceRead["cond"], ai: PriceCond): boolean {
+  type B = { a: number; inc: boolean } | undefined;
+  const ends = (c: PriceCond): { lo: B; hi: B } => c.op === "range"
+    ? { lo: { a: c.min.amountVnd, inc: c.min.inclusive }, hi: { a: c.max.amountVnd, inc: c.max.inclusive } }
+    : { lo: c.op === "gt" || c.op === "gte" || c.op === "eq" ? { a: c.amountVnd, inc: c.op !== "gt" } : undefined,
+        hi: c.op === "lt" || c.op === "lte" || c.op === "eq" ? { a: c.amountVnd, inc: c.op !== "lt" } : undefined };
+  const same = (x: B, y: B) => !x || (!!y && x.a === y.a && x.inc === y.inc);
+  if (!("op" in code)) { const e = ends(ai); return e.lo?.a === code.amountVnd; }
+  if (code.op !== "range" && code.op === "eq") return ai.op === "eq" && ai.amountVnd === code.amountVnd;
+  const c = ends(code as PriceCond), a = ends(ai);
+  return same(c.lo, a.lo) && same(c.hi, a.hi);
+}
+
 export function applyIntent(draft: Draft, text: string): Draft & { intent: IntentReport } {
   const c = { ...draft.conditions };
   const service = draft.service;
@@ -503,10 +595,28 @@ export function applyIntent(draft: Draft, text: string): Draft & { intent: Inten
     return [x?.amountVnd, x?.min?.amountVnd, x?.max?.amountVnd].filter((n): n is number => typeof n === "number");
   };
   const inText = (n: number) => {
-    const plain = String(n), grouped = plain.replace(/\B(?=(\d{3})+(?!\d))/g, "[.,]");
+    const plain = String(n), grouped = plain.replace(/\B(?=(\d{3})+(?!\d))/g, "[.,\\s]");
     return new RegExp(`(?<![\\d.,])(?:${plain}|${grouped})(?!\\d)`).test(text);
   };
   const pv = readPrices(text, { singleUnit: ticket && qty === 1 });
+  /** Số tiền ví đã đọc được trong câu (kể cả mức tham khảo bị bỏ). */
+  // Số tiền ví dùng trong cách đọc của mình, cộng số ví biết chắc không phải tiền (mã khách hàng, số thuê bao...: AI lấy nhầm thì
+  // vẫn sửa như trước). AI dùng một số có trong câu ngoài tập này (kể cả mức ví đọc thấy rồi bỏ) là dấu hiệu ví đọc thiếu.
+  const scan = findPriceMentions(text);
+  const readAmounts = new Set([...(pv.kind === "read" ? [...pv.items.flatMap((it) => amountsOf(it.cond)), ...(pv.retracted ?? [])] : []), ...scan.notMoney]);
+  /** Số tiền có trong câu: viết nguyên số, hoặc là một mức ví đã thấy ("450k", "1 triệu 2"). */
+  const inSentence = (n: number) => inText(n) || scan.mentions.some((m) => m.amount === n);
+  /** Số có trong câu mà bộ đọc không nhận ra là tiền (cũng không biết chắc là số khác): dấu hiệu ví đọc thiếu một vế. */
+  const unseen = (n: number) => inText(n) && !scan.mentions.some((m) => m.amount === n) && !scan.notMoney.has(n);
+  /** Tên đại lượng trong câu đề xuất: "425.000đ ≤ tổng < 500.000đ". */
+  const noun = (k: PriceField) => k === "unitPrice" ? "mỗi vé" : k === "pendingPrice" ? "giá"
+    : service === "mobile_data" ? "giá gói" : isBill ? "tổng hóa đơn" : "tổng";
+  /** Vế chưa trọn mà chưa có đề xuất đáng tin: giữ phần chắc chắn ("từ 425k" -> khoảng có đầu dưới 425k, đầu trên để trống),
+   *  còn lại chỉ giữ cách so; luôn chưa đủ để xác nhận. */
+  const partialDraft = (it: PriceRead): PriceDraft => {
+    if (!("op" in it.cond)) return { op: "range", min: { amountVnd: it.cond.amountVnd, inclusive: true }, max: { inclusive: true } };
+    return opOnly(it.cond) as PriceDraft;
+  };
   const dropAll = () => { for (const k of PRICE_FIELDS) delete c[k]; unassume("budget"); unassume("unitPrice"); unassume("pendingPrice"); };
   if (pv.kind === "read") {
     const next: Partial<Record<PriceField, { item: PriceRead; value: PriceRead["cond"] }>> = {};
@@ -528,6 +638,16 @@ export function applyIntent(draft: Draft, text: string): Draft & { intent: Inten
       const want = next[k];
       unassume(k);
       if (!want) {
+        const aiValid = PriceCond.safeParse(ai[k]);
+        if (aiValid.success && amountsOf(aiValid.data).some((n) => inSentence(n) && !readAmounts.has(n))) {
+          // AI đọc một điều kiện từ số tiền có trong câu mà ví không dùng: không âm thầm bỏ, hỏi kèm cách hiểu của AI.
+          c[k] = opOnly(aiValid.data);
+          unassume(k);
+          ask(k, { question: `Ví chưa đọc chắc ${fieldName(k).toLowerCase()} trong câu (AI đọc: ${priceSentence(aiValid.data, noun(k))}): kiểm tra rồi chọn`,
+            ...(k !== "pendingPrice" ? { suggest: { label: `Dùng ${priceSentence(aiValid.data, noun(k))}`, value: aiValid.data } } : {}) });
+          check({ field: k, status: "clarify", ai: ai[k], value: c[k], note: "ai_extra" });
+          continue;
+        }
         if (ai[k] !== undefined) {
           delete c[k];
           check({ field: k, status: "corrected", ai: ai[k], value: undefined, note: "AI đặt sai phạm vi giá" });
@@ -536,6 +656,24 @@ export function applyIntent(draft: Draft, text: string): Draft & { intent: Inten
         continue;
       }
       const { item, value } = want;
+      // AI dùng một số có trong câu mà bộ đọc không nhận ra là tiền: phần ví đọc được có thể chỉ là một vế. Không ghi đè cách hiểu của AI
+      // bằng một vế. Số ví đã thấy và có lý do bỏ (giá tham khảo, mức người dùng rút lại) thì vẫn sửa theo câu như trước.
+      const aiValid = PriceCond.safeParse(ai[k]);
+      const aiExtra = aiValid.success && JSON.stringify(aiValid.data) !== JSON.stringify(value) && amountsOf(aiValid.data).some(unseen);
+      if ((item.partial || aiExtra) && !item.unsure) {
+        // Vế giá chưa đọc trọn: chưa chốt. Đề xuất cách hiểu của AI khi khớp phần ví đọc được và số có trong câu; không thì để người dùng
+        // nhập phần còn thiếu. Trường để ở dạng chưa đủ (giữ cách so / cận đã biết, bỏ số) để route xác nhận chặn tới khi người dùng chốt.
+        const ev = item.partial ?? item.ev;
+        const proposal = aiValid.success && amountsOf(aiValid.data).every(inSentence) && compatible(item.cond, aiValid.data) ? aiValid.data : null;
+        c[k] = proposal ? opOnly(proposal) : partialDraft(item);
+        unassume(k);
+        ask(k, proposal
+          ? { question: `“${ev.text}”: ví chưa đọc trọn điều kiện giá. Cách hiểu đề xuất ${priceSentence(proposal, noun(k))}: bấm dùng nếu đúng, hoặc sửa tại ô`,
+            suggest: { label: `Dùng ${priceSentence(proposal, noun(k))}`, value: proposal } }
+          : { question: `“${ev.text}”: ví chưa đọc trọn điều kiện giá. Nhập đủ điều kiện (cách so, số tiền, các cận) tại ô` });
+        check({ field: k, status: "clarify", ai: ai[k], value: c[k], evidence: ev, note: "partial" });
+        continue;
+      }
       const same = ai[k] !== undefined && JSON.stringify(ai[k]) === JSON.stringify(value);
       c[k] = value;
       if (same) check({ field: k, status: item.stated ? "verified" : "unverified", ai: ai[k], value, evidence: item.ev });
@@ -606,7 +744,7 @@ export function applyIntent(draft: Draft, text: string): Draft & { intent: Inten
   } else if (pv.moneyWords && isBill) {
     // Điện/nước: câu có nói tiền bằng chữ mà AI không đọc ra hạn mức. Không coi là "không đặt điều kiện": hỏi trước khi xác nhận.
     c.budget = {};
-    ask("budget", { question: "Câu có nói số tiền nhưng chưa đọc được điều kiện: nhập hạn mức, hoặc bỏ chọn nếu không cần" });
+    ask("budget", { question: "Câu có nói số tiền nhưng chưa đọc được điều kiện: nhập hạn mức tại ô (muốn bỏ thì sửa câu rồi Phân tích lại)" });
     check({ field: "budget", status: "clarify", note: "money_words" });
   } else check({ field: "budget", status: "not_mentioned" });
 

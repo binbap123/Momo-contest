@@ -39,7 +39,7 @@ Báo cáo ghi ra `eval/results/parse-<ngày>.md` và `eval/results/verify-<ngày
 
 ## Điều kiện giá (model thật, chưa chạy)
 
-- Bộ câu `eval/price-cases.ts` (37 câu, cả 5 dịch vụ, gồm ký hiệu và số viết liền): cách nói **chưa dùng** trong `tests/price-language.test.ts`. Gồm:
+- Bộ câu `eval/price-cases.ts` (43 câu, cả 5 dịch vụ, gồm ký hiệu, số viết liền, số có dấu cách, khoảng có từ so sánh, phủ định): cách nói **chưa dùng** trong `tests/price-language.test.ts`. Gồm:
   - đủ <, ≤, >, ≥, = và khoảng gồm / không gồm biên;
   - "tầm / chừng", câu chưa rõ mỗi vé hay tổng, hai mức tiền;
   - bẫy "tầng trên", "ít nhất 3GB";
@@ -55,7 +55,7 @@ Báo cáo ghi ra `eval/results/parse-<ngày>.md` và `eval/results/verify-<ngày
   `eval/results/price-<ngày>.md`. Lệnh này tốn lượt gọi.
 - `tests/eval-price.test.ts` chỉ kiểm tra bộ câu viết đúng và hàm chấm, **không gọi model**. Tới nay **chưa chạy** với model thật nên
   chưa có số liệu.
-- Kiểm tra riêng phần code, với đầu ra AI giả lập không có giá: bộ đọc câu đúng 37/37. Con số này không thay cho số liệu model thật.
+- Kiểm tra riêng phần code, với đầu ra AI giả lập không có giá: bộ đọc câu đúng 43/43. Con số này không thay cho số liệu model thật.
 
 ## Phần B
 

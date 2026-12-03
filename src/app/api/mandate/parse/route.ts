@@ -9,6 +9,7 @@ import { parseRequest } from "@/core/parseRequest";
 import { preselectForDraft } from "@/services/utility/lookup";
 import { withSessionData } from "@/core/session-data";
 import { retireMandate } from "@/core/replace";
+import { PRICE_REVIEW_KEY, reviewOf } from "@/core/price-review";
 
 // Chuỗi AI (Gemini rồi Groq) có hạn chót 30 giây (LLM_DEADLINE_MS); chừa thêm cho bước tra database và lưu bản nháp.
 export const maxDuration = 60;
@@ -42,9 +43,12 @@ export async function POST(req: Request) {
 
   // Sửa so với code mẫu: mẫu chưa có đoạn lưu mandate và biến mandateId; lưu bản nháp ở đây.
   // conditions có thể chưa đủ trường khi còn missing; route confirm kiểm tra lại bằng Zod trước khi xác nhận.
+  // Trường giá đã nói mà ví chưa đọc trọn: lưu câu hỏi và cách hiểu đề xuất cùng bản nháp; route xác nhận đòi trường đó phải được chốt
+  // (core/price-review.ts), route đọc lại trả lại để thẻ hiện đúng như lúc vừa phân tích.
+  const review = check.success ? null : reviewOf(draft.conditions, draft.intent?.clarify);
   const [row] = await db.insert(mandates).values({
     sessionId, service: draft.service ?? "unknown", rawText: text,
-    conditions: (check.success ? check.data : draft.conditions) as Conditions, status: "draft",
+    conditions: (check.success ? check.data : { ...draft.conditions, ...(review ? { [PRICE_REVIEW_KEY]: review } : {}) }) as Conditions, status: "draft",
   }).returning({ id: mandates.id });
 
   return Response.json({ mandateId: row.id, conditions: check.success ? check.data : draft.conditions,
