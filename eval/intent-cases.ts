@@ -37,10 +37,11 @@ export const INTENT_CASES: IntentCase[] = [
   { id: "NS-03", group: "ngân sách", text: `${bus}, dưới 900k`, ai: BUS({ budget_text: "900k" }), expect: { budget: { op: "lt", amountVnd: 900_000 } } },
   { id: "NS-04", group: "ngân sách", text: `${bus}, tối đa 900k`, ai: BUS({ budget_text: "tối đa 800k" }), expect: { budget: { op: "lte", amountVnd: 900_000 } } },
   { id: "NS-05", group: "ngân sách", text: bus, ai: BUS({ budget_text: "tối đa 1 triệu" }), expect: { budget: ABSENT }, ask: ["budget"] },
+  // Giá mỗi vé giờ là điều kiện riêng (unitPrice), không gộp thành tổng và không phải hỏi lại.
   { id: "NS-06", group: "ngân sách", text: `${bus}, mỗi vé dưới 450k`, ai: BUS({ budget_text: "dưới 900k" }),
-    expect: { budget: ABSENT }, ask: ["budget"], unsupported: true },
+    expect: { budget: ABSENT, unitPrice: { op: "lt", amountVnd: 450_000 } } },
   { id: "NS-07", group: "ngân sách", text: `${bus}, 900k, à không, tối đa 800k`, ai: BUS({ budget_text: "900k" }), expect: { budget: { op: "lte", amountVnd: 800_000 } } },
-  { id: "NS-08", group: "ngân sách", text: `${bus}, khoảng 900k`, ai: BUS({ budget_text: "tối đa 900k" }), expect: { budget: ABSENT }, ask: ["budget"] },
+  { id: "NS-08", group: "ngân sách", text: `${bus}, khoảng 900k`, ai: BUS({ budget_text: "tối đa 900k" }), expect: { budget: { amountVnd: 900_000 } }, ask: ["budget"] }, // giữ số, hỏi cách so
   { id: "NS-09", group: "ngân sách", text: `${bus}, tối đa 1tr5`, ai: BUS({ budget_text: "tối đa 1tr5" }), expect: { budget: { op: "lte", amountVnd: 1_500_000 } } },
   { id: "NS-10", group: "ngân sách", text: "tim 2 ve tu tphcm di da lat thu bay toi da 900k", ai: BUS({ origin: "tphcm", destination: "da lat", date_text: "thu bay", budget_text: "toi da 900k" }),
     expect: { budget: { op: "lte", amountVnd: 900_000 }, origin: "TP.HCM", destination: "Đà Lạt" } },
@@ -59,7 +60,7 @@ export const INTENT_CASES: IntentCase[] = [
   { id: "NS-17", group: "ngân sách", text: "Thanh toán tiền điện nhà mẹ kỳ tháng 10/2026.", ai: { service: "electricity", place_alias: "nhà mẹ", period_text: "kỳ tháng 10/2026", budget_text: "tối đa 500k", missing: [] },
     expect: { budget: ABSENT } },
   { id: "NS-18", group: "ngân sách", text: "Đóng tiền nước căn hộ của tôi, khoảng 300k thôi", ai: { service: "water", place_alias: "căn hộ của tôi", budget_text: "tối đa 300k", missing: [] },
-    expect: { budget: { op: "lte" } }, ask: ["budget"] },
+    expect: { budget: { amountVnd: 300_000 } }, ask: ["budget"] }, // "khoảng": giữ số, hỏi cách so (không tự thành ≤ hay =)
   { id: "NS-19", group: "ngân sách", text: "Đóng tiền nước căn hộ của tôi, tối đa 300k", ai: { service: "water", place_alias: "căn hộ của tôi", missing: [] },
     expect: { budget: { op: "lte", amountVnd: 300_000 } } },
   { id: "NS-20", group: "ngân sách", text: `${data}, dưới 100k cả tuần, không tự gia hạn`, ai: DATA({ budget_text: "tối đa 100k", renew_text: "không tự gia hạn" }),

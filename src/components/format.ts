@@ -1,5 +1,6 @@
 // Định dạng hiển thị phía trình duyệt (không import core/normalize để bundle client khỏi kéo danh mục dịch vụ).
 import type { Service, Verdict } from "./types";
+import { PriceCond, priceLabel } from "@/core/price";
 
 export const vnd = (n: number) => `${new Intl.NumberFormat("vi-VN").format(n)}đ`;
 
@@ -9,14 +10,11 @@ export const SERVICE_LABEL: Record<Service, string> = {
 
 export const SERVICE_ICON: Record<Service, string> = { bus: "🚌", movie: "🎬", electricity: "⚡", water: "💧", mobile_data: "📶" };
 
-/** Phép so sánh ngân sách mà dữ liệu hỗ trợ (lt, lte): ký hiệu hiển thị và tên đọc cho trình đọc màn hình. */
-export const BUDGET_OP: Record<"lt" | "lte", { symbol: string; name: string }> = {
-  lte: { symbol: "≤", name: "tối đa" },
-  lt: { symbol: "<", name: "dưới" },
-};
-/** { op: "lt", amountVnd: 900000 } -> "< 900.000đ". Thiếu op thì coi như lte (mặc định của dữ liệu). */
-export function budgetLabel(b: { op?: "lt" | "lte"; amountVnd: number }): string {
-  return `${BUDGET_OP[b.op === "lt" ? "lt" : "lte"].symbol} ${vnd(b.amountVnd)}`;
+/** Điều kiện giá (core/price.ts) thành chữ: "≤ 900.000đ", "= 150.000đ", "≥ 100.000đ và < 150.000đ". Chưa đủ (vd "tầm 150k"
+ * chưa chọn cách so, khoảng thiếu một đầu) thì trả undefined để tóm tắt không hiện như đã chốt. */
+export function budgetLabel(b: unknown): string | undefined {
+  const r = PriceCond.safeParse(b);
+  return r.success ? priceLabel(r.data) : undefined;
 }
 
 export const VERDICT_LABEL: Record<Verdict, string> = { MATCH: "KHỚP", CLARIFY: "CẦN LÀM RÕ", BLOCK: "CHẶN" };
@@ -67,7 +65,9 @@ export function detailValue(key: string, v: unknown): string {
 
 /** Tên trường trên thẻ ủy quyền (khớp khóa conditions và đường dẫn Zod trong `missing`). */
 export const FIELD_LABEL: Record<string, string> = {
-  service: "Dịch vụ", budget: "Ngân sách", "budget.amountVnd": "Ngân sách", "budget.op": "Cách tính ngân sách",
+  service: "Dịch vụ", budget: "Điều kiện giá", "budget.amountVnd": "Điều kiện giá", "budget.op": "Cách so giá",
+  "budget.min": "Giá thấp nhất", "budget.max": "Khoảng giá", unitPrice: "Giá mỗi vé", "unitPrice.max": "Khoảng giá mỗi vé",
+  pendingPrice: "Giá áp cho mỗi vé hay tổng tiền",
   origin: "Điểm đi", destination: "Điểm đến", date: "Ngày", departFrom: "Khởi hành từ", departTo: "Khởi hành đến",
   quantity: "Số vé", seatsAdjacent: "Ghế cạnh nhau", deck: "Tầng", operatorIds: "Nhà xe",
   zone: "Khu vực ghế", position: "Cửa sổ / lối đi", seatNote: "Yêu cầu vị trí khác", format: "Định dạng",

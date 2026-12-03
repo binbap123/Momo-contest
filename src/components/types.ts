@@ -25,17 +25,8 @@ export type MandateDraft = {
   billPick?: "one" | "all";
   /** Ví đã tự chọn theo quyền người dùng giao (vd kỳ hóa đơn nào): nêu để người dùng xem lại. */
   autoNote?: string;
-  /** Lời nhắn sau câu trả lời bổ sung gần nhất (chỉ ở giao diện). */
-  replyNote?: string;
-  /** Đổi khi câu trả lời bổ sung cập nhật bản nháp, để dựng lại thẻ (chỉ ở giao diện). */
-  rev?: number;
 };
 
-/** /api/mandate/reply: điều kiện sau câu trả lời bổ sung. note: ví chưa cập nhật gì và nói lý do. */
-export type ReplyResponse = {
-  conditions: Conditions; missing: string[]; corrections: { field: string; message: string }[];
-  clarify: Record<string, { question: string }>; note?: string; autoNote?: string;
-};
 
 export type Confirmed = { mandateId: string; version: number; status: string; expiresAt: string; conditions: Conditions };
 

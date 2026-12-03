@@ -8,17 +8,20 @@ import { jsonError, readBody } from "@/core/http";
 import { parseRequest } from "@/core/parseRequest";
 import { preselectForDraft } from "@/services/utility/lookup";
 import { withSessionData } from "@/core/session-data";
+import { retireMandate } from "@/core/replace";
 
 // Chuỗi AI (Gemini rồi Groq) có hạn chót 30 giây (LLM_DEADLINE_MS); chừa thêm cho bước tra database và lưu bản nháp.
 export const maxDuration = 60;
 
-const Body = z.object({ sessionId: z.uuid(), text: z.string().trim().min(1).max(500) });
+// replaces: giấy ủy quyền đang hiện trên màn hình khi người dùng bấm "Phân tích lại"; bị thay ngay, kể cả khi phân tích lỗi.
+const Body = z.object({ sessionId: z.uuid(), text: z.string().trim().min(1).max(500), replaces: z.uuid().optional() });
 
 export async function POST(req: Request) {
   const body = await readBody(req, Body);
   if ("error" in body) return body.error;
-  const { sessionId, text } = body.data;
+  const { sessionId, text, replaces } = body.data;
   return withSessionData(sessionId, async () => {
+  await retireMandate(sessionId, replaces);
 
   // Câu mẫu dùng đầu ra lưu sẵn, không tốn lượt gọi (hướng dẫn bước 4, tiết kiệm quota).
   // Câu khác tốn một lượt của phiên rồi qua chuỗi Gemini -> Groq; không được thì giao diện mở nhập tay.

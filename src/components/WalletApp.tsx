@@ -5,7 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useEffectEvent, useR
 import { usePathname, useRouter } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
-import type { Catalog, Conditions, Confirmed, MandateDraft, Order, ReplyResponse, SearchResult, Service, SessionState } from "./types";
+import type { Catalog, Conditions, Confirmed, MandateDraft, Order, SearchResult, Service, SessionState } from "./types";
 import { FIELD_LABEL, SERVICE_LABEL, dateTime, vnd } from "./format";
 import { api } from "./api";
 import { MandateCard } from "./MandateCard";
@@ -45,6 +45,8 @@ function writeFlowUrl(p: FlowParams, mode: "push" | "replace") {
 /** Giấy ủy quyền đọc lại theo mã (/api/mandate/view). */
 type MandateView = Confirmed & { rawText: string; missing: string[] };
 const LINK_GONE = "Không mở được liên kết: giấy ủy quyền thuộc phiên khác hoặc đã bị xóa khi đặt lại dữ liệu.";
+const LINK_REPLACED = "Giấy ủy quyền trong liên kết đã được thay bằng yêu cầu phân tích lại sau đó.";
+const MOMO_WAIT = "Đang chờ MoMo xác nhận đơn hiện tại. Có kết quả rồi hãy phân tích lại.";
 
 /** Trạng thái ví cho các trang con trong cùng layout (Công cụ thử nghiệm). Chỉ đọc và vài hành động có sẵn của ví. */
 export type WalletContextValue = {
@@ -183,8 +185,15 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
     return () => { cancelled = true; };
   }, [refresh, createSession]);
 
+  // Mỗi lần dựng luồng mới (giao việc, phân tích lại, nhập tay, mở liên kết) tăng số này; phản hồi của yêu cầu gửi trước đó
+  // đến muộn thì bị bỏ, không ghi đè giấy ủy quyền / kết quả tìm / đơn của luồng mới.
+  const flowGen = useRef(0);
+  const stale = (gen: number) => gen !== flowGen.current;
+
   function clearFlow() {
+    flowGen.current += 1;
     setFlow((f) => f + 1);
+    setParsing(false); setConfirming(false); setSearching(false); setOrdering(false); // yêu cầu đang chạy của luồng cũ bị bỏ
     setDraft(null); setConfirmed(null); setConfirmError(null); setMandateDirty(false); setSupplierSent(null); setSupplierView(null);
     setSearch(null); setSearchError(null); setSelected(null);
     setOrder(null); setOrderError(null);
@@ -208,15 +217,27 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
 
   // ------------------------------------------------------------ Luồng
 
+  /** Giấy ủy quyền đang hiện, bị thay khi phân tích lại / nhập tay. Đang chờ MoMo thì không thay (tiền về sẽ đối chiếu giấy này). */
+  function beginReplace(): { ok: true; replaces?: string } | { ok: false } {
+    if (momoPending) { setParseError({ message: MOMO_WAIT, manual: false }); return { ok: false }; }
+    const replaces = confirmed?.mandateId ?? draft?.mandateId;
+    clearFlow(); // xác nhận, kết quả tìm và đơn cũ hết hiệu lực ngay khi bắt đầu; câu đang gõ vẫn giữ trong ô
+    return { ok: true, ...(replaces ? { replaces } : {}) };
+  }
+
   async function submit() {
     const text = composer.current?.get() ?? "";
     if (!sessionId || !text.trim()) return;
+    const begin = beginReplace();
+    if (!begin.ok) return;
+    const gen = flowGen.current;
     setParsing(true);
     setParseError(null);
-    const r = await api<MandateDraft>("/api/mandate/parse", { sessionId, text: text.trim() });
+    setTurn(null);
+    const r = await api<MandateDraft>("/api/mandate/parse", { sessionId, text: text.trim(), replaces: begin.replaces });
+    if (stale(gen)) return;
     setParsing(false);
-    if ("error" in r) { setParseError({ message: r.error, manual: r.fallback === "manual" }); return; }
-    clearFlow();
+    if ("error" in r) { setParseError({ message: r.error, manual: r.fallback === "manual" }); writeFlowUrl({}, "replace"); return; }
     setDraft(r);
     setTurn(r.followUp ? { index: 1, next: r.followUp, text: text.trim() } : null);
     writeFlowUrl({ m: r.mandateId }, "push");
@@ -225,12 +246,16 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
 
   async function manual(service: Service) {
     if (!sessionId) return;
+    const begin = beginReplace();
+    if (!begin.ok) return;
+    const gen = flowGen.current;
     setParsing(true);
-    const r = await api<MandateDraft>("/api/mandate/manual", { sessionId, service, text: (composer.current?.get() ?? "").trim() });
+    const r = await api<MandateDraft>("/api/mandate/manual", { sessionId, service, text: (composer.current?.get() ?? "").trim(),
+      replaces: begin.replaces });
+    if (stale(gen)) return;
     setParsing(false);
     if ("error" in r) { setParseError({ message: r.error, manual: true }); return; }
     setParseError(null);
-    clearFlow();
     setDraft(r);
     setTurn(null);
     writeFlowUrl({ m: r.mandateId }, "push");
@@ -241,9 +266,11 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
   async function nextTurn() {
     const next = turn?.next;
     if (!sessionId || !turn || !next || next.service === null) return;
+    const gen = flowGen.current;
     setParsing(true);
     const r = await api<MandateDraft>("/api/mandate/manual", { sessionId, service: next.service, text: turn.text,
       prefill: { placeId: next.placeId, period: next.period ?? null, ...(next.pick ? { pick: next.pick } : {}) } });
+    if (stale(gen)) return;
     setParsing(false);
     if ("error" in r) { setParseError({ message: r.error, manual: true }); return; }
     setParseError(null);
@@ -258,30 +285,13 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
   const nextPlaceId = turn?.next?.service ? turn.next.placeId : undefined;
   const nextPlace = nextPlaceId ? catalog.places.find((p) => p.id === nextPlaceId)?.label.split(" · ")[0] : undefined;
 
-  /** Câu trả lời bổ sung trên thẻ nháp: máy chủ cập nhật đúng mục câu đó nói tới (hoặc giao quyền tự chọn cho mục ví đang hỏi).
-   *  Không cập nhật gì thì trả lời nhắn để hiện dưới ô trả lời; có cập nhật thì dựng lại thẻ với điều kiện mới. */
-  async function reply(text: string, conditions: Conditions, missing: string[], offered: string[]): Promise<string | null> {
-    if (!sessionId || !draft) return null;
-    const r = await api<ReplyResponse>("/api/mandate/reply", { sessionId, mandateId: draft.mandateId, text, conditions, missing,
-      ...(offered.length ? { offered } : {}) });
-    if ("error" in r) return r.error;
-    if (r.note && !r.corrections.length && !r.autoNote) return r.note;
-    const changed = new Set(r.corrections.map((x) => x.field));
-    setDraft((d) => d && d.mandateId === draft.mandateId ? {
-      ...d, conditions: r.conditions, missing: r.missing, rev: (d.rev ?? 0) + 1,
-      assumptions: d.assumptions.filter((k) => !changed.has(k) && r.conditions[k] !== undefined),
-      clarify: { ...Object.fromEntries(Object.entries(d.clarify ?? {}).filter(([k]) => r.missing.includes(k))), ...r.clarify },
-      corrections: [...(d.corrections ?? []).filter((x) => !changed.has(x.field)), ...r.corrections],
-      autoNote: r.autoNote, replyNote: r.note,
-    } : d);
-    return null;
-  }
-
   async function confirm(conditions: Conditions) {
     if (!sessionId || !draft) return;
+    const gen = flowGen.current;
     setConfirming(true);
     setConfirmError(null);
     const r = await api<Confirmed>("/api/mandate/confirm", { sessionId, mandateId: draft.mandateId, conditions });
+    if (stale(gen)) return;
     setConfirming(false);
     if ("error" in r) {
       // Zod trả đường dẫn kèm tiền tố "conditions." (body route confirm); bỏ tiền tố để ra tên trường dễ đọc.
@@ -300,9 +310,11 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
   /** prefer: lựa chọn đọc từ URL; chỉ giữ nếu kết quả tìm lại vẫn còn chuyến/suất/gói đó, không thì lấy gợi ý của ví. */
   async function runSearch(mandateId: string, prefer?: string) {
     if (!sessionId) return;
+    const gen = flowGen.current;
     setSearching(true);
     setSearchError(null);
     const r = await api<SearchResult>("/api/search", { sessionId, mandateId });
+    if (stale(gen)) return;
     setSearching(false);
     if ("error" in r) { setSearchError(r.error); return; }
     setSearch(r);
@@ -314,9 +326,11 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
 
   async function createOrder() {
     if (!sessionId || !confirmed || !selected) return;
+    const gen = flowGen.current;
     setOrdering(true);
     setOrderError(null);
     const r = await api<Order>("/api/order", { sessionId, mandateId: confirmed.mandateId, optionId: selected });
+    if (stale(gen)) return;
     setOrdering(false);
     if ("error" in r) { setOrderError(r.error); return; }
     setOrder(r);
@@ -340,19 +354,23 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
     if (!sessionId || !p.m) return;
     setRestoring(true);
     setLinkNote(null);
+    const gen = flowGen.current;
     const m = await api<MandateView>("/api/mandate/view", { sessionId, mandateId: p.m });
-    if ("error" in m) {
+    if (stale(gen)) { setRestoring(false); return; } // người dùng đã giao việc khác trong lúc chờ
+    if ("error" in m || m.status === "replaced") {
       setRestoring(false);
       clearFlow(); setTurn(null);
-      setLinkNote(m.status === 404 || m.status === 400 ? LINK_GONE : m.error);
+      setLinkNote("error" in m ? (m.status === 404 || m.status === 400 ? LINK_GONE : m.error) : LINK_REPLACED);
       writeFlowUrl({}, "replace");
       return;
     }
     const o = p.o && m.status !== "draft" ? await api<Order>("/api/order/view", { sessionId, orderId: p.o }) : null;
+    if (stale(gen)) { setRestoring(false); return; }
     const found = o && !("error" in o) && o.mandateId === m.mandateId ? o : null;
     setRestoring(false);
     clearFlow(); setTurn(null); setParseError(null);
     setDraft({ mandateId: m.mandateId, conditions: m.conditions, missing: m.missing, assumptions: [], choices: {}, rawText: m.rawText });
+    if (m.rawText && !composer.current?.get().trim()) composer.current?.set(m.rawText); // "Sửa yêu cầu" mở ra đúng câu đã gõ
     if (m.status === "draft") {
       writeFlowUrl({ m: m.mandateId }, "replace");
       goStep(2, { 1: false });
@@ -526,7 +544,7 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
             open={open[1] || !draft} onToggle={draft ? () => toggle(1) : undefined} toggleLabels={["Thu gọn", "Sửa yêu cầu"]}
             summary={draft && <p className="text-[15px] leading-relaxed text-ink">“{draft.rawText || "(nhập tay)"}”</p>}>
             <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
-              <TaskComposer ref={composer} busy={parsing} ready={!!sessionId} onSubmit={() => void submit()} />
+              <TaskComposer ref={composer} busy={parsing} ready={!!sessionId} again={!!draft} onSubmit={() => void submit()} />
 
               {parseError && (
                 <Notice tone={parseError.manual ? "amber" : "red"} live="assertive"
@@ -555,7 +573,7 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
               summary={confirmed && <ConfirmedSummary confirmed={confirmed} catalog={catalog} />}>
               {turn && <TurnNotice turn={turn} service={draft.conditions.service as Service | undefined} busy={parsing} onNext={nextTurn}
                 nothingToPay={!!draft.billNotice?.nothingToPay} />}
-              <MandateCard key={`${flow}-${draft.mandateId}-${draft.rev ?? 0}`} onReply={reply} draft={draft} confirmed={confirmed} catalog={catalog} sessionId={sessionId}
+              <MandateCard key={`${flow}-${draft.mandateId}`} draft={draft} confirmed={confirmed} catalog={catalog} sessionId={sessionId}
                 busy={confirming} error={confirmError?.message ?? null} errorKeys={confirmError?.keys} onConfirm={confirm} onDirtyChange={setMandateDirty}
                 next={pendingNext ? { label: `Kiểm tra hóa đơn ${SERVICE_LABEL[pendingNext].toLowerCase()}${nextPlace ? ` ${nextPlace}` : ""}`,
                   service: pendingNext, onClick: nextTurn, busy: parsing } : undefined} />

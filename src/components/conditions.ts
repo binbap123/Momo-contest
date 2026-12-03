@@ -42,8 +42,8 @@ export function conditionSummary(c: Conditions, catalog: Lookup): SummaryItem[] 
   const out: SummaryItem[] = [];
   const add = (key: string, l: string, value: string | undefined | null | false) => { if (value) out.push({ key, label: l, value }); };
   const s = c.service;
-  const budget = c.budget as { op?: "lte" | "lt"; amountVnd?: number } | undefined;
-  const budgetText = budget?.amountVnd ? budgetLabel({ op: budget.op, amountVnd: budget.amountVnd }) : undefined;
+  const budgetText = budgetLabel(c.budget);
+  const unitText = budgetLabel(c.unitPrice);
   const timeRange = (from: unknown, to: unknown) =>
     typeof from === "string" && typeof to === "string" && !(from === "00:00" && to === "23:59") ? `${from}–${to}` : undefined;
   const escalate = (Array.isArray(c.escalateIf) ? (c.escalateIf as string[]) : []).map(escalateLabel).join(", ");
@@ -54,7 +54,8 @@ export function conditionSummary(c: Conditions, catalog: Lookup): SummaryItem[] 
       add("date", "Ngày", typeof c.date === "string" ? dayLabel(c.date) : undefined);
       add("departFrom", "Giờ khởi hành", timeRange(c.departFrom, c.departTo));
       add("quantity", "Số vé", typeof c.quantity === "number" ? `${c.quantity} vé` : undefined);
-      add("budget", "Ngân sách", budgetText);
+      add("budget", "Tổng tiền", budgetText);
+      add("unitPrice", "Mỗi vé", unitText);
       add("deck", "Tầng", c.deck !== "any" ? label(DECK_OPTS, c.deck) : undefined);
       add("seatsAdjacent", "Vị trí", c.seatsAdjacent === true && "Các giường cạnh nhau");
       add("zone", "Khu vực", c.zone ? label(BUS_ZONE_OPTS, c.zone) : undefined);
@@ -71,7 +72,8 @@ export function conditionSummary(c: Conditions, catalog: Lookup): SummaryItem[] 
       add("date", "Ngày", typeof c.date === "string" ? dayLabel(c.date) : undefined);
       add("timeFrom", "Suất chiếu", timeRange(c.timeFrom, c.timeTo));
       add("quantity", "Số vé", typeof c.quantity === "number" ? `${c.quantity} vé` : undefined);
-      add("budget", "Ngân sách", budgetText);
+      add("budget", "Tổng tiền", budgetText);
+      add("unitPrice", "Mỗi vé", unitText);
       add("language", "Phiên bản", c.language && c.language !== "any" ? LANGUAGE_LABEL[c.language as string] : undefined);
       add("format", "Định dạng", c.format ? String(c.format) : undefined);
       add("zone", "Khu vực ghế", c.zone ? label(MOVIE_ZONE_OPTS, c.zone) : undefined);
@@ -95,7 +97,7 @@ export function conditionSummary(c: Conditions, catalog: Lookup): SummaryItem[] 
       add("subscriberId", "Số nhận", sub.startsWith("tel:") ? `Số nhập tay ${sub.slice(4)}` : catalog.subscribers.find((x) => x.id === sub)?.label);
       add("gb", "Dung lượng", typeof c.gb === "number" ? `${String(c.gb).replace(".", ",")} GB${c.allocation === "daily" ? " mỗi ngày" : c.allocation === "total" ? " cả kỳ" : ""}` : undefined);
       add("days", "Thời hạn", typeof c.days === "number" ? `${c.days} ngày` : undefined);
-      add("budget", "Ngân sách", budgetText);
+      add("budget", "Giá gói", budgetText);
       add("network", "Mạng", c.network && c.network !== "any" ? label(NETWORK_OPTS, c.network) : undefined);
       add("autoRenew", "Gia hạn", c.autoRenew === false && "Mua một lần, không tự gia hạn");
       break;

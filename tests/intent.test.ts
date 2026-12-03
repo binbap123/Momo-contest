@@ -1,7 +1,7 @@
 // Đối chiếu ý nghĩa đầu ra AI với câu gốc (src/core/intent.ts): ngân sách, tuyến xe, ghế cạnh nhau, combo, gia hạn.
 // Không gọi AI: đầu ra AI giả lập. Chỉ số trước/sau trên bộ mẫu eval/intent-cases.ts.
 import { describe, expect, it } from "vitest";
-import { applyIntent, findCityMentions, foldWithMap, readAdjacent, readBudget, readCombo, readRenew } from "@/core/intent";
+import { applyIntent, findCityMentions, foldWithMap, readAdjacent, readPrices, readCombo, readRenew } from "@/core/intent";
 import { normalizeParsed, type ParsedRaw } from "@/core/normalize";
 import { Conditions } from "@/core/mandate";
 import { readParsedRaw } from "@/core/parseSchema";
@@ -9,12 +9,19 @@ import { scoreIntent, INTENT_NOW } from "../eval/run-intent";
 
 const NOW = INTENT_NOW;
 const draftOf = (raw: ParsedRaw, text: string) => normalizeParsed(raw, { now: NOW, text });
+/** Một điều kiện giá đọc được -> dạng gọn để so; nhiều điều kiện / hỏi lại / không có thì trả nguyên. */
+const one = (text: string, opts?: { singleUnit?: boolean }) => {
+  const r = readPrices(text, opts);
+  if (r.kind !== "read" || r.items.length !== 1) return r;
+  const it = r.items[0], c = it.cond as { op?: string; amountVnd?: number };
+  return { kind: it.approx ? "approx" : "one", op: it.stated ? c.op : null, amount: c.amountVnd, scope: it.scope, ev: it.ev };
+};
 const BUS: ParsedRaw = { service: "bus", origin: "TP.HCM", destination: "Đà Lạt", date_text: "thứ Bảy", quantity: 2, budget_text: "tối đa 900k", missing: [] };
 
 describe("cặp câu chỉ khác một cụm", () => {
   it("dưới / tối đa", () => {
-    expect(readBudget("Tìm 2 vé, dưới 900k")).toMatchObject({ kind: "one", op: "lt", amount: 900_000 });
-    expect(readBudget("Tìm 2 vé, tối đa 900k")).toMatchObject({ kind: "one", op: "lte", amount: 900_000 });
+    expect(one("Tìm 2 vé, dưới 900k")).toMatchObject({ kind: "one", op: "lt", amount: 900_000 });
+    expect(one("Tìm 2 vé, tối đa 900k")).toMatchObject({ kind: "one", op: "lte", amount: 900_000 });
   });
   it("cạnh nhau / không cần cạnh nhau", () => {
     expect(readAdjacent("hai ghế cạnh nhau").kind).toBe("require");
@@ -36,24 +43,25 @@ describe("ngân sách: đọc đúng số tiền và vai trò", () => {
     ["dạng tiền: 1tr5", "tối đa 1tr5", { kind: "one", amount: 1_500_000 }],
     ["dạng tiền: 900.000đ", "không quá 900.000đ", { kind: "one", op: "lte", amount: 900_000 }],
     ["dạng tiền: triệu rưỡi không dấu", "toi da 1 trieu ruoi", { kind: "one", op: "lte", amount: 1_500_000 }],
-    ["800k/vé là giá từng vé", "800k/vé", { kind: "clarify", reason: "per_unit" }],
-    ["mỗi vé dưới 450k là giá từng vé", "2 vé, mỗi vé dưới 450k", { kind: "clarify", reason: "per_unit" }],
-    ["tầm giá 900k là ước chừng", "Tìm 2 vé tầm giá 900k", { kind: "clarify", reason: "approx" }],
+    // Đổi theo yêu cầu điều kiện giá đầy đủ: giá mỗi vé và "trên" giờ là điều kiện đọc được (trước đây phải hỏi lại).
+    ["800k/vé là giá từng vé", "800k/vé", { kind: "one", op: null, amount: 800_000, scope: "unit" }],
+    ["mỗi vé dưới 450k là giá từng vé", "2 vé, mỗi vé dưới 450k", { kind: "one", op: "lt", amount: 450_000, scope: "unit" }],
+    ["tầm giá 900k là ước chừng, không phải đúng giá", "Tìm 2 vé tầm giá 900k", { kind: "approx", op: null, amount: 900_000 }],
     ["không hơn 900k là tối đa", "không hơn 900k", { kind: "one", op: "lte", amount: 900_000 }],
     ["câu sửa ý lấy mức sau", "900k, à không, tối đa 800k", { kind: "one", op: "lte", amount: 800_000 }],
-    ["giá tham khảo và ngân sách tổng", "vé 450k, tối đa 900k cho cả hai", { kind: "one", op: "lte", amount: 900_000 }],
+    ["giá tham khảo và ngân sách tổng", "vé 450k, tối đa 900k cho cả hai", { kind: "one", op: "lte", amount: 900_000, scope: "total" }],
     ["hai mức cùng vai trò thì hỏi", "tối đa 800k hoặc tối đa 900k", { kind: "clarify", reason: "multiple" }],
-    ["trên 500k không phải mức trần", "trên 500k", { kind: "clarify", reason: "above" }],
+    ["trên 500k là lớn hơn hẳn", "trên 500k", { kind: "one", op: "gt", amount: 500_000 }],
     ["không có tiền", "Tìm 2 vé đi Đà Lạt", { kind: "none" }],
-  ])("%s", (_, text, want) => { expect(readBudget(text)).toMatchObject(want); });
+  ])("%s", (_, text, want) => { expect(one(text)).toMatchObject(want); });
 
   it("1 vé: giá mỗi vé cũng là ngân sách cả đơn", () => {
-    expect(readBudget("1 vé, 120k một vé", { singleUnit: true })).toMatchObject({ kind: "one", amount: 120_000 });
+    expect(one("1 vé, 120k một vé", { singleUnit: true })).toMatchObject({ kind: "one", amount: 120_000, scope: "total" });
   });
 
   it("tiền nói bằng chữ: không kết luận AI bịa", () => {
-    expect(readBudget("tối đa năm trăm nghìn")).toEqual({ kind: "none", moneyWords: true });
-    expect(readBudget("Đóng tiền điện nhà mẹ")).toEqual({ kind: "none", moneyWords: false }); // "đóng tiền" không phải số tiền
+    expect(readPrices("tối đa năm trăm nghìn")).toEqual({ kind: "none", moneyWords: true });
+    expect(readPrices("Đóng tiền điện nhà mẹ")).toEqual({ kind: "none", moneyWords: false }); // "đóng tiền" không phải số tiền
   });
 });
 
@@ -110,8 +118,8 @@ describe("đoạn trích nằm đúng vị trí trên câu gốc", () => {
     const nfd = "Tìm 2 vé, dưới 900k".normalize("NFD");
     const f = foldWithMap(nfd);
     expect(f.s).toBe("tim 2 ve, duoi 900k");
-    const b = readBudget(nfd);
-    expect(b.kind === "one" && b.ev.text).toBe("dưới 900k");
+    const b = readPrices(nfd);
+    expect(b.kind === "read" && b.items[0].ev.text).toBe("dưới 900k");
   });
   it("đoạn trích trên câu NFC cắt đúng chỗ", () => {
     const text = "Mua 2 vé, hai ghế không cần cạnh nhau, tối đa 250k";
@@ -178,7 +186,8 @@ describe("áp vào bản nháp", () => {
     expect(none.conditions.budget).toBeUndefined();
     expect(none.missing).toEqual([]);
     const vague = draftOf({ service: "water", place_alias: "căn hộ của tôi", budget_text: "tối đa 300k", missing: [] }, "Đóng tiền nước căn hộ của tôi, khoảng 300k thôi");
-    expect(vague.conditions.budget).toEqual({ op: "lte" });
+    // "khoảng 300k": giữ số, chưa có cách so nên phải chọn (<, ≤, =, ≥, >), không tự thành ≤ hay =.
+    expect(vague.conditions.budget).toEqual({ amountVnd: 300_000 });
     expect(vague.missing).toContain("budget");
   });
 

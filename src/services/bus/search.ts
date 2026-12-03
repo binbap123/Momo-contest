@@ -3,7 +3,8 @@
 import type { z } from "zod";
 import { autoPicked, type BusCond } from "@/core/mandate";
 import { formatVnd } from "@/core/normalize";
-import { budgetFit, dateVN, escalateFits, timeFit, type Fit } from "@/core/fits";
+import { budgetFit, dateVN, escalateFits, timeFit, unitFit, type Fit } from "@/core/fits";
+import { ticketPriceIssues } from "@/core/price";
 import {
   type Deck, type Layout, type Seat, type Trip, DECK_LABEL, POSITION_LABEL, ZONE_LABEL, arrivalLabel, cityById, isAdjacentGroup,
   layoutById, operatorById, positionsOf, resolveCity, resolveOperator, SALES_CUTOFF_MIN, salesClosed, salesClosedReason, seatLabel, seatOf, tripLabel, trips, zoneOf,
@@ -141,6 +142,7 @@ export function seatGroups(c: BusConditions, trip: Trip, taken: Set<string>): Se
   const free = layout.seats.filter((s) => !taken.has(s.code) && (c.deck === "any" || s.deck === c.deck)
     && (zone === "any" || zoneOf(s) === zone));
   const groups: Seat[][] = [];
+  const extra: Seat[][] = [];
   if (c.seatsAdjacent && c.quantity >= 2) {
     // Nhóm liền nhau chỉ có trong cùng tầng/hàng/phía lối đi: duyệt từng dãy rồi trượt cửa sổ.
     const lanes = new Map<string, Seat[]>();
@@ -159,12 +161,28 @@ export function seatGroups(c: BusConditions, trip: Trip, taken: Set<string>): Se
     // Không cần cạnh nhau: lấy giường rẻ nhất, theo thứ tự mã; giường đúng vị trí đã dặn (cửa sổ / lối đi) xếp trước.
     const position = c.position ?? "any";
     const fits = (s: Seat) => (position === "any" || positionsOf(layout, s).includes(position) ? 0 : 1);
-    groups.push(free.slice().sort((a, b) => fits(a) - fits(b) || trip.priceVnd[a.deck] - trip.priceVnd[b.deck]
-      || a.code.localeCompare(b.code)).slice(0, c.quantity));
+    const order = (a: Seat, b: Seat) => fits(a) - fits(b) || trip.priceVnd[a.deck] - trip.priceVnd[b.deck] || a.code.localeCompare(b.code);
+    groups.push(free.slice().sort(order).slice(0, c.quantity));
+    // Hai tầng giá khác nhau: thêm các tổ hợp k giường tầng dưới + (n - k) tầng trên, để điều kiện giá "≥", "=", khoảng hoặc giá mỗi vé
+    // tìm được nhóm đạt khi nhóm rẻ nhất không đạt. Nhóm rẻ nhất vẫn đứng đầu (kết quả cũ không đổi).
+    const lower = free.filter((s) => s.deck === "lower").sort(order), upper = free.filter((s) => s.deck === "upper").sort(order);
+    if (lower.length && upper.length && trip.priceVnd.lower !== trip.priceVnd.upper) {
+      for (let k = 0; k <= c.quantity; k++) {
+        if (k <= lower.length && c.quantity - k <= upper.length) extra.push([...lower.slice(0, k), ...upper.slice(0, c.quantity - k)]);
+      }
+    }
   }
   const cost = (g: Seat[]) => g.reduce((s, x) => s + trip.priceVnd[x.deck], 0);
-  return groups.filter((g) => fitsPrefs(c, layout, g))
-    .sort((a, b) => cost(a) - cost(b) || a[0].code.localeCompare(b[0].code));
+  const sorted = (list: Seat[][]) => list.filter((g) => fitsPrefs(c, layout, g)).sort((a, b) => cost(a) - cost(b) || a[0].code.localeCompare(b[0].code));
+  const primary = sorted(groups);
+  const key = (g: Seat[]) => g.map((s) => s.code).sort().join("+");
+  const seen = new Set(primary.map(key));
+  return [...primary, ...sorted(extra).filter((g) => !seen.has(key(g)))];
+}
+
+/** Điều kiện giá (mỗi vé, tổng) mà nhóm giường không đạt; rỗng = đạt. Cùng phép so với C2/C6 ở đơn cuối. */
+export function busPriceIssues(c: BusConditions, trip: Trip, seats: Seat[]): Mismatch[] {
+  return ticketPriceIssues(c, seats.map((s) => ({ code: s.code, amountVnd: trip.priceVnd[s.deck] })));
 }
 
 // ---------------------------------------------------------------- Tìm
@@ -197,6 +215,7 @@ export type BusSeatMap = {
   zone: NonNullable<BusConditions["zone"]> | "any";
   position: NonNullable<BusConditions["position"]> | "any";
   budget: BusConditions["budget"];
+  unitPrice: BusConditions["unitPrice"];
 };
 
 export type BusSearch = {
@@ -223,7 +242,8 @@ export function busFits(c: BusConditions, trip: Trip, seats: Seat[], total: numb
     ...(operatorIds ? [{ key: "operator", label: "Nhà xe", detail: `${operatorById(trip.operatorId)?.name ?? trip.operatorId}, đúng nhà xe đã dặn` }]
       : autoPicked(c, "operator") ? [{ key: "operator", label: "Nhà xe", detail: `${operatorById(trip.operatorId)?.name ?? trip.operatorId} (hệ thống tự chọn, bạn không yêu cầu nhà xe cụ thể)` }] : []),
     { key: "seats", label: "Giường", detail: `${seats.map((s) => s.code).join(", ")}${seatParts.length ? `: ${seatParts.join(", ")}` : ""}, còn trống` },
-    budgetFit(total, c.budget),
+    ...(c.unitPrice ? [unitFit(seats.map((s) => trip.priceVnd[s.deck]), c.unitPrice)] : []),
+    ...(c.budget ? [budgetFit(total, c.budget)] : []),
     ...escalateFits(c.escalateIf, trip.departAt),
   ];
 }
@@ -255,11 +275,8 @@ export function checkBusSeatChoice(c: BusConditions, trip: Trip, taken: Set<stri
   }
   const bad = seatMismatches(c, layout, seats);
   if (bad.length) return { error: bad[0].reason };
-  const total = seats.reduce((a, s) => a + trip.priceVnd[s.deck], 0);
-  const b = c.budget;
-  if (!(b.op === "lte" ? total <= b.amountVnd : total < b.amountVnd)) {
-    return { error: `${seats.length} giường hết ${formatVnd(total)}, vượt ngân sách ${b.op === "lte" ? "≤" : "<"} ${formatVnd(b.amountVnd)}.` };
-  }
+  const price = busPriceIssues(c, trip, seats);
+  if (price.length) return { error: price[0].reason };
   return { seats };
 }
 
@@ -280,7 +297,9 @@ export function searchBus(c: BusConditions, booked: Record<string, string[]> = {
     if (reasons.some((r) => r.rule === "B2")) continue;
 
     const taken = new Set([...trip.sold, ...(booked[trip.id] ?? [])]);
-    const [best] = seatGroups(c, trip, taken);
+    const groups = seatGroups(c, trip, taken);
+    // Nhóm đầu tiên đạt điều kiện giá; không nhóm nào đạt thì giữ nhóm đầu để nêu lý do.
+    const best = groups.find((g) => busPriceIssues(c, trip, g).length === 0) ?? groups[0];
     if (!best) {
       const zone = c.zone ?? "any";
       const position = c.position ?? "any";
@@ -290,11 +309,7 @@ export function searchBus(c: BusConditions, booked: Record<string, string[]> = {
         reason: `Chuyến ${trip.departAt} không còn đủ giường trống theo yêu cầu.` });
     }
     const total = best ? best.reduce((s, x) => s + trip.priceVnd[x.deck], 0) : 0;
-    const b = c.budget;
-    if (best && !(b.op === "lte" ? total <= b.amountVnd : total < b.amountVnd)) {
-      reasons.push({ rule: "C2", field: "total", expected: `${b.op === "lte" ? "≤" : "<"} ${formatVnd(b.amountVnd)}`,
-        actual: formatVnd(total), reason: `Chuyến ${trip.departAt}: ${c.quantity} giường hết ${formatVnd(total)}, vượt ngân sách.` });
-    }
+    if (best) reasons.push(...busPriceIssues(c, trip, best).map((m) => ({ ...m, reason: `Chuyến ${trip.departAt}: ${m.reason}` })));
     if (reasons.length || !best) { res.excluded.push({ tripId: trip.id, label, reasons }); continue; }
 
     const seats = best.map((s) => s.code);
@@ -304,7 +319,8 @@ export function searchBus(c: BusConditions, booked: Record<string, string[]> = {
       arrival: arrivalLabel(trip), seats, seatLabels: best.map(seatLabel), totalVnd: total, escalate: escalateHits(c, trip),
       fits: busFits(c, trip, best, total),
       seatMap: { seats: layoutById(trip.layoutId)!.seats, taken: [...taken], priceVnd: trip.priceVnd, quantity: c.quantity,
-        seatsAdjacent: c.seatsAdjacent, deck: c.deck, zone: c.zone ?? "any", position: c.position ?? "any", budget: c.budget },
+        seatsAdjacent: c.seatsAdjacent, deck: c.deck, zone: c.zone ?? "any", position: c.position ?? "any", budget: c.budget,
+        unitPrice: c.unitPrice },
     };
     (opt.escalate.length ? res.escalated : res.options).push(opt);
   }

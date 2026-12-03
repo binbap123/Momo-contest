@@ -165,7 +165,7 @@ function delegatePatterns(n: string): RegExp[] {
 }
 
 /** Giao chung, không nêu mục, trong câu lệnh đầu ("bạn chọn giúp tôi", "tùy bạn"). "Đều được", "sao cũng được" thường gắn với một
- * thuộc tính ("2D hay 3D đều được") nên chỉ hiểu là giao quyền khi trả lời một câu hỏi của ví (xem core/reply.ts). */
+ * thuộc tính ("2D hay 3D đều được") nên không tính là giao quyền. */
 const GENERIC = new RegExp(`${W}(?:tuy ${YOU_OR_EM}(?:\\s+chon)?|${YOU}\\s+(?:cu\\s+)?(?:chon|quyet dinh)(?:\\s+${HELP})?(?:\\s+${ME})?(?:\\s+di)?|${YOU_OR_EM}\\s+(?:chon|quyet dinh)\\s+${HELP}(?:\\s+${ME})?|chon ${HELP} ${ME}|de ${YOU_OR_EM} (?:chon|quyet dinh))${E}`, "g");
 /** Thuộc tính khác trong cùng vế: "giờ thì tùy bạn" là giao giờ, không phải giao mục chính. */
 const OTHER_ATTR = /(?<![a-z0-9])(gio|tang|ghe|giuong|suat|cho ngoi|dinh dang|2d|3d|phu de|long tieng|combo|vi tri|hang ghe)(?![a-z0-9])/;

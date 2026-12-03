@@ -4,6 +4,7 @@ import type { Service } from "./mandate";
 import type { MandateRow, OrderRow, OrderLine } from "@/db/schema";
 import type { Tx } from "@/db";
 import { formatVnd } from "./normalize";
+import { priceLabel, priceOk, priceReason } from "./price";
 import * as busData from "@/services/bus/data";
 import * as movieData from "@/services/movie/data";
 import * as utilityData from "@/services/utility/data";
@@ -61,16 +62,16 @@ export const commonRules: Rule[] = [
     if (mandate.status === "confirmed" && !expired) return null;
     const actual = expired ? `hết hạn lúc ${vnTime(mandate.expiresAt!)}` : mandate.status;
     return { rule: "C1", level: "BLOCK", field: "mandate", expected: "ủy quyền còn hiệu lực", actual,
-      reason: expired ? "Giấy ủy quyền đã hết hạn." : `Giấy ủy quyền đang ở trạng thái "${mandate.status}", không dùng để trả tiền được.` };
+      reason: expired ? "Giấy ủy quyền đã hết hạn."
+        : mandate.status === "replaced" ? "Yêu cầu đã được phân tích lại; giấy ủy quyền cũ không dùng để trả tiền được."
+        : `Giấy ủy quyền đang ở trạng thái "${mandate.status}", không dùng để trả tiền được.` };
   },
-  // C2: tổng tiền trong ngân sách ("tối đa" = ≤, "dưới" = <)
+  // C2: tổng tiền của đơn (sau phí, combo) đạt điều kiện giá tổng: <, ≤, >, ≥, = hoặc khoảng (core/price.ts)
   ({ mandate, order }) => {
     const b = mandate.conditions.budget;
-    if (!b) return null; // điện/nước: hạn mức tổng không bắt buộc, số phải trả đối chiếu sổ công nợ (L3)
-    const ok = b.op === "lte" ? order.totalVnd <= b.amountVnd : order.totalVnd < b.amountVnd;
-    return ok ? null : { rule: "C2", level: "BLOCK", field: "total",
-      expected: `${b.op === "lte" ? "≤" : "<"} ${formatVnd(b.amountVnd)}`, actual: formatVnd(order.totalVnd),
-      reason: `Tổng tiền ${formatVnd(order.totalVnd)} vượt ngân sách ${b.op === "lte" ? "≤" : "<"} ${formatVnd(b.amountVnd)}.` };
+    if (!b) return null; // điện/nước: hạn mức không bắt buộc, số phải trả đối chiếu sổ công nợ (L3); xe/phim có thể chỉ có giá mỗi vé
+    return priceOk(order.totalVnd, b) ? null : { rule: "C2", level: "BLOCK", field: "total",
+      expected: priceLabel(b), actual: formatVnd(order.totalVnd), reason: priceReason("Tổng tiền", order.totalVnd, b) };
   },
   // C3: người nhận nằm trong danh bạ đã xác minh của đúng dịch vụ
   ({ mandate, order }) => isVerifiedPayee(mandate.conditions.service, order.payeeId) ? null
@@ -86,6 +87,20 @@ export const commonRules: Rule[] = [
   ({ order }) => sumLines(order.lines) === order.totalVnd ? null
     : { rule: "C5", level: "BLOCK", field: "total", expected: formatVnd(sumLines(order.lines)), actual: formatVnd(order.totalVnd),
       reason: "Tổng tiền không bằng tổng các dòng trên đơn." },
+  // C6: giá mỗi vé (xe, phim): từng dòng vé phải đạt, không lấy trung bình; combo và phí không tính vào giá vé
+  ({ mandate, order }) => {
+    const c = mandate.conditions;
+    const u = c.service === "bus" || c.service === "movie" ? c.unitPrice : undefined;
+    if (!u) return null;
+    const tickets = order.lines.filter((l) => l.kind === "ticket");
+    if (tickets.length === 0) return { rule: "C6", level: "CLARIFY", field: "lines", expected: `mỗi vé ${priceLabel(u)}`,
+      actual: "không có dòng vé", reason: "Đơn không có dòng vé nên chưa kiểm được giá mỗi vé." };
+    const bad = tickets.filter((t) => !priceOk(t.amountVnd, u));
+    return bad.length === 0 ? null : { rule: "C6", level: "BLOCK", field: "lines", expected: `mỗi vé ${priceLabel(u)}`,
+      actual: bad.map((t) => `${t.code ?? t.label} ${formatVnd(t.amountVnd)}`).join(", "),
+      reason: bad.length === 1 ? priceReason(`Vé ${bad[0].code ?? bad[0].label}`, bad[0].amountVnd, u, " mỗi vé")
+        : `${bad.length} vé không đạt điều kiện mỗi vé ${priceLabel(u)}: ${bad.map((t) => `${t.code ?? t.label} ${formatVnd(t.amountVnd)}`).join(", ")}.` };
+  },
 ];
 
 const serviceRules: Record<Service, Rule[]> = { bus: busRules, movie: movieRules,

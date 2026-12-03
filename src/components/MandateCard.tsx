@@ -3,7 +3,9 @@
 // Chia "Thông tin chính" và "Tùy chọn bổ sung"; nhóm có trường thiếu/lỗi tự mở và focus tới trường lỗi.
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { Catalog, Choice, Conditions, Confirmed, MandateDraft, Service } from "./types";
-import { BUDGET_OP, FIELD_LABEL, SERVICE_LABEL, dateTime, dayLabel, escalateLabel, vnd } from "./format";
+import { FIELD_LABEL, SERVICE_LABEL, budgetLabel, dateTime, dayLabel, escalateLabel, vnd } from "./format";
+import { PriceInput } from "./PriceInput";
+import { PriceCond, type PriceDraft } from "@/core/price";
 import { Badge, Button, Notice, SectionTitle, scrollToEl } from "./ui";
 import { Icon, ServiceIcon } from "./icons";
 import { api } from "./api";
@@ -57,24 +59,14 @@ export type NextAction = { label: string; service?: Service; onClick: () => void
 
 type Tone = "ok" | "missing" | "assumed";
 
-/** Quyền tự chọn trên giấy ủy quyền: mục, nguồn (câu lệnh / câu trả lời / chọn trên thẻ), đoạn câu làm bằng chứng. */
+/** Quyền tự chọn trên giấy ủy quyền: mục, nguồn (câu lệnh / chọn trên thẻ; "reply" chỉ có ở dữ liệu cũ), đoạn câu làm bằng chứng. */
 type AutoPickItem = { field: string; source: "text" | "reply" | "card"; evidence?: string };
 const AUTO = "__auto"; // giá trị của lựa chọn "Hệ thống tự chọn" trong ô chọn
-/** Trường trên thẻ -> mục tự chọn, để biết câu hỏi nào đang mời ví chọn thay (câu "ừ" chỉ đồng ý khi có đúng một lời mời). */
-const OFFER_FIELD: Record<string, string> = { movieId: "movie", cinemaIds: "cinema", operatorIds: "operator", gb: "package", days: "package", billCodes: "period", period: "period" };
-
-/** Câu hỏi có/không mời ví chọn thay: chỉ khi đó "ừ"/"ok" mới là đồng ý (câu "chọn A hoặc Hệ thống tự chọn" thì "ừ" chưa rõ ý). */
-const OFFER_QUESTION = /có muốn hệ thống tự chọn/i;
-
-/** Gửi câu trả lời bổ sung (vd "bạn chọn đi", "thứ Bảy"); trả lời nhắn nếu ví chưa cập nhật gì. */
-export type ReplyHandler = (text: string, conditions: Conditions, missing: string[], offered: string[]) => Promise<string | null>;
-
-export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error, errorKeys, onConfirm, onDirtyChange, next, onReply }: {
+export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error, errorKeys, onConfirm, onDirtyChange, next }: {
   draft: MandateDraft; confirmed: Confirmed | null; catalog: Catalog; sessionId: string | null; busy: boolean; error: string | null;
   /** Khóa các trường máy chủ báo thiếu/sai ở lần xác nhận gần nhất. */
   errorKeys?: string[];
   onConfirm: (conditions: Conditions) => void; onDirtyChange?: (dirty: boolean) => void; next?: NextAction;
-  onReply?: ReplyHandler;
 }) {
   const uid = useId();
   const fid = (k: string) => `${uid}-${k}`;
@@ -211,9 +203,11 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
     <input id={fid(k)} className="field" type="date" value={str(k)} onChange={(e) => set(k, e.target.value || undefined)} />
   );
 
-  const budget = c.budget as { op?: "lte" | "lt"; amountVnd?: number } | undefined;
-  const setBudget = (patch: Partial<{ op: "lte" | "lt"; amountVnd: number | undefined }>) =>
-    set("budget", { op: budget?.op ?? "lte", amountVnd: budget?.amountVnd, ...patch });
+  const budget = c.budget as PriceDraft | undefined;
+  const unitPrice = c.unitPrice as PriceDraft | undefined;
+  const pendingPrice = c.pendingPrice as PriceDraft | undefined;
+  /** "2 vé đúng 150k" chưa rõ phạm vi: người dùng chọn Mỗi vé / Tổng tiền; chỉ đổi hai trường này, không đụng trường khác. */
+  const placePending = (to: "unitPrice" | "budget") => { set(to, pendingPrice); set("pendingPrice", undefined); };
   const escalate = Array.isArray(c.escalateIf) ? (c.escalateIf as string[]) : [];
   const afterTime = escalate.find((e) => e.startsWith("after:"))?.slice(6) ?? "";
 
@@ -480,7 +474,16 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
   const questions = [...missing].filter((k) => questionOf(k) && !((billNotice || empty) && k === "billCodes"));
   const corrections = confirmed ? [] : (draft.corrections ?? []).filter((x) => !touched.has(x.field));
   const autoNote = draft.autoNote && !touched.has("billCodes") ? draft.autoNote : null;
-  const budgetSuggest = !budget?.amountVnd && !touched.has("budget") ? draft.clarify?.budget?.suggest : undefined;
+  const budgetSuggest = !budget?.op && !touched.has("budget") ? draft.clarify?.budget?.suggest : undefined;
+  const unitSuggest = !unitPrice?.op && !touched.has("unitPrice") ? draft.clarify?.unitPrice?.suggest : undefined;
+  const ticketService = service === "bus" || service === "movie";
+  /** Xe/phim: tổng tiền và mỗi vé đều tùy chọn nhưng cần ít nhất một; ô có số mà chưa đủ (vd chưa chọn cách so) thì tô đỏ. */
+  const priceTone = (key: "budget" | "unitPrice"): Tone => {
+    if (!ticketService) return tone(key);
+    const v = c[key], none = c.budget === undefined && c.unitPrice === undefined && !pendingPrice;
+    return missing.has(key) || errorSet.has(key) || none || (v !== undefined && !PriceCond.safeParse(v).success) ? "missing"
+      : assumed.has(key) ? "assumed" : "ok";
+  };
   const notSupported = service && !catalog.services.includes(service);
   const isBill = service === "electricity" || service === "water";
   const fields = service ? fieldsFor(service) : null;
@@ -518,13 +521,8 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
       {questions.length > 0 && (
         <Notice tone="amber" icon="question" title="Cần bổ sung">
           <ul className="list-disc space-y-0.5 pl-5">{questions.map((k) => <li key={k}>{questionOf(k)}</li>)}</ul>
-          {onReply && !confirmed && (
-            <ReplyBox onSend={(text) => onReply(text, c, [...missing],
-              [...new Set(questions.filter((k) => OFFER_QUESTION.test(questionOf(k))).map((k) => OFFER_FIELD[k]).filter(Boolean))])} />
-          )}
         </Notice>
       )}
-      {draft.replyNote && questions.length === 0 && <Notice tone="blue" icon="info">{draft.replyNote}</Notice>}
       {autoNote && <Notice tone="blue" icon="sparkle" title="Hệ thống tự chọn">{autoNote}</Notice>}
       {corrections.length > 0 && (
         <Notice tone="blue" icon="checkCircle" title="Đã sửa theo lời dặn">
@@ -554,20 +552,34 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
           <section className="space-y-3" aria-label="Thông tin chính">
             <SectionTitle icon="document">Thông tin chính</SectionTitle>
             <div className="grid gap-3 sm:grid-cols-2">
-              {!isBill && (
-                <Field fieldKey="budget" wide label="Ngân sách" tone={tone("budget")}>
-                  <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-2">
-                    {/* Ký hiệu hiển thị; tên đọc (tối đa / dưới) cho trình đọc màn hình. Chỉ hai phép dữ liệu hỗ trợ. */}
-                    <select aria-label="So sánh ngân sách" className="field text-center text-lg" value={budget?.op ?? "lte"} onChange={(e) => setBudget({ op: e.target.value as "lte" | "lt" })}>
-                      {(["lte", "lt"] as const).map((op) => <option key={op} value={op} aria-label={BUDGET_OP[op].name}>{BUDGET_OP[op].symbol}</option>)}
-                    </select>
-                    <input aria-label="Số tiền ngân sách (đồng)" className="field money" type="number" inputMode="numeric" min={1000} step={1000}
-                      placeholder="Số tiền (đồng)" value={budget?.amountVnd ?? ""}
-                      onChange={(e) => setBudget({ amountVnd: e.target.value === "" ? undefined : Number(e.target.value) })} />
+              {pendingPrice && (
+                <Field fieldKey="pendingPrice" wide label="Giá này áp cho" tone="missing"
+                  hint={draft.clarify?.pendingPrice?.question}>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="money text-base font-semibold text-ink">{budgetLabel(pendingPrice) ?? "?"}</span>
+                    <Button size="sm" variant="secondary" onClick={() => placePending("unitPrice")}>Mỗi vé</Button>
+                    <Button size="sm" variant="secondary" onClick={() => placePending("budget")}>Tổng tiền</Button>
                   </div>
+                </Field>
+              )}
+              {!isBill && (
+                <Field fieldKey="budget" wide label={service === "mobile_data" ? "Giá gói" : ticketService ? "Tổng tiền" : "Ngân sách"} tone={priceTone("budget")}
+                  hint={ticketService ? "Tổng đơn sau phí và combo" : undefined}>
+                  <PriceInput id={fid("budget")} name={service === "mobile_data" ? "giá gói" : "tổng tiền"} value={budget}
+                    optional={ticketService} onChange={(v) => set("budget", v)} />
                   {budgetSuggest && (
                     <div className="mt-2">
                       <Button size="sm" variant="secondary" onClick={() => set("budget", budgetSuggest.value)}>{budgetSuggest.label}</Button>
+                    </div>
+                  )}
+                </Field>
+              )}
+              {ticketService && (
+                <Field fieldKey="unitPrice" wide label="Mỗi vé" tone={priceTone("unitPrice")} hint="Từng vé phải đạt, không tính trung bình">
+                  <PriceInput id={fid("unitPrice")} name="giá mỗi vé" value={unitPrice} optional onChange={(v) => set("unitPrice", v)} />
+                  {unitSuggest && (
+                    <div className="mt-2">
+                      <Button size="sm" variant="secondary" onClick={() => set("unitPrice", unitSuggest.value)}>{unitSuggest.label}</Button>
                     </div>
                   )}
                 </Field>
@@ -762,9 +774,10 @@ function BillPicker({ sessionId, service, placeId, placeName, picked, onChange, 
   );
 }
 
-/** Hạn mức tổng cho hóa đơn: không bắt buộc, vì số phải trả đã là tổng các hóa đơn được chọn. */
+/** Hạn mức tổng cho hóa đơn: không bắt buộc, vì số phải trả đã là tổng các hóa đơn được chọn. Chỉ để kiểm tra:
+ * ví không đổi hay trả một phần hóa đơn cho khớp điều kiện. */
 function OptionalCap({ id, budget, onChange }: {
-  id: string; budget: { op?: "lte" | "lt"; amountVnd?: number } | undefined; onChange: (b: { op: "lte" | "lt"; amountVnd?: number } | undefined) => void;
+  id: string; budget: PriceDraft | undefined; onChange: (b: PriceDraft | undefined) => void;
 }) {
   const on = budget !== undefined;
   return (
@@ -772,13 +785,9 @@ function OptionalCap({ id, budget, onChange }: {
       <label className="flex min-h-10 items-center gap-2.5 text-sm font-medium text-ink">
         <input type="checkbox" className="size-[18px]" checked={on}
           onChange={(e) => onChange(e.target.checked ? { op: "lte", amountVnd: undefined } : undefined)} />
-        Hạn mức tổng (≤, tùy chọn)
+        Điều kiện tổng tiền hóa đơn (tùy chọn)
       </label>
-      {on && (
-        <input id={id} aria-label="Hạn mức tổng, tối đa (đồng)" className="field money mt-1.5" type="number" inputMode="numeric" min={1000} step={1000}
-          placeholder="≤ số tiền (đồng)" value={budget?.amountVnd ?? ""}
-          onChange={(e) => onChange({ op: budget?.op ?? "lte", amountVnd: e.target.value === "" ? undefined : Number(e.target.value) })} />
-      )}
+      {on && <div className="mt-1.5"><PriceInput id={id} name="tổng tiền hóa đơn" value={budget} onChange={(v) => onChange(v ?? { op: "lte" })} /></div>}
     </div>
   );
 }
@@ -813,34 +822,5 @@ function Legend({ missing, assumed }: { missing: boolean; assumed: boolean }) {
       {missing && <Badge tone="red" icon="warning">Thiếu</Badge>}
       {assumed && <Badge tone="amber" icon="sparkle">AI tự hiểu</Badge>}
     </div>
-  );
-}
-
-/** Trả lời ngắn ngay dưới câu hỏi ("bạn chọn đi", "cái nào rẻ hơn thì lấy", "thứ Bảy"). Ví không xác nhận thay người dùng. */
-function ReplyBox({ onSend }: { onSend: (text: string) => Promise<string | null> }) {
-  const id = useId();
-  const [text, setText] = useState("");
-  const [sending, setSending] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
-  const send = async () => {
-    const t = text.trim();
-    if (!t || sending) return;
-    setSending(true);
-    setNote(null);
-    const r = await onSend(t);
-    setSending(false);
-    setNote(r);
-    if (!r) setText("");
-  };
-  return (
-    <form className="mt-2.5" onSubmit={(e) => { e.preventDefault(); void send(); }}>
-      <label htmlFor={id} className="sr-only">Trả lời bổ sung</label>
-      <div className="flex gap-2">
-        <input id={id} className="field" maxLength={300} value={text} onChange={(e) => setText(e.target.value)}
-          placeholder="Trả lời, vd “thứ Bảy”" aria-describedby={note ? `${id}-n` : undefined} />
-        <Button type="submit" variant="secondary" busy={sending} disabled={!text.trim()}>Gửi</Button>
-      </div>
-      {note && <p id={`${id}-n`} role="status" className="mt-1.5 text-sm text-ink-2">{note}</p>}
-    </form>
   );
 }

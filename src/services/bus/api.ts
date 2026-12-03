@@ -99,6 +99,8 @@ export const BUS_PRESETS = {
   drop_seats: "Bỏ mã giường khỏi đơn (thiếu bằng chứng)",
   other_operator: "Đổi sang chuyến của nhà xe khác cùng tuyến (sai nhà xe đã dặn)",
   back_of_bus: "Dời cặp giường xuống cuối xe, cùng tầng (sai vị trí đã dặn)",
+  price_up: "Tăng giá mỗi vé thêm 30.000đ (lệch giá danh mục và điều kiện giá)",
+  price_down: "Giảm giá mỗi vé 30.000đ (giảm giá vẫn phải đúng điều kiện \"đúng\" / \"tối thiểu\")",
 } as const;
 export type BusPreset = keyof typeof BUS_PRESETS;
 
@@ -159,6 +161,12 @@ async function applyPreset(tx: Tx, order: OrderRow, preset: string): Promise<Par
     case "back_of_bus": {
       const [g] = seatGroups({ ...sameShape, zone: "back" }, trip, taken);
       return g ? orderFor(trip, d.date, g.map((s) => s.code)) : { error: "Cuối xe không còn giường phù hợp." };
+    }
+    case "price_up":
+    case "price_down": {
+      const delta = preset === "price_up" ? 30_000 : -30_000;
+      const lines = order.lines.map((l) => (l.kind === "ticket" ? { ...l, amountVnd: l.amountVnd + delta } : l));
+      return { lines, totalVnd: lines.reduce((s, l) => s + l.amountVnd, 0) };
     }
     case "add_fee":
       return { lines: [...order.lines, { kind: "fee", code: "giu_cho", label: "Phí giữ chỗ", amountVnd: 20_000 }], totalVnd: order.totalVnd + 20_000 };

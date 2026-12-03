@@ -1,4 +1,141 @@
-# Tiến độ: hiểu yêu cầu tự nhiên và tự chọn phương án (vé xe, vé phim, điện/nước, gói data)
+# Tiến độ: bỏ ô trả lời bổ sung, phân tích lại, và điều kiện giá đầy đủ (nhánh `khoi/price-conditions`)
+
+## Mục tiêu
+
+- Bỏ ô trả lời bổ sung và luồng nhiều lượt. Sửa yêu cầu bằng hai cách: sửa nguyên câu rồi "Phân tích lại", hoặc sửa từng trường trên thẻ.
+- Điều kiện giá đủ năm toán tử (<, ≤, >, ≥, =) và khoảng có/không gồm biên; phân biệt giá mỗi vé, tổng đơn, giá gói, số tiền hóa đơn;
+  dùng chung một bộ so sánh từ phân tích câu tới lúc trừ tiền.
+
+## Chặng
+
+| Chặng | Nội dung | Trạng thái |
+| --- | --- | --- |
+| 1 | Bỏ trả lời bổ sung; phân tích lại; sửa từng trường | Xong |
+| 2 | Schema và bộ so sánh giá; dữ liệu cũ vẫn đọc được | Xong |
+| 3 | Hiểu câu, tìm kiếm, kiểm tra, thanh toán dùng chung bộ so sánh | Xong |
+| 4 | Test hồi quy, tài liệu, bộ đánh giá model thật (chưa chạy) | Xong |
+
+## Chặng 1: đã làm
+
+- Xóa `src/app/api/mandate/reply` và `src/core/reply.ts`; bỏ ô nhập, nút gửi, câu hỏi "trả lời 'bạn chọn đi'" trên thẻ
+  (`MandateCard`, `WalletApp`, `types.ts`). Nguồn `autoPick` "reply" vẫn nằm trong schema để giấy ủy quyền cũ đọc được (có test).
+- **Phân tích lại** (`src/core/replace.ts`): route parse và nhập tay nhận `replaces` (giấy đang hiện). Giấy đó chuyển trạng thái
+  `replaced` ngay khi bắt đầu, kể cả khi phân tích lỗi. Xác nhận lại trả 409; tìm, tạo đơn và trả tiền bị chặn (C1, lý do "Yêu cầu đã
+  được phân tích lại"). Giấy đã dùng hay hết hạn giữ nguyên; giao dịch và lịch sử không bị đụng. Không cần migration vì cột trạng thái
+  là text.
+- **Giao diện**:
+  - Nút đổi thành "Phân tích lại" khi đã có giấy ủy quyền.
+  - Bắt đầu phân tích lại thì xóa xác nhận, kết quả tìm và đơn cũ; câu đang gõ giữ trong ô; lỗi thì mở nhập tay.
+  - Bộ đếm luồng `flowGen` bỏ phản hồi đến muộn của parse, nhập tay, lượt 2/2, xác nhận, tìm, tạo đơn và mở liên kết.
+  - Đang chờ MoMo thì không thay giấy, báo ngắn "Đang chờ MoMo xác nhận đơn hiện tại…".
+  - Liên kết tới giấy đã bị thay thì báo, không dựng lại.
+- **Sửa từng trường**: thẻ chỉ ghi đúng khóa vừa sửa (không gọi AI). Sửa sau khi xác nhận thì vẫn qua cơ chế cũ: chặn duyệt tới khi
+  xác nhận lại, phiên bản tăng, tìm lại.
+
+## Chặng 2: đã làm
+
+- `src/core/price.ts`: một kiểu `PriceCond` = một mức (`lt | lte | gt | gte | eq` + `amountVnd` nguyên dương) hoặc khoảng
+  (`min` / `max`, mỗi đầu có `inclusive`). Khoảng ngược hoặc rỗng (tính theo số nguyên đồng) bị Zod từ chối tại `max`, không tự đảo
+  biên. `priceOk` là bộ so sánh duy nhất; `priceLabel` ("≥ 100.000đ và < 150.000đ"), `priceReason` (nói đúng chiều: "vượt" /
+  "thấp hơn"), `priceCap` (≥ / > không có trần), `ticketPriceIssues` (dùng chung cho máy chủ và hai sơ đồ ghế).
+- `src/core/mandate.ts`: `Budget = PriceCond` nên giấy cũ chỉ có `lte` / `lt` đọc y như trước. Xe / phim: `budget` (tổng đơn) và
+  `unitPrice` (mỗi vé) đều tùy chọn nhưng phải có ít nhất một. `pendingPrice` (chưa rõ mỗi vé hay tổng) luôn chưa xác nhận được.
+  Gói data: `budget` = giá gói, bắt buộc. Điện / nước: hạn mức tùy chọn, nhận đủ toán tử, số tiền hóa đơn không bao giờ bị đổi.
+- `verify.ts`: C2 so tổng đơn bằng `priceOk`; C6 (mới, đặt sau C5 để không xê dịch thứ tự luật cũ) so từng dòng vé với `unitPrice`
+  (CHẶN), đơn không có dòng vé thì CẦN LÀM RÕ. Không lấy trung bình. Không cần migration (điều kiện lưu JSON).
+
+## Chặng 3: đã làm
+
+- **Hiểu câu** (`intent.ts`, đọc trên câu gốc, thắng đầu ra AI): "dưới / không quá / tối đa" → < / ≤; "trên / hơn / từ" → > / ≥;
+  "đúng / bằng" → =; "không dưới / ít nhất" → ≥ (kể cả viết tắt "k / ko / hok"); "100-150k", "từ A đến B", "trên A nhưng dưới B" →
+  khoảng (biên theo từ); "mỗi vé / giá vé" → mỗi vé, "tổng / cả thảy" → tổng, gói data → giá gói. "tầm / khoảng / cỡ X" → hỏi cách
+  so trên thẻ (gợi ý "≤ X"). Số tiền trơn → ≤ kèm cờ vàng "AI tự hiểu". Xe / phim nhiều vé mà không rõ phạm vi → hỏi "Mỗi vé / Tổng
+  tiền". "tầng trên / giường dưới" không bị đọc nhầm thành toán tử.
+- **AI**: schema Gemini / Groq chặt thêm `price_conditions` (scope, op, số nguyên, hai đầu khoảng, evidence); prompt nêu rõ quy tắc.
+  Câu gốc vẫn là căn cứ cuối: AI nói "tối đa 900k" cho câu "đúng giá 900k" thì giấy ủy quyền vẫn là "= 900.000đ".
+- **Tìm kiếm**: vé xe thử thêm các tổ hợp tầng (sau tổ hợp rẻ nhất) để có nhóm giường đạt điều kiện "≥ / = / khoảng", không chỉ nhóm rẻ
+  nhất; phim, data, điện nước dùng `priceOk`; lý do loại nêu đúng vé / tổng. Hai preset nhà cung cấp mới `price_up` / `price_down`
+  (±30k mỗi vé) để thử đổi giá sau khi tạo đơn.
+- **Thẻ ủy quyền** (`PriceInput.tsx`, `MandateCard.tsx`): ô Tổng tiền / Mỗi vé / Giá gói / Hạn mức chọn <, ≤, >, ≥, =, Khoảng; khoảng
+  ngược báo ngay dưới ô; "≥ / >" nhắc "không có mức trần"; ô "Giá này áp cho" với hai nút Mỗi vé / Tổng tiền khi chưa rõ phạm vi.
+
+## Chặng 4: đã làm
+
+- **Bộ đánh giá model thật (chưa chạy)**:
+  - `eval/price-cases.ts`: 31 câu mới, cả 5 dịch vụ.
+  - `eval/run-price.ts`: lệnh `pnpm eval:price`. Chấm "AI một mình" và "sau đối chiếu", đếm hồi quy.
+  - `tests/eval-price.test.ts`: chỉ kiểm tra bộ câu và hàm chấm, không gọi model.
+- **Lỗi bộ câu tìm ra**: trước khi sửa, bộ đọc câu trong code chỉ đúng 28/31 câu (đầu ra AI giả lập không có giá).
+  - **Vế từ chối bị hiểu ngược chiều**:
+    - "đừng lấy vé dưới 400k mỗi vé" thành < 400k;
+    - "trên 600 nghìn thì đừng trả" thành > 600k.
+    - Đã sửa: `REFUSE_BEFORE` / `REFUSE_AFTER` trong `intent.ts` đảo chiều điều kiện, tô vàng và ghi "hiểu là …".
+    - Với "đúng X thì đừng lấy" (không biểu diễn được ≠), ví để thiếu cách so và hỏi.
+  - **"vé nào cũng từ 400k"** chưa được hiểu là giá mỗi vé. Đã sửa; trước đây ví hỏi phạm vi, không sai chiều.
+  - Sau khi sửa: 31/31. Thêm test cho vế từ chối, gồm các câu không được đảo nhầm: "không quá 500k, đừng chọn ghế cuối",
+    "đừng lấy giường tầng dưới".
+- **Tài liệu**:
+  - `GuidePage` (Hướng dẫn trong app): toán tử, khoảng, Mỗi vé / Tổng tiền, tầm, vế từ chối, không trần.
+  - `README.md`: mục "Sửa yêu cầu và điều kiện giá".
+  - `eval/README.md`: mục bộ đánh giá giá.
+
+## Kiểm tra đã chạy (chặng 2–3)
+
+- `tsc`, `eslint` sạch; `vitest` toàn bộ 695/695 (database Docker cổng 5434, AI và MoMo giả lập), chạy 3 lần. Một lần trước đó
+  `utility.db` DI-01 hỏng một lần rồi qua khi chạy riêng và ở hai lượt toàn bộ sau: chưa tìm ra nguyên nhân, ghi lại để theo dõi.
+- Nhóm A `tests/price.test.ts` (21): biên 149.999 / 150.000 / 150.001 cho cả năm toán tử, khoảng 4 kiểu biên, khoảng rỗng, mỗi vé và
+  tổng không lấy trung bình, dữ liệu cũ.
+- Nhóm B `tests/price-language.test.ts` (47) + `ai-parse.test.ts` (hợp đồng `price_conditions`): câu tiếng Việt có dấu / không dấu /
+  viết tắt, AI trả sai cách so.
+- Nhóm C `tests/price-pay.db.test.ts` (5, route thật + database test): "tổng đúng giá 900k", "không dưới 900k" + nhà cung cấp giảm
+  giá, "mỗi vé trên 400k nhưng dưới 460k" với vé lẫn tầng và tăng giá, "đúng 450k" chưa rõ phạm vi, giấy cũ "≤ 900k" trả được.
+- Nhóm D `tests/price-search.test.ts` (13): tìm / chọn ghế / kiểm tra đơn của cả bốn dịch vụ.
+- Kịch bản trình duyệt `price-ui` (17 kiểm tra): ký hiệu đủ, khoảng ngược báo tại ô và xác nhận bị từ chối (không tự đảo), khoảng
+  "> 800k và ≤ 900k" cho kết quả đúng, chọn Mỗi vé cho "đúng 110k", nhắc không trần, 390px không tràn.
+
+## Kiểm tra đã chạy (chặng 1)
+
+- Chặng 1:
+  - `tsc` và `eslint` sạch.
+  - `tests/reparse.db.test.ts` (4 test, database Docker cổng 5434, AI giả lập):
+    - câu mới không mang tầng, cạnh nhau, ngân sách hay giờ hỏi lại của câu cũ;
+    - giấy cũ không xác nhận, tìm hay trả tiền được (C1), không phát sinh giao dịch;
+    - giấy đã trả giữ trạng thái `used` và giao dịch;
+    - lỗi phân tích vẫn thay giấy cũ, nhập tay bắt đầu từ thẻ trống;
+    - mã giấy của phiên khác không bị đụng.
+  - Kịch bản trình duyệt `reparse-ui` (20 kiểm tra, vá `fetch` trong trang để giả lập MoMo và lỗi AI): không còn ô trả lời; tắt/bật
+    cạnh nhau vẫn giữ tầng dưới và ngân sách; đang chờ MoMo thì không gửi phân tích, đơn còn nguyên; "Phân tích lại" gửi `replaces`
+    và xóa bước 3–4 cũ; phản hồi chậm của câu trước không ghi đè; lỗi giữ câu; liên kết giấy cũ; 390px.
+
+## Kiểm tra đã chạy (chặng 4, lần cuối)
+
+- `tsc`, `eslint` sạch; `vitest` toàn bộ 707/707 (33 file, database Docker cổng 5434, AI và MoMo giả lập); `next build` thành công.
+- `pnpm eval:intent` (không gọi AI): sau đối chiếu không còn trường sai, không hỏi thừa, không bỏ sót câu cần hỏi.
+- **16 kịch bản trình duyệt đều qua**: ap-ui, nav, scenarios, urlstate, busmap, expiry, whyfits, guide, datareceipt, intent-ui,
+  paylatest, designer, hdr, kbd, reparse-ui, price-ui.
+  - `ap-ui` thay bước "trả lời ngắn" bằng sửa ô rạp trên thẻ.
+  - `scenarios` / `whyfits` bấm "Phân tích lại" khi đã có giấy ủy quyền.
+  - `designer` chọn "≤" trước khi gõ ngân sách, vì ô số khóa tới khi chọn cách so.
+- **Sự cố khi chạy thử**: dev server đầu tiên đọc khóa AI trong `.env.local`, nên câu tự gõ của `scenarios` đã gọi Gemini thật đúng
+  **một lần** (`gemini-3.5-flash-lite`). Đã dừng ngay. Dev server chạy lại với `GEMINI_API_KEY=`, `GEMINI_API_KEY_BACKUP=`,
+  `GROQ_API_KEY=` để trống, và vòng chạy tự dừng nếu thấy dòng `[llm]`: 0 lượt gọi.
+
+## Chưa xác minh / giới hạn
+
+- **Chưa chạy với model thật**: `pnpm eval:price`, `pnpm eval:autopick`. Chưa có số liệu Gemini/Groq cho điều kiện giá. Số 31/31 chỉ là
+  phần code với đầu ra AI giả lập.
+- **Mặc định của ví**:
+  - số trơn mặc định ≤ (tô vàng);
+  - "giữa A và B" hiểu là gồm hai đầu;
+  - vế từ chối được đảo chiều theo mẫu từ ("đừng/không + lấy/mua/chọn/trả…", "… thì đừng/thôi/hỏi").
+- **Cách nói chưa nhận ra**: các cách nói từ chối khác chưa có trong mẫu thì đọc như câu thường; bộ đánh giá model thật là nơi đo điều này.
+- **Test chập chờn**: `utility.db` DI-01 hỏng một lần trong một lượt toàn bộ (chặng 2–3), không lặp lại ở các lượt sau.
+- **Chưa thử thật**: MoMo sandbox thật và Supabase không được chạy trong đợt này. Không deploy.
+
+---
+
+# Việc trước: hiểu yêu cầu tự nhiên và tự chọn phương án
+
 
 Nhánh: `khoi/auto-choice` (tách từ `khoi/logo-no-samples`). Cập nhật sau mỗi chặng.
 Đợt trước (Thiết kế dữ liệu, bộ dữ liệu theo phiên, kiểm tra khi bấm thanh toán) đã xong; chi tiết xem lịch sử git của file này.

@@ -1,14 +1,15 @@
 import { z } from "zod";
+import { PriceCond } from "./price";
 
-export const Budget = z.object({
-  op: z.enum(["lte", "lt"]),          // "tối đa" = lte, "dưới" = lt
-  amountVnd: z.number().int().positive(),
-});
-export type Budget = z.infer<typeof Budget>;
+// Điều kiện giá (core/price.ts): <, ≤, >, ≥, = hoặc khoảng. Giấy ủy quyền cũ chỉ có "lte" (tối đa) / "lt" (dưới) vẫn hợp lệ, giữ nghĩa.
+// budget: tổng tiền của đơn (sau phí, combo); với gói data là giá gói; với điện/nước là hạn mức tổng các hóa đơn (tùy chọn).
+export const Budget = PriceCond;
+export type Budget = PriceCond;
 
 // Quyền tự chọn (đặc tả mở rộng): trường người dùng giao cho ví chọn thay, kèm nguồn và căn cứ.
 // - "text": câu gốc nói rõ (evidence là đoạn trích đúng câu người dùng gõ);
-// - "reply": câu trả lời bổ sung trên thẻ; "card": người dùng tự chọn "Hệ thống tự chọn" trên thẻ (không có đoạn trích).
+// - "card": người dùng tự chọn "Hệ thống tự chọn" trên thẻ (không có đoạn trích);
+// - "reply": câu trả lời bổ sung của luồng nhiều lượt đã bỏ; chỉ giữ để giấy ủy quyền cũ trong database vẫn đọc được.
 // Ví không tự thêm mục nào khi không có một trong ba nguồn trên. Quyền tự chọn KHÔNG phải quyền tự thanh toán:
 // đơn cuối luôn có suất/chuyến/gói/hóa đơn cụ thể và người dùng vẫn duyệt từng đơn.
 export const AUTO_TARGETS = ["operator", "movie", "cinema", "package", "period"] as const;
@@ -22,8 +23,11 @@ export type AutoPick = z.infer<typeof AutoPick>;
 /** Ưu tiên khi xếp hạng phương án (không phải điều kiện bắt buộc): "ưu tiên rẻ" không thành mức ngân sách. */
 export const Prefer = z.enum(["cheapest", "earliest", "latest"]);
 
+// pendingPrice: câu có điều kiện giá nhưng chưa rõ áp cho mỗi vé hay tổng tiền ("2 vé đúng 150k"); thẻ hỏi, chưa xác nhận được.
 const base = { budget: Budget, escalateIf: z.array(z.string()).default([]),
-  autoPick: z.array(AutoPick).optional(), prefer: Prefer.optional() };
+  autoPick: z.array(AutoPick).optional(), prefer: Prefer.optional(), pendingPrice: PriceCond.optional() };
+// Vé xe, vé phim: giá mỗi vé (từng vé phải đạt, không lấy trung bình) và/hoặc tổng đơn; cần ít nhất một trong hai.
+const ticketPrice = { budget: Budget.optional(), unitPrice: PriceCond.optional() };
 const time = z.string().regex(/^\d{2}:\d{2}$/);
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
@@ -32,7 +36,7 @@ const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 export const SeatZone = z.enum(["front", "middle", "back", "any"]);          // khu đầu / giữa / cuối xe hoặc phòng chiếu
 export const seatNote = z.string().trim().min(1).nullable().optional();     // yêu cầu vị trí máy chưa kiểm được -> CẦN LÀM RÕ
 
-export const BusCond = z.object({ service: z.literal("bus"), ...base,
+export const BusCond = z.object({ service: z.literal("bus"), ...base, ...ticketPrice,
   origin: z.string(), destination: z.string(), date, departFrom: time, departTo: time,
   quantity: z.number().int().min(1).max(6),
   seatsAdjacent: z.boolean(), deck: z.enum(["lower", "upper", "any"]),
@@ -42,7 +46,7 @@ export const BusCond = z.object({ service: z.literal("bus"), ...base,
   position: z.enum(["window", "aisle", "any"]).optional(),     // cạnh cửa sổ / cạnh lối đi
   seatNote });
 
-export const MovieCond = z.object({ service: z.literal("movie"), ...base,
+export const MovieCond = z.object({ service: z.literal("movie"), ...base, ...ticketPrice,
   // movieId null = hệ thống tự chọn phim (chỉ hợp lệ khi autoPick có "movie"); thiếu hẳn = chưa cung cấp (bản nháp).
   movieId: z.string().nullable(), cinemaIds: z.array(z.string()).nullable(), // null = mọi rạp đã cho phép
   genres: z.array(z.string().min(1)).optional(),               // chỉ chọn trong các thể loại này ("chọn giúp phim hoạt hình")
@@ -73,6 +77,10 @@ export const autoPicked = (c: { autoPick?: AutoPick[] }, field: AutoTarget) => !
 
 /** Giá trị "tự chọn" (null) chỉ hợp lệ khi có quyền tự chọn tương ứng: không để null vừa là "thiếu" vừa là "tự chọn". */
 export const Conditions = z.discriminatedUnion("service", [BusCond, MovieCond, ElecCond, WaterCond, DataCond]).superRefine((c, ctx) => {
+  if (c.pendingPrice) ctx.addIssue({ code: "custom", path: ["pendingPrice"], message: "Chọn giá này áp cho mỗi vé hay tổng tiền" });
+  if ((c.service === "bus" || c.service === "movie") && !c.budget && !c.unitPrice && !c.pendingPrice) {
+    ctx.addIssue({ code: "custom", path: ["budget"], message: "Nhập giá mỗi vé hoặc tổng tiền" });
+  }
   if (c.service === "movie" && c.movieId === null && !autoPicked(c, "movie")) {
     ctx.addIssue({ code: "custom", path: ["movieId"], message: "Chọn phim hoặc chọn \"Hệ thống tự chọn\"" });
   }

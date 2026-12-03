@@ -13,6 +13,13 @@ Quy tắc:
 - Lời dặn kiểu "sau 21 giờ thì hỏi tôi" là escalate_text, không phải khung giờ; đừng bỏ sót.
 - budget_text phải giữ cả từ so sánh đứng trước số tiền: "dưới 300 nghìn" (KHÔNG chỉ "300 nghìn"), "tối đa 900k", "không quá 1 triệu".
   "dưới" và "tối đa" khác nghĩa nên bỏ mất chữ này là sai.
+- price_conditions: mọi điều kiện giá, mỗi điều kiện một phần tử {scope, op, amount_vnd, min_vnd, min_inclusive, max_vnd, max_inclusive, evidence}.
+  op: "dưới" = lt; "tối đa", "không quá" = lte; "trên", "hơn" = gt; "tối thiểu", "ít nhất", "không dưới" = gte (KHÔNG phải lt);
+  "đúng giá", "đúng 150k" = eq; "từ 100k đến 150k" = range với hai đầu gồm biên; "trên 100k nhưng dưới 150k" = range với hai đầu không gồm biên;
+  "tầm", "khoảng" một mức = approx (KHÔNG phải eq). Không rõ cách so thì KHÔNG tự chọn lte; để op theo đúng chữ người dùng.
+  scope: "mỗi vé", "giá vé", "/vé" = unit; "tổng", "cả hai vé", giá gói data, tổng hóa đơn = total; không nói rõ = unknown.
+  "tầng trên", "tầng dưới", "hàng trên" là vị trí ghế, không phải điều kiện giá. "200k" là tiền; "k gia hạn" không phải tiền.
+  "tối thiểu 5GB" là dung lượng, không phải giá.
 - Ngày và giờ tách riêng: thứ trong tuần hoặc ngày ("thứ Bảy", "mai", "25/12") vào date_text; buổi hoặc giờ ("tối", "sau 19h") vào time_text.
   Câu "tối thứ Bảy" thì date_text = "tối thứ Bảy", time_text = "tối". Đã có thứ hoặc ngày thì không ghi "date" vào missing.
 - Vé xe: tên nhà xe người dùng chọn chép vào operator_text. Vé phim: "2D"/"3D" chép vào format_text.

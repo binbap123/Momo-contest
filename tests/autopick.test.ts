@@ -9,7 +9,6 @@ import { searchMovie, rankShows } from "@/services/movie/search";
 import { searchBus, arriveMismatch } from "@/services/bus/search";
 import { searchDataPackage } from "@/services/mobile/search";
 import { findPlaceByCode } from "@/services/utility/data";
-import { applyDelegation, mergeReply, resolveReply } from "@/core/reply";
 import { trips } from "@/services/bus/data";
 import { unmetSummary } from "@/core/fits";
 
@@ -359,64 +358,14 @@ describe("tìm và chọn theo quyền tự chọn (dữ liệu của bộ mặc
   });
 });
 
-describe("câu trả lời ngắn phụ thuộc ngữ cảnh", () => {
-  const movieCtx = (missing: string[], offered?: ("movie" | "cinema")[]) => ({ service: "movie" as const, conditions: { service: "movie" }, missing, offered });
-
-  it("'Ừ, bạn chọn đi' khi đang chờ đúng một mục -> giao mục đó", () => {
-    expect(resolveReply("Ừ, bạn chọn đi", movieCtx(["movieId", "date"]))).toMatchObject({ kind: "delegate", fields: ["movie"] });
-  });
-
-  it("'Bạn chọn đi' khi đang chờ cả phim lẫn rạp -> hỏi mục nào, không mở rộng cả hai", () => {
-    const r = resolveReply("bạn chọn đi", movieCtx(["movieId", "cinemaIds"]));
-    expect(r.kind).toBe("ask");
-    if (r.kind === "ask") expect(r.question).toMatch(/phim, rạp/);
-  });
-
-  it("'Ừ' chỉ là đồng ý khi ví vừa mời tự chọn một mục", () => {
-    expect(resolveReply("Ừ", movieCtx(["movieId"], ["movie"]))).toMatchObject({ kind: "delegate", fields: ["movie"] });
-    expect(resolveReply("Ừ", movieCtx(["movieId"])).kind).toBe("ask");
-  });
-
-  it("'Cái nào rẻ hơn thì lấy' -> giao mục đang chờ, kèm ưu tiên rẻ nhất", () => {
-    expect(resolveReply("Cái nào rẻ hơn thì lấy", movieCtx(["cinemaIds"]))).toMatchObject({ kind: "delegate", fields: ["cinema"], prefer: "cheapest" });
-  });
-
-  it("'Đều được' khi đang hỏi rạp -> mọi rạp", () => {
-    expect(resolveReply("Đều được", movieCtx(["cinemaIds"]))).toMatchObject({ kind: "delegate", fields: ["cinema"] });
-  });
-
-  it("đang chờ ngày (ví không tự chọn) -> nhắc nhập, không giao", () => {
-    const r = resolveReply("bạn chọn đi", { service: "movie", conditions: {}, missing: ["date"] });
-    expect(r.kind).toBe("ask");
-    if (r.kind === "ask") expect(r.question).toMatch(/không tự chọn ngày/);
-  });
-
-  it("câu hỏi và lời cấm không phải đồng ý", () => {
-    expect(resolveReply("Phim nào cũng được à?", movieCtx(["movieId"])).kind).toBe("ask");
-    expect(resolveReply("Đừng chọn hộ tôi", movieCtx(["movieId"])).kind).toBe("ask");
-  });
-
-  it("câu có thông tin mới -> tách lệnh (info)", () => {
-    expect(resolveReply("thứ Bảy, rạp Ánh Sao", movieCtx(["date", "cinemaIds"])).kind).toBe("info");
-    expect(resolveReply("phim nào cũng được, rạp Ánh Sao", movieCtx(["movieId", "cinemaIds"])).kind).toBe("info");
-  });
-
-  it("áp quyền: chỉ mục được giao, giữ điều kiện khác", () => {
-    const c = applyDelegation({ service: "movie", quantity: 2, budget: { op: "lte", amountVnd: 200_000 } }, ["movie"], "Ừ, bạn chọn đi");
-    expect(c).toMatchObject({ movieId: null, quantity: 2, budget: { op: "lte", amountVnd: 200_000 }, autoPick: [{ field: "movie", source: "reply" }] });
-    expect(c.cinemaIds).toBeUndefined();
-  });
-
-  it("gộp câu trả lời: chỉ cập nhật trường được nói tới, báo điều kiện bị thay, chuyển từ tự chọn sang phim cụ thể", () => {
-    const prev = { service: "movie", quantity: 2, budget: { op: "lte", amountVnd: 200_000 }, movieId: null,
-      autoPick: [{ field: "movie", source: "text", evidence: "phim nào cũng được" }] };
-    const raw = { service: "movie", movie_text: "Mưa Hè", budget_text: "tối đa 300k", missing: [] } as ParsedRaw;
-    const next = normalizeParsed(raw, { now: NOW, text: "thôi lấy phim Mưa Hè, tối đa 300k" });
-    const m = mergeReply(prev, raw, next);
-    expect(m.conditions).toMatchObject({ movieId: "mua_he", quantity: 2, budget: { op: "lte", amountVnd: 300_000 } });
-    expect(m.conditions.autoPick).toBeUndefined(); // không còn giữ đồng thời "tự chọn" và "Mưa Hè"
-    expect(m.replaced.map((r) => r.field)).toEqual(["budget"]);
-    expect(m.conditions.date).toBeUndefined(); // ngày không nói: không tự điền mặc định
+describe("dữ liệu cũ: quyền tự chọn từ câu trả lời bổ sung (luồng đã bỏ) vẫn đọc được", () => {
+  it("giấy ủy quyền có autoPick source \"reply\" vẫn hợp lệ, giữ nguyên nghĩa", () => {
+    const old = { service: "movie", budget: { op: "lte", amountVnd: 200_000 }, escalateIf: [], movieId: null, cinemaIds: null, date: DAY,
+      timeFrom: "00:00", timeTo: "23:59", quantity: 2, language: "any", seatsAdjacent: false, noCombo: false,
+      autoPick: [{ field: "movie", source: "reply", evidence: "ừ, bạn chọn đi" }] };
+    const r = Conditions.safeParse(old);
+    expect(r.success).toBe(true);
+    if (r.success) expect(r.data.autoPick).toEqual([{ field: "movie", source: "reply", evidence: "ừ, bạn chọn đi" }]);
   });
 });
 

@@ -55,7 +55,7 @@ describe("hợp đồng đầu ra (parseSchema)", () => {
     const props = ParseSchema.properties!;
     for (const [k, v] of Object.entries(legacy.properties)) expect(props[k]).toEqual(v);
     expect(ParseSchema.required).toEqual(legacy.required); // trường mới tùy chọn: đầu ra cũ vẫn hợp lệ
-    expect(Object.keys(props).filter((k) => !(k in legacy.properties)).sort()).toEqual(["arrive_text", "auto_pick", "genre_text", "prefer_text"]);
+    expect(Object.keys(props).filter((k) => !(k in legacy.properties)).sort()).toEqual(["arrive_text", "auto_pick", "genre_text", "prefer_text", "price_conditions"]);
     // auto_pick: mảng object phẳng {target, stance, evidence}, mọi thuộc tính bắt buộc
     const ap = props.auto_pick;
     expect(ap.type).toBe(Type.ARRAY);
@@ -158,6 +158,48 @@ describe("Gemini và Groq trả cùng nội dung thì ra cùng giấy ủy quy�
     const [lt, lte] = FIXTURES.slice(0, 2).map((f) => normalizeParsed(readParsedRaw(JSON.stringify(asStrict(f.raw))), { now: NOW, text: f.text }));
     expect(lt.conditions.budget).toEqual({ op: "lt", amountVnd: 500_000 });
     expect(lte.conditions.budget).toEqual({ op: "lte", amountVnd: 500_000 });
+  });
+});
+
+describe("điều kiện giá có cấu trúc (price_conditions) qua Gemini và Groq", () => {
+  const PC = { scope: "total", op: "eq", amount_vnd: 900_000, min_vnd: null, min_inclusive: null, max_vnd: null, max_inclusive: null, evidence: "đúng 900k" };
+  it("schema: Gemini và Groq strict cùng thuộc tính; số nguyên, boolean nhận null; Groq strict đủ required, không trường lạ", () => {
+    const g = (ParseSchema.properties as Record<string, { items: { properties: Record<string, { type: unknown; nullable?: boolean; enum?: string[] }>; required: string[] } }>).price_conditions.items;
+    expect(g.required.sort()).toEqual(["amount_vnd", "evidence", "max_inclusive", "max_vnd", "min_inclusive", "min_vnd", "op", "scope"]);
+    expect(g.properties.op.enum).toEqual(["lt", "lte", "gt", "gte", "eq", "range", "approx"]);
+    expect(g.properties.min_inclusive).toMatchObject({ type: Type.BOOLEAN, nullable: true });
+    const j = (parseJsonSchema({ strict: true }) as { properties: Record<string, { items: { required: string[]; additionalProperties: boolean; properties: Record<string, { type: unknown }> } }> }).properties.price_conditions.items;
+    expect(j.additionalProperties).toBe(false);
+    expect(j.required.sort()).toEqual(g.required);
+    expect(j.properties.amount_vnd.type).toEqual(["integer", "null"]);
+    expect(j.properties.max_inclusive.type).toEqual(["boolean", "null"]);
+  });
+  it("lời dặn nêu rõ: không dưới là ≥, đúng giá là =, tầm là ước chừng, tầng trên/dưới không phải giá", () => {
+    expect(SYS).toMatch(/không dưới" = gte \(KHÔNG phải lt\)/);
+    expect(SYS).toMatch(/approx \(KHÔNG phải eq\)/);
+    expect(SYS).toMatch(/KHÔNG tự chọn lte/);
+    expect(SYS).toMatch(/tầng dưới.*không phải điều kiện giá/);
+  });
+  it("Groq (null đầy đủ) và Gemini (bỏ trống) ra cùng điều kiện; câu gốc là căn cứ cuối", () => {
+    const text = "Tìm 2 vé từ TP.HCM đi Đà Lạt tối thứ Sáu, tổng đúng 900k";
+    const gem = normalizeParsed(readParsedRaw(JSON.stringify({ ...BUS, budget_text: null, price_conditions: [{ scope: "total", op: "eq", amount_vnd: 900_000, evidence: "đúng 900k" }] })), { now: NOW, text });
+    const groq = normalizeParsed(readParsedRaw(JSON.stringify(asStrict({ ...BUS, budget_text: null, price_conditions: [PC] } as ParsedRaw))), { now: NOW, text });
+    expect(gem.conditions.budget).toEqual({ op: "eq", amountVnd: 900_000 });
+    expect(groq.conditions).toEqual(gem.conditions);
+    expect(gem.intent!.corrections).toEqual([]);
+  });
+  it("AI đọc sai cách so (không dưới -> lt) thì sửa theo câu gốc thành ≥ và báo ngắn", () => {
+    const text = "Tìm 2 vé từ TP.HCM đi Đà Lạt tối thứ Sáu, tổng không dưới 900k";
+    const d = normalizeParsed(readParsedRaw(JSON.stringify({ ...BUS, price_conditions: [{ ...PC, op: "lt", evidence: "không dưới 900k" }] })), { now: NOW, text });
+    expect(d.conditions.budget).toEqual({ op: "gte", amountVnd: 900_000 });
+    expect(d.intent!.corrections[0].message).toMatch(/≥ 900.000đ \(AI: < 900.000đ\)/);
+  });
+  it("phần tử hỏng (op lạ, thiếu số) bị bỏ, không làm hỏng cả đầu ra; khi đó đọc giá từ câu gốc", () => {
+    const r = readParsedRaw(JSON.stringify({ ...BUS, price_conditions: [{ ...PC, op: "about" }] }));
+    expect(r.price_conditions).toBeUndefined();
+    const text = "Tìm 2 vé từ TP.HCM đi Đà Lạt tối thứ Sáu, tối đa 900k";
+    const d = normalizeParsed(readParsedRaw(JSON.stringify({ ...BUS, price_conditions: [{ ...PC, amount_vnd: null }] })), { now: NOW, text });
+    expect(d.conditions.budget).toEqual({ op: "lte", amountVnd: 900_000 });
   });
 });
 
