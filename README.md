@@ -53,8 +53,8 @@ pnpm dev          # mở http://localhost:3000 (cổng bận thì: pnpm dev -p 3
 pnpm test         # toàn bộ test, gồm cả test ghi nợ trên database test vi_test
 ```
 
-- **Không cần khóa Gemini** để thử trọn luồng: 4 ô câu mẫu (vé xe, tiền điện/nước, vé phim, gói data) dùng kết quả tách lệnh
-  lưu sẵn; câu tự gõ thì app báo và chuyển sang nhập điều kiện bằng tay. Muốn AI đọc câu tự do: điền `GEMINI_API_KEY` và `GEMINI_MODEL` trong `.env.local` (khóa miễn phí ở
+- **Không cần khóa Gemini** để thử trọn luồng: câu của các ca nghiệm thu (trang **Công cụ** → **Thử nhanh các tình huống** →
+  **Điền câu**), giữ nguyên văn, dùng kết quả tách lệnh lưu sẵn; câu tự gõ thì app báo và chuyển sang nhập điều kiện bằng tay. Muốn AI đọc câu tự do: điền `GEMINI_API_KEY` và `GEMINI_MODEL` trong `.env.local` (khóa miễn phí ở
   Google AI Studio), rồi chạy lại `pnpm dev`.
 - Muốn có AI dự phòng khi Gemini hết lượt: điền thêm `GROQ_API_KEY` và `GROQ_MODEL` (xem mục **AI tách lệnh và dự phòng Groq** bên dưới).
 - Lần đầu mở trang app tạo một phiên (lưu trong trình duyệt): ví thử nghiệm 5.000.000đ cùng công nợ điện/nước mẫu. Nút **Công cụ**
@@ -69,7 +69,7 @@ pnpm test         # toàn bộ test, gồm cả test ghi nợ trên database tes
 
 Luồng có bốn bước, thanh tiến trình ở đầu trang: **Giao việc** → **Xác nhận ủy quyền** → **Chọn kết quả** → **Duyệt thanh toán**.
 
-1. Bấm một ô câu mẫu (chỉ điền câu, chưa gửi) hoặc tự gõ, rồi bấm **Giao việc**.
+1. Tự gõ yêu cầu (hoặc lấy câu của một ca ở **Công cụ** → **Thử nhanh các tình huống** → **Điền câu**: chỉ điền, chưa gửi), rồi bấm **Giao việc**.
 2. Kiểm tra giấy ủy quyền: ô đỏ là thiếu, ô vàng là AI tự hiểu. Sửa nếu cần rồi bấm **Xác nhận ủy quyền** (chưa trừ tiền;
    giấy ủy quyền có hiệu lực 60 phút, sửa điều kiện sau khi xác nhận thì phải xác nhận lại).
 3. Chọn chuyến, suất chiếu (đổi ghế trên sơ đồ), hóa đơn hoặc gói data, rồi bấm **Tạo đơn cuối** / **Tiếp tục**.
