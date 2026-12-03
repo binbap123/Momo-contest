@@ -6,9 +6,11 @@ import { formatVnd } from "@/core/normalize";
 import { budgetFit, dateVN, escalateFits, timeFit, type Fit } from "@/core/fits";
 import {
   type Room, type Seat, type Show, LANGUAGE_LABEL, cinemaById, isAdjacentGroup, movieById, resolveCinema, resolveMovie,
-  roomById, seatLabel, seatOf, showLabel, shows,
+  roomById, seatLabel, seatOf, showLabel, shows, genresOf,
   ZONE_LABEL, FORMAT_LABEL, zoneOf, salesClosed, salesClosedReason,
 } from "./data";
+import { deaccent } from "@/core/text";
+import { autoPicked } from "@/core/mandate";
 
 export type MovieConditions = z.infer<typeof MovieCond>;
 
@@ -41,9 +43,29 @@ export function allowedCinemaIds(c: MovieConditions): string[] | null {
   return c.cinemaIds.map((x) => resolveCinema(x)?.id ?? x);
 }
 
-/** Mã phim trên giấy ủy quyền; chấp nhận cả tên phim. */
-export function mandateMovieId(c: MovieConditions): string {
+/** Mã phim trên giấy ủy quyền; chấp nhận cả tên phim. null = hệ thống tự chọn phim (theo quyền tự chọn đã xác nhận). */
+export function mandateMovieId(c: MovieConditions): string | null {
+  if (c.movieId === null) return null;
   return resolveMovie(c.movieId)?.id ?? c.movieId;
+}
+
+/** Phạm vi thể loại khi tự chọn phim: phim phải thuộc một thể loại cho phép và không thuộc thể loại bị loại trừ. */
+export function genreMismatch(c: Pick<MovieConditions, "genres" | "excludeGenres">, show: Show): Mismatch | null {
+  const movie = movieById(show.movieId);
+  const g = genresOf(movie);
+  const name = movie?.name ?? show.movieId;
+  const shown = (movie?.genres ?? []).join(", ") || "chưa ghi thể loại";
+  const want = (c.genres ?? []).map((x) => deaccent(x).trim());
+  if (want.length && !want.some((x) => g.includes(x))) {
+    return { rule: "M18", field: "movie.genre", expected: `thể loại ${c.genres!.join(", ")}`, actual: `${name} (${shown})`,
+      reason: `Phim ${name} (${shown}) không thuộc thể loại bạn cho phép: ${c.genres!.join(", ")}.` };
+  }
+  const hit = (c.excludeGenres ?? []).find((x) => g.includes(deaccent(x).trim()));
+  if (hit) {
+    return { rule: "M18", field: "movie.genre", expected: `không phải phim ${c.excludeGenres!.join(", ")}`, actual: `${name} (${shown})`,
+      reason: `Phim ${name} là phim ${hit}, bạn đã loại trừ thể loại này.` };
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------- So điều kiện của suất
@@ -52,10 +74,12 @@ export function mandateMovieId(c: MovieConditions): string {
 export function showMismatches(c: MovieConditions, show: Show): Mismatch[] {
   const out: Mismatch[] = [];
   const movieId = mandateMovieId(c);
-  if (show.movieId !== movieId) {
-    out.push({ rule: "M2", field: "movie", expected: movieById(movieId)?.name ?? c.movieId, actual: movieById(show.movieId)?.name ?? show.movieId,
+  if (movieId !== null && show.movieId !== movieId) {
+    out.push({ rule: "M2", field: "movie", expected: movieById(movieId)?.name ?? movieId, actual: movieById(show.movieId)?.name ?? show.movieId,
       reason: "Phim trên đơn không phải phim trên giấy ủy quyền." });
   }
+  const g = genreMismatch(c, show);
+  if (g) out.push(g);
   const allowed = allowedCinemaIds(c);
   if (allowed && !allowed.includes(show.cinemaId)) {
     out.push({ rule: "M3", field: "cinema", expected: allowed.map((id) => cinemaById(id)?.name ?? id).join(", "),
@@ -154,7 +178,7 @@ export type ShowOption = {
 };
 
 export type MovieSearch = {
-  options: ShowOption[];   // đạt đủ điều kiện, không cần hỏi
+  options: ShowOption[];   // đạt đủ điều kiện, không cần hỏi; đã xếp theo ưu tiên (phần tử đầu là đề xuất)
   escalated: ShowOption[]; // đạt điều kiện nhưng chạm mốc "phải hỏi"
   excluded: { showId: string; label: string; reasons: Mismatch[] }[];
 };
@@ -223,8 +247,11 @@ export function searchMovie(c: MovieConditions, booked: Record<string, string[]>
 
     const seats = best.map((s) => s.code);
     const zone = c.zone ?? "any";
+    const scope = [c.genres?.length ? `thể loại ${c.genres.join(", ")}` : "", c.excludeGenres?.length ? `không phải phim ${c.excludeGenres.join(", ")}` : ""]
+      .filter(Boolean).join(", ");
     const fits: Fit[] = [
-      { key: "movie", label: "Phim", detail: `${movieById(show.movieId)!.name}, ngày ${dateVN(c.date)}` },
+      { key: "movie", label: "Phim", detail: `${movieById(show.movieId)!.name}, ngày ${dateVN(c.date)}`
+        + (c.movieId === null ? ` (hệ thống tự chọn${scope ? `, đúng phạm vi ${scope}` : ""})` : "") },
       { key: "cinema", label: "Rạp", detail: `${cinemaById(show.cinemaId)!.name}${c.cinemaIds === null ? " (bạn cho phép mọi rạp)" : ", đúng rạp đã chọn"}` },
       timeFit("Giờ chiếu", show.startAt, c.timeFrom, c.timeTo),
       ...(c.language !== "any" ? [{ key: "language", label: "Phiên bản", detail: `${LANGUAGE_LABEL[show.language]}, đúng yêu cầu` }] : []),
@@ -246,8 +273,19 @@ export function searchMovie(c: MovieConditions, booked: Record<string, string[]>
     };
     (opt.escalate.length ? res.escalated : res.options).push(opt);
   }
-  const byTime = (a: ShowOption, b: ShowOption) => a.startAt.localeCompare(b.startAt);
-  res.options.sort(byTime);
-  res.escalated.sort(byTime);
+  res.options.sort(rankShows(c.prefer));
+  res.escalated.sort(rankShows(c.prefer));
   return res;
+}
+
+/** Xếp hạng suất đạt điều kiện: theo ưu tiên người dùng dặn (rẻ nhất / muộn nhất), mặc định sớm nhất; hòa thì theo mã suất (ổn định). */
+export function rankShows(prefer: MovieConditions["prefer"]) {
+  return (a: ShowOption, b: ShowOption) => (prefer === "cheapest" ? a.totalVnd - b.totalVnd : 0)
+    || (prefer === "latest" ? b.startAt.localeCompare(a.startAt) : a.startAt.localeCompare(b.startAt))
+    || a.totalVnd - b.totalVnd || a.showId.localeCompare(b.showId);
+}
+
+/** Có giao ví chọn thay (phim, rạp) hay dặn ưu tiên: khi đó phương án đầu là đề xuất, người dùng vẫn xem và đổi được. */
+export function recommends(c: MovieConditions): boolean {
+  return autoPicked(c, "movie") || autoPicked(c, "cinema") || !!c.prefer;
 }

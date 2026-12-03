@@ -6,7 +6,10 @@ import { places, resolvePlace, type Place } from "@/services/utility/data";
 import { accentDateWords, deaccent } from "./text";
 import { cities, meansAnyOperator, operators, resolveCity, resolveOperators } from "@/services/bus/data";
 import { cinemas, findCinemaInText, findMovieInText, meansAnyCinema, movies, resolveCinema, resolveMovie } from "@/services/movie/data";
-import { applyIntent, type IntentReport } from "./intent";
+import { applyIntent, type IntentReport, type IntentCheck } from "./intent";
+import { AUTO_FIELDS, findArrivePhrase, readAutoPick } from "./autopick";
+import type { AutoPick, AutoTarget } from "./mandate";
+import { findPlaceByCode } from "@/services/utility/data";
 
 export const VN_TZ = "Asia/Ho_Chi_Minh";
 
@@ -272,6 +275,9 @@ export type ParsedRaw = {
   contact_alias?: string | null; data_text?: string | null; renew_text?: string | null;
   escalate_text?: string | null;
   missing: string[];
+  /** Thái độ với việc để ví chọn thay (xem core/autopick.ts). Đầu ra cũ / câu mẫu lưu sẵn không có trường này. */
+  auto_pick?: { target: string; stance: string; evidence?: string | null }[] | null;
+  genre_text?: string | null; prefer_text?: string | null; arrive_text?: string | null;
 };
 
 export type Draft = {
@@ -285,9 +291,16 @@ export type Draft = {
   followUp?: FollowUp;
   /** Kết quả đối chiếu với câu gốc (core/intent.ts): câu hỏi làm rõ, hiệu chỉnh, mặc định. Không nằm trong conditions. */
   intent?: IntentReport;
+  /** Trường lấy theo mặc định của ví vì người dùng không dặn (vd khung giờ cả ngày): hiện là mặc định, không tô "AI tự hiểu". */
+  defaults?: string[];
+  /** Điện/nước: cách chọn sẵn hóa đơn. one = người dùng cho ví chọn một kỳ ("kỳ nào cũng được"); all = nói rõ trả hết các kỳ còn nợ. */
+  billPick?: "one" | "all";
+  /** Câu hỏi làm rõ và kết quả đọc quyền tự chọn (core/autopick.ts), gộp vào báo cáo đối chiếu ở applyIntent. */
+  auto?: { clarify: Record<string, { question: string }>; checks: IntentCheck[] };
 };
 
-export type FollowUp = { service: "electricity" | "water"; placeId?: string; period?: string | null } | { service: null };
+/** pick: cách chọn kỳ của lượt đầu ("one" = ví chọn một kỳ, "all" = trả hết), lượt sau dùng lại; không có thì nhiều kỳ phải hỏi. */
+export type FollowUp = { service: "electricity" | "water"; placeId?: string; period?: string | null; pick?: "one" | "all" } | { service: null };
 
 const MULTI_KEYS = new Set(["multiple_services", "multi_service", "services"]);
 
@@ -358,6 +371,7 @@ export function findTimePhrase(text: string | null | undefined): string | null {
   for (const m of a.matchAll(re)) {
     const clause = a.slice(m.index!).split(/[,.;!?]/)[0];
     if (/\b(hoi|bao)\b/.test(clause)) continue; // lời dặn phải hỏi, không phải khung giờ
+    if (/(?:den|toi|ve|co mat)(?:\s+noi)?\s*$/.test(a.slice(Math.max(0, m.index! - 14), m.index!))) continue; // "đến trước 8 giờ": giờ đến, không phải giờ khởi hành
     return accentDateWords(m[0]);
   }
   return null;
@@ -387,6 +401,40 @@ function normalizeRaw(raw: ParsedRaw, ctx: { now: Date; text?: string }): Draft 
   if (raw.service === "unknown") return { service: null, conditions: {}, missing: ["service"], assumptions };
   const service = raw.service;
   const c: Record<string, unknown> = { service };
+  const defaults: string[] = [];
+  const auto = readAutoPick(ctx.text ?? "", service, raw);
+  const picks: AutoPick[] = [];
+  const autoClarify: Record<string, { question: string }> = {};
+  const autoChecks: IntentCheck[] = [];
+  let billPick: Draft["billPick"];
+  /** Cấp quyền tự chọn một mục, chỉ khi có căn cứ trong câu gốc. */
+  const grant = (field: AutoTarget, evidence: string) => {
+    if (!picks.some((p) => p.field === field)) picks.push({ field, source: "text", evidence });
+    autoChecks.push({ field: `autoPick.${field}`, status: "verified", value: true, evidence: { text: evidence, start: -1, end: -1 } });
+  };
+  const AUTO_LABEL: Record<AutoTarget, string> = { operator: "nhà xe", movie: "phim", cinema: "rạp", package: "gói", period: "kỳ hóa đơn" };
+  /** Hỏi khi chưa đủ căn cứ để giao quyền (câu hỏi, chỉ xin gợi ý, AI nói cho chọn nhưng câu không có). */
+  const askAuto = (key: string, field: AutoTarget) => {
+    const q = auto.questions.find((x) => x.target === field || x.target === null);
+    const sug = auto.suggest.find((x) => x.target === field || x.target === null);
+    const unv = auto.unverified.find((x) => x.target === field);
+    if (q) autoClarify[key] = { question: `“${q.evidence}” là câu hỏi: chọn ${AUTO_LABEL[field]}, hoặc chọn “Hệ thống tự chọn” nếu muốn ví chọn thay` };
+    else if (sug) autoClarify[key] = { question: `Bạn đang hỏi gợi ý ${AUTO_LABEL[field]}: chọn một ${AUTO_LABEL[field]} bên dưới, hoặc chọn “Hệ thống tự chọn”` };
+    else if (unv) autoClarify[key] = { question: `Bạn có muốn hệ thống tự chọn ${AUTO_LABEL[field]} không? Chọn ${AUTO_LABEL[field]} hoặc chọn “Hệ thống tự chọn”` };
+    else if (auto.forbid) autoClarify[key] = { question: `Bạn dặn tự chọn (“${auto.forbid.evidence}”): chọn ${AUTO_LABEL[field]}` };
+    for (const x of [q, sug, unv].filter(Boolean)) {
+      autoChecks.push({ field: `autoPick.${field}`, status: "clarify", note: x === q ? "question" : x === sug ? "suggest_only" : "unverified" });
+    }
+  };
+  // Giao chung ("bạn chọn giúp tôi"): dịch vụ chỉ có một mục tự chọn được thì là mục đó; phim/rạp thì xét sau khi biết mục nào còn thiếu.
+  const fields = AUTO_FIELDS[service];
+  const generic = auto.generic && !auto.forbid ? auto.generic : undefined;
+  const has = (field: AutoTarget) => !!auto.picks[field] || (!!generic && fields.length === 1 && fields[0] === field);
+  const evidenceOf = (field: AutoTarget) => auto.picks[field]?.evidence ?? generic?.evidence ?? "";
+  if (auto.prefer && !auto.forbid && service !== "electricity" && service !== "water") {
+    c.prefer = auto.prefer.value;
+    autoChecks.push({ field: "prefer", status: "verified", value: auto.prefer.value, evidence: { text: auto.prefer.evidence, start: -1, end: -1 } });
+  }
 
   // Ngân sách
   const parsed = raw.budget_text ? parseVnd(raw.budget_text) : null;
@@ -429,7 +477,11 @@ function normalizeRaw(raw: ParsedRaw, ctx: { now: Date; text?: string }): Draft 
     // Không có giờ nào: tìm buổi đi liền ngày trong câu gốc ("chiều thứ Bảy", "tối mai").
     if (!t) t = parseTimeRange(partNearDate(ctx.text));
     if (t) { c[fromKey] = t.from; c[toKey] = t.to; if (t.assumed) assumptions.push(fromKey, toKey); }
-    else { c[fromKey] = "00:00"; c[toKey] = "23:59"; assumptions.push(fromKey, toKey); }
+    else {
+      // Không dặn giờ: tìm cả ngày. "Giờ nào cũng được" là người dùng nói rõ; không nói gì thì là mặc định của ví (không phải "AI tự hiểu").
+      c[fromKey] = "00:00"; c[toKey] = "23:59";
+      if (!/(gio|suat|chuyen) (nao|gi) cung (duoc|dc|ok)|bat ky gio|ca ngay|luc nao cung (duoc|dc)/.test(deaccent(ctx.text ?? ""))) defaults.push(fromKey, toKey);
+    }
   };
   const seatText = deaccent(raw.seat_text ?? ""); // so không dấu: "giuong tang duoi canh nhau" 
 
@@ -447,33 +499,74 @@ function normalizeRaw(raw: ParsedRaw, ctx: { now: Date; text?: string }): Draft 
           choices[key] = cities.map((x) => ({ id: x.name, label: x.name }));
         }
       }
+      // "đến trước 8 giờ" là giờ đến (B17), không phải giờ khởi hành: AI có lúc chép vào time_text.
+      if (auto.arriveBy) {
+        c.arriveBy = auto.arriveBy.time;
+        if (raw.time_text && findArrivePhrase(raw.time_text)) raw = { ...raw, time_text: null };
+        autoChecks.push({ field: "arriveBy", status: "verified", value: auto.arriveBy.time, evidence: { text: auto.arriveBy.evidence, start: -1, end: -1 } });
+      }
       dateAndTime("departFrom", "departTo", { rejectPast: true });
       if (raw.quantity) c.quantity = raw.quantity; else missing.push("quantity");
       c.seatsAdjacent = ADJACENT.test(seatText);
       c.deck = /tang duoi/.test(seatText) ? "lower" : /tang tren/.test(seatText) ? "upper" : "any";
       // Nhà xe đã dặn (đặc tả 4.1). Không nói = mọi nhà xe. Có tên lạ thì hỏi lại kèm danh sách, không bỏ qua âm thầm.
       c.operatorIds = null;
-      if (raw.operator_text && !meansAnyOperator(raw.operator_text)) {
-        const ops = resolveOperators(raw.operator_text);
+      const opText = raw.operator_text && !meansAnyOperator(raw.operator_text) && !has("operator") ? raw.operator_text : null;
+      if (opText && /(?<![a-z])(tru|khong|tranh|ne|ngoai)(?![a-z])/.test(deaccent(opText))) {
+        // "Trừ nhà xe X": ví chưa hỗ trợ loại trừ nhà xe. Không hiểu ngược thành "chỉ nhà xe X"; hỏi chọn các nhà xe được phép.
+        missing.push("operatorIds");
+        choices.operatorIds = operators.map((o) => ({ id: o.id, label: o.name }));
+        autoClarify.operatorIds = { question: `“${raw.operator_text}”: ví chưa hỗ trợ loại trừ nhà xe. Chọn các nhà xe được phép` };
+      } else if (opText) {
+        const ops = resolveOperators(opText);
         if (ops.ids.length) c.operatorIds = ops.ids;
         if (ops.unknown.length || !ops.ids.length) {
           missing.push("operatorIds");
           choices.operatorIds = operators.map((o) => ({ id: o.id, label: o.name }));
         }
-      }
+      } else if (has("operator") || meansAnyOperator(raw.operator_text)) {
+        grant("operator", evidenceOf("operator") || raw.operator_text!);
+      } else defaults.push("operatorIds"); // không dặn nhà xe: tìm mọi nhà xe (mặc định của ví, không phải người dùng giao quyền)
       Object.assign(c, parseSeatPrefs(raw.seat_text, "bus"));
       break;
     }
     case "movie": {
       // Phim và rạp tra trong danh mục ("Mưa Hè" -> mua_he, "Ánh Sao" -> anh_sao). Không nhận ra thì hỏi lại kèm danh sách.
+      // Phim: chỉ định cụ thể (tên có trong danh mục) thắng; không có tên mà người dùng giao ví chọn thì movieId = null kèm quyền tự chọn;
+      // còn lại là chưa cung cấp (hỏi). "Mua hai vé xem phim" không có nghĩa là phim nào cũng được.
       const movie = resolveMovie(raw.movie_text) ?? findMovieInText(ctx.text);
-      if (movie) { c.movieId = movie.id; if (!resolveMovie(raw.movie_text)) assumptions.push("movieId"); }
-      else { missing.push("movieId"); choices.movieId = movies.map((m) => ({ id: m.id, label: m.name })); }
-      // Phạm vi rạp (đặc tả 4.2): một rạp cụ thể, hoặc "mọi rạp" = null. Không nói rạp thì hỏi, không tự mở rộng.
       const cinema = resolveCinema(raw.cinema_text) ?? (raw.cinema_text ? undefined : findCinemaInText(ctx.text));
+      const anyCinema = meansAnyCinema(raw.cinema_text) || (!raw.cinema_text && meansAnyCinema(ctx.text));
+      // Giao chung: mục nào còn thiếu thì là mục đó; thiếu cả phim lẫn rạp thì hỏi lại thay vì tự mở rộng cả hai.
+      const movieOpen = !movie && !auto.picks.movie, cinemaOpen = !cinema && !anyCinema && !auto.picks.cinema;
+      const genericTo: AutoTarget | null = generic ? (movieOpen && !cinemaOpen ? "movie" : cinemaOpen && !movieOpen ? "cinema" : null) : null;
+      if (generic && movieOpen && cinemaOpen) {
+        autoClarify.movieId = { question: `“${generic.evidence}”: muốn hệ thống tự chọn phim, rạp hay cả hai? Chọn “Hệ thống tự chọn” ở mục tương ứng` };
+      }
+      if (movie) { c.movieId = movie.id; if (!resolveMovie(raw.movie_text)) assumptions.push("movieId"); }
+      else if (auto.picks.movie || genericTo === "movie") {
+        c.movieId = null;
+        grant("movie", auto.picks.movie?.evidence ?? generic!.evidence);
+        choices.movieId = movies.map((m) => ({ id: m.id, label: m.name })); // vẫn cho đổi sang một phim cụ thể
+      } else {
+        missing.push("movieId"); choices.movieId = movies.map((m) => ({ id: m.id, label: m.name }));
+        askAuto("movieId", "movie");
+      }
+      // Phạm vi thể loại khi chưa chỉ định phim cụ thể ("chọn giúp phim hoạt hình", "trừ phim kinh dị").
+      if (!movie && (auto.genres.include.length || auto.genres.exclude.length)) {
+        if (auto.genres.include.length) c.genres = auto.genres.include;
+        if (auto.genres.exclude.length) c.excludeGenres = auto.genres.exclude;
+        autoChecks.push({ field: "genres", status: "verified", value: auto.genres, evidence: { text: auto.genres.evidence ?? "", start: -1, end: -1 } });
+      }
+      // Phạm vi rạp (đặc tả 4.2): một rạp cụ thể, hoặc "mọi rạp" = null. Không nói rạp thì hỏi, không tự mở rộng.
       if (cinema) { c.cinemaIds = [cinema.id]; if (!raw.cinema_text) assumptions.push("cinemaIds"); }
-      else if (meansAnyCinema(raw.cinema_text) || (!raw.cinema_text && meansAnyCinema(ctx.text))) c.cinemaIds = null;
-      else { missing.push("cinemaIds"); choices.cinemaIds = cinemas.map((x) => ({ id: x.id, label: x.name })); }
+      else if (anyCinema || auto.picks.cinema || genericTo === "cinema") {
+        c.cinemaIds = null;
+        if (auto.picks.cinema || genericTo === "cinema") grant("cinema", auto.picks.cinema?.evidence ?? generic!.evidence);
+      } else {
+        missing.push("cinemaIds"); choices.cinemaIds = cinemas.map((x) => ({ id: x.id, label: x.name }));
+        askAuto("cinemaIds", "cinema");
+      }
       dateAndTime("timeFrom", "timeTo", { rejectPast: true });
       if (raw.quantity) c.quantity = raw.quantity; else missing.push("quantity");
       // LLM có lúc đặt "phụ đề" vào format_text hoặc bỏ trống: xét lần lượt language_text, format_text, rồi câu gốc.
@@ -496,16 +589,24 @@ function normalizeRaw(raw: ParsedRaw, ctx: { now: Date; text?: string }): Draft 
       // Không nói địa điểm hoặc bí danh khớp nhiều nơi -> hỏi lại kèm danh sách địa điểm đã lưu (CH-05).
       // Gemini có lúc đặt "mẹ" vào contact_alias (ô của gói data) và để trống place_alias: thử contact_alias, rồi tìm bí danh
       // trong câu gốc (kể cả gõ không dấu). Chỉ là dự phòng; bí danh vẫn phải có trong danh bạ.
-      let match = resolvePlace(raw.place_alias);
-      if (match.kind === "none") match = resolvePlace(raw.contact_alias);
-      if (match.kind === "none") match = findPlaceInText(ctx.text);
+      // Mã khách đọc thẳng trong câu ("mã PN01009832"): chỉ nhận khi đúng mã của dịch vụ này trong danh bạ phiên, không đoán.
+      const byCode = findPlaceByCode(ctx.text, service);
+      let match = byCode.kind === "one" ? { kind: "one" as const, place: byCode.place } : resolvePlace(raw.place_alias);
+      if (byCode.kind === "other_service" || byCode.kind === "unknown") {
+        match = { kind: "none" };
+        autoClarify.placeId = { question: byCode.kind === "unknown"
+          ? `Không thấy mã khách ${byCode.code} trong danh bạ ${service === "electricity" ? "điện" : "nước"}: chọn địa điểm đã lưu`
+          : `Mã ${byCode.code} là mã khách ${service === "electricity" ? "nước" : "điện"} của ${byCode.place.name}, không phải mã ${service === "electricity" ? "điện" : "nước"}: chọn địa điểm` };
+      }
+      if (match.kind === "none" && byCode.kind === "none") match = resolvePlace(raw.contact_alias);
+      if (match.kind === "none" && byCode.kind === "none") match = findPlaceInText(ctx.text);
       // Câu nhắc hai nơi ("nhà mẹ với căn hộ") mà Gemini chỉ lấy một: mỗi giấy ủy quyền một địa điểm, nên hỏi lại.
-      else if (match.kind === "one") {
+      else if (match.kind === "one" && byCode.kind !== "one") {
         const inText = findPlaceInText(ctx.text);
         if (inText.kind === "many") match = inText;
       }
       // Câu không nhắc địa điểm mà danh bạ chỉ có một nơi cho dịch vụ này: điền nơi đó, đánh dấu để kiểm tra lại.
-      const sole = match.kind === "none" ? solePlaceFor(service) : null;
+      const sole = match.kind === "none" && byCode.kind === "none" ? solePlaceFor(service) : null;
       if (match.kind === "one") c.placeId = match.place.id;
       else if (sole) { c.placeId = sole.id; assumptions.push("placeId"); }
       else {
@@ -514,6 +615,10 @@ function normalizeRaw(raw: ParsedRaw, ctx: { now: Date; text?: string }): Draft 
       }
       // Kỳ chỉ dùng để chọn sẵn hóa đơn; không nói kỳ thì chọn sẵn mọi hóa đơn còn nợ (route parse điền billCodes).
       c.period = parsePeriod(raw.period_text, ctx.now) ?? (raw.period_text ? null : parsePeriod(ctx.text, ctx.now));
+      // Chọn sẵn hóa đơn ở route parse: "kỳ nào cũng được" = ví chọn MỘT kỳ (không phải trả hết); "trả hết các kỳ còn nợ" = tất cả.
+      if (!c.period && has("period")) { billPick = "one"; grant("period", evidenceOf("period")); }
+      else if (!c.period && /(?<![a-z])(het|tat ca|toan bo|moi)\s+(cac\s+)?(hoa don|tien (dien|nuoc)|ky|khoan)/.test(deaccent(ctx.text ?? ""))) billPick = "all";
+      else if (!c.period) askAuto("billCodes", "period");
       break;
     }
     case "mobile_data": {
@@ -523,7 +628,11 @@ function normalizeRaw(raw: ParsedRaw, ctx: { now: Date; text?: string }): Draft 
       else {
         c.contactId = contact.id;
         const subs = subscribersOf(contact.id);
-        if (subs.length === 1) c.subscriberId = subs[0].id;
+        // Số đọc thẳng trong câu: đúng thuê bao có số đó (không hỏi chọn giữa hai số của cùng người). Không tự đổi số hay nhà mạng.
+        const said = findMsisdnIn(ctx.text ?? "") ?? (raw.contact_alias ? findMsisdnIn(raw.contact_alias) : null);
+        const exact = said ? subs.find((x) => x.msisdn === said) : undefined;
+        if (exact) { c.subscriberId = exact.id; if (exact.id.startsWith("tel:")) assumptions.push("subscriberId"); }
+        else if (subs.length === 1) c.subscriberId = subs[0].id;
         else {
           missing.push("subscriberId");
           choices.subscriberId = subs.map((s) => ({ id: s.id,
@@ -533,9 +642,20 @@ function normalizeRaw(raw: ParsedRaw, ctx: { now: Date; text?: string }): Draft 
       // Gemini có lúc chỉ chép một phần vào data_text ("5GB") và để "30 ngày, tổng cả kỳ" ngoài: đọc thêm câu gốc cho phần còn thiếu.
       const own = parseDataNeed(raw.data_text), whole = parseDataNeed(ctx.text);
       const need = { gb: own.gb ?? whole.gb, days: own.days ?? whole.days, allocation: own.allocation ?? whole.allocation };
-      if (need.gb !== null) c.gb = need.gb; else missing.push("gb");
-      if (need.days !== null) c.days = need.days; else missing.push("days");
-      if (need.allocation) c.allocation = need.allocation; else missing.push("allocation"); // "2 GB mỗi ngày hay cả kỳ?"
+      if (has("package")) {
+        // Giao ví chọn gói: điều kiện nào người dùng nói thì giữ; điều kiện không nói thì không bắt điền (null = không yêu cầu).
+        grant("package", evidenceOf("package"));
+        c.gb = need.gb; c.days = need.days;
+        if (need.allocation) c.allocation = need.allocation;
+        else if (need.gb !== null && need.days !== null) missing.push("allocation"); // vẫn hỏi "2 GB mỗi ngày hay cả kỳ?" khi ảnh hưởng việc chọn
+        else if (need.gb !== null) { c.allocation = "total"; assumptions.push("allocation"); } // "ít nhất 5GB", không nói ngày: hiểu là tổng dung lượng gói
+        else c.allocation = null;
+      } else {
+        if (need.gb !== null) c.gb = need.gb; else missing.push("gb");
+        if (need.days !== null) c.days = need.days; else missing.push("days");
+        if (need.allocation) c.allocation = need.allocation; else missing.push("allocation"); // "2 GB mỗi ngày hay cả kỳ?"
+        if (need.gb === null || need.days === null) askAuto("gb", "package");
+      }
       // Loại mạng: ô data trước, không có thì câu gốc ("gói 4G"). Nói cả 4G lẫn 5G thì mạng nào cũng được.
       const netOf = (x: string | null | undefined) => {
         // "4G"/"5G" đứng riêng thành từ; "5GB" là dung lượng, không phải mạng 5G.
@@ -569,9 +689,16 @@ function normalizeRaw(raw: ParsedRaw, ctx: { now: Date; text?: string }): Draft 
   let followUp: FollowUp | undefined;
   const other = service === "electricity" ? "water" : service === "water" ? "electricity" : null;
   if (other && both[other]) {
-    followUp = { service: other, ...(typeof c.placeId === "string" ? { placeId: c.placeId } : {}), period: (c.period as string | null) ?? null };
+    followUp = { service: other, ...(typeof c.placeId === "string" ? { placeId: c.placeId } : {}), period: (c.period as string | null) ?? null,
+      ...(billPick ? { pick: billPick } : {}) };
   } else if (raw.missing.some((x) => MULTI_KEYS.has(x))) followUp = { service: null };
 
-  return { service, conditions: c, missing: [...new Set([...llmMissing, ...missing])], assumptions,
-    ...(Object.keys(choices).length ? { choices } : {}), ...(followUp ? { followUp } : {}) };
+  if (picks.length) c.autoPick = picks;
+  // Mục đã được giao tự chọn thì không còn "thiếu" dù AI có ghi vào missing.
+  const autoKeys = new Set(picks.flatMap((p) => ({ movie: ["movieId", "movie", "movie_text", "phim"], cinema: ["cinemaIds", "cinema", "cinema_text", "rap"],
+    operator: ["operatorIds", "operator", "operator_text"], package: ["gb", "days", "package", "data_text", "packageId"], period: ["period", "period_text"] })[p.field]));
+  return { service, conditions: c, missing: [...new Set([...llmMissing, ...missing])].filter((x) => !autoKeys.has(x)), assumptions,
+    ...(Object.keys(choices).length ? { choices } : {}), ...(followUp ? { followUp } : {}),
+    ...(defaults.length ? { defaults } : {}), ...(billPick ? { billPick } : {}),
+    ...(Object.keys(autoClarify).length || autoChecks.length ? { auto: { clarify: autoClarify, checks: autoChecks } } : {}) };
 }

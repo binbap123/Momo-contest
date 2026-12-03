@@ -49,6 +49,7 @@ export function SearchResults({ service, result, selected, onSelect, onCreate, b
         <ul role={selectable ? "radiogroup" : undefined} aria-label="Các lựa chọn phù hợp" className="space-y-2.5">
           {result.options.map((o) => (
             <OptionCard key={o.id} service={service} option={o} recommended={result.recommendedId === o.id}
+              recommendNote={result.recommendNote}
               selectable={selectable} disabled={!canPick} selected={isSelected(o)}
               onSelect={() => { if (!isSelected(o)) onSelect(o.id); }}
               extra={service === "movie" && isSelected(o) && Array.isArray(o.data.layout) ? (
@@ -116,9 +117,9 @@ export function SearchResults({ service, result, selected, onSelect, onCreate, b
   );
 }
 
-function OptionCard({ service, option, selectable, disabled, selected, onSelect, recommended, badge, extra, pickedSeats, seatError }: {
+function OptionCard({ service, option, selectable, disabled, selected, onSelect, recommended, recommendNote, badge, extra, pickedSeats, seatError }: {
   service: Service; option: SearchOption; selectable: boolean; disabled?: boolean; selected: boolean; onSelect: () => void;
-  recommended?: boolean; badge?: ReactNode; extra?: ReactNode; pickedSeats?: string[] | null; seatError?: string | null;
+  recommended?: boolean; recommendNote?: string; badge?: ReactNode; extra?: ReactNode; pickedSeats?: string[] | null; seatError?: string | null;
 }) {
   const d = option.data;
   // Vé phim / vé xe: hiện ghế, giường người dùng đang chọn thay cho gợi ý của AI.
@@ -143,7 +144,7 @@ function OptionCard({ service, option, selectable, disabled, selected, onSelect,
           {d.withinBudget === false && <Badge tone="red" icon="warning">Vượt ngân sách</Badge>}
           {badge}
           {/* Đề xuất của AI là nhãn phụ, không lấn át giá */}
-          {recommended && <Badge tone="brand" icon="sparkle">AI đề xuất: rẻ nhất đủ yêu cầu</Badge>}
+          {recommended && <Badge tone="brand" icon="sparkle">{recommendNote ?? "AI đề xuất: rẻ nhất đủ yêu cầu"}</Badge>}
         </div>
         {body.sub && <div className="mt-2 text-sm text-ink-2">{body.sub}</div>}
       </div>

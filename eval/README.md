@@ -27,6 +27,16 @@ Báo cáo ghi ra `eval/results/parse-<ngày>.md` và `eval/results/verify-<ngày
 - Lọc: `--service=bus` (hoặc vài dịch vụ: `--service=electricity,water,mobile_data`), `--split=test`. Chạy một phần thì báo cáo
   mang tên dịch vụ (`parse-<ngày>-<dịch vụ>.md`) để không ghi đè báo cáo đủ bộ.
 
+## Tự chọn phương án (model thật, chưa chạy)
+
+- Bộ câu `eval/autopick-cases.ts` (29 câu, cả 5 dịch vụ): cách nói **chưa dùng** khi viết lời dặn hay test tự động — giao quyền, chỉ định,
+  chỉ hỏi gợi ý, chưa nói, cấm chọn hộ, câu hỏi, phạm vi thể loại, gõ không dấu/teencode.
+- Chấm: quyền tự chọn đúng (không thừa, không thiếu), vài trường (thể loại, ưu tiên, giờ đến; trường phải để trống như ngân sách khi chỉ
+  nói "rẻ nhất"), hỏi lại đúng trường mà không tự điền, cách chọn kỳ điện/nước (một kỳ / trả hết / không nói).
+- Chạy: `pnpm eval:autopick` (Gemini) hoặc `pnpm eval:autopick -- --provider=groq`; báo cáo `eval/results/autopick-<ngày>.md`. Tốn lượt gọi.
+- `tests/eval-autopick.test.ts` chỉ kiểm tra bộ câu viết đúng và hàm chấm, **không gọi model**. Tới nay **chưa chạy** với model thật
+  nên chưa có số liệu; logic trong code được test bằng đầu ra AI giả lập (`tests/autopick.test.ts`).
+
 ## Phần B
 
 - Ca gian lận dựng bằng đúng các kịch bản của bảng nhà cung cấp trên giao diện (`BUS_PRESETS`, `MOVIE_PRESETS`, `UTILITY_PRESETS`,

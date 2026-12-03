@@ -160,3 +160,26 @@ export function resolvePlace(alias: string | null | undefined): PlaceMatch {
   const best = scored.filter((x) => x.len === scored[0].len);
   return best.length === 1 ? { kind: "one", place: best[0].p } : { kind: "many", places: best.map((x) => x.p) };
 }
+
+/** Kết quả tra mã khách đọc trong câu. other_service: mã có trong danh bạ nhưng là mã của dịch vụ kia (điện ↔ nước). */
+export type CodeMatch =
+  | { kind: "none" }
+  | { kind: "one"; place: Place; code: string }
+  | { kind: "other_service"; place: Place; code: string }
+  | { kind: "unknown"; code: string };
+
+/**
+ * Mã khách hàng người dùng đọc thẳng trong câu ("mã PN01009832"). Chỉ khớp nguyên văn với mã đã lưu trong danh bạ của phiên;
+ * không suy ra, không sửa chữ số (mã lệch một số thì báo không thấy, để người dùng chọn địa điểm).
+ */
+export function findPlaceByCode(text: string | null | undefined, service: UtilityService): CodeMatch {
+  if (!text) return { kind: "none" };
+  // Mã khách: chữ cái rồi ít nhất 5 chữ số (PN01009832, SM0581274). Không nhận số điện thoại (toàn số) hay kỳ "10/2026".
+  const codes = [...text.matchAll(/(?<![\p{L}\d])([A-Za-z]{1,4}-?\d{5,})(?![\p{L}\d])/gu)].map((m) => m[1].toUpperCase());
+  if (!codes.length) return { kind: "none" };
+  const code = codes[0];
+  const own = places.find((p) => p.accounts[service].customerCode.toUpperCase() === code);
+  if (own) return { kind: "one", place: own, code };
+  const other = places.find((p) => Object.values(p.accounts).some((a) => a.customerCode.toUpperCase() === code));
+  return other ? { kind: "other_service", place: other, code } : { kind: "unknown", code };
+}

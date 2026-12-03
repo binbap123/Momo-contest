@@ -27,7 +27,7 @@ const run = (deps: ParseDeps & { config?: LlmConfig }, opts = {}) =>
   parseWithAi(SYS, "Tìm 2 vé xe, gọi 0912345678", opts, { log: () => {}, sleep: async () => {}, config: BOTH, ...deps });
 
 describe("hợp đồng đầu ra (parseSchema)", () => {
-  it("schema Gemini giữ nguyên như trước khi tách module", () => {
+  it("schema Gemini: các trường cũ giữ nguyên như trước khi tách module, chỉ thêm trường quyền tự chọn", () => {
     const str = { type: Type.STRING, nullable: true };
     const legacy = {
       type: Type.OBJECT,
@@ -52,7 +52,39 @@ describe("hợp đồng đầu ra (parseSchema)", () => {
       },
       required: ["service", "missing"],
     };
-    expect(ParseSchema).toEqual(legacy);
+    const props = ParseSchema.properties!;
+    for (const [k, v] of Object.entries(legacy.properties)) expect(props[k]).toEqual(v);
+    expect(ParseSchema.required).toEqual(legacy.required); // trường mới tùy chọn: đầu ra cũ vẫn hợp lệ
+    expect(Object.keys(props).filter((k) => !(k in legacy.properties)).sort()).toEqual(["arrive_text", "auto_pick", "genre_text", "prefer_text"]);
+    // auto_pick: mảng object phẳng {target, stance, evidence}, mọi thuộc tính bắt buộc
+    const ap = props.auto_pick;
+    expect(ap.type).toBe(Type.ARRAY);
+    expect(ap.items?.type).toBe(Type.OBJECT);
+    expect(ap.items?.required).toEqual(["target", "stance", "evidence"]);
+    expect(ap.items?.properties?.target.enum).toEqual(["operator", "movie", "cinema", "package", "period", "any"]);
+    expect(ap.items?.properties?.stance.enum).toEqual(["delegate", "suggest", "forbid"]);
+    expect(ap.items?.properties?.evidence).toMatchObject({ type: Type.STRING, nullable: true });
+  });
+
+  it("JSON Schema strict: auto_pick là mảng object strict (required đủ, additionalProperties false)", () => {
+    const s = parseJsonSchema({ strict: true }) as { properties: Record<string, { type: unknown; items?: Record<string, unknown> }> };
+    const items = s.properties.auto_pick.items as { type: string; required: string[]; additionalProperties: boolean; properties: Record<string, { type: unknown; enum?: string[] }> };
+    expect(s.properties.auto_pick.type).toBe("array");
+    expect(items.type).toBe("object");
+    expect(items.additionalProperties).toBe(false);
+    expect(items.required).toEqual(["target", "stance", "evidence"]);
+    expect(items.properties.evidence.type).toEqual(["string", "null"]);
+    expect(items.properties.stance.enum).toEqual(["delegate", "suggest", "forbid"]);
+    for (const k of ["genre_text", "prefer_text", "arrive_text"]) expect(s.properties[k].type).toEqual(["string", "null"]);
+  });
+
+  it("readParsedRaw: đầu ra cũ không có auto_pick vẫn hợp lệ; auto_pick hỏng thì bỏ riêng mảng đó, trường chính vẫn kiểm chặt", () => {
+    expect(readParsedRaw(JSON.stringify({ service: "movie", missing: [] })).auto_pick).toBeUndefined();
+    const ok = readParsedRaw(JSON.stringify({ service: "movie", missing: [], auto_pick: [{ target: "movie", stance: "delegate", evidence: "phim nào cũng được" }] }));
+    expect(ok.auto_pick).toEqual([{ target: "movie", stance: "delegate", evidence: "phim nào cũng được" }]);
+    const bad = readParsedRaw(JSON.stringify({ service: "movie", missing: [], auto_pick: [{ target: "showtime", stance: "maybe" }] }));
+    expect(bad.auto_pick).toBeUndefined();
+    expect(() => readParsedRaw(JSON.stringify({ service: "cinema", missing: [] }))).toThrow();
   });
 
   it("JSON Schema strict: mọi trường bắt buộc, trường tùy chọn vẫn nhận null, không thêm trường lạ", () => {

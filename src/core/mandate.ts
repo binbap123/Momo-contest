@@ -6,7 +6,24 @@ export const Budget = z.object({
 });
 export type Budget = z.infer<typeof Budget>;
 
-const base = { budget: Budget, escalateIf: z.array(z.string()).default([]) };
+// Quyền tự chọn (đặc tả mở rộng): trường người dùng giao cho ví chọn thay, kèm nguồn và căn cứ.
+// - "text": câu gốc nói rõ (evidence là đoạn trích đúng câu người dùng gõ);
+// - "reply": câu trả lời bổ sung trên thẻ; "card": người dùng tự chọn "Hệ thống tự chọn" trên thẻ (không có đoạn trích).
+// Ví không tự thêm mục nào khi không có một trong ba nguồn trên. Quyền tự chọn KHÔNG phải quyền tự thanh toán:
+// đơn cuối luôn có suất/chuyến/gói/hóa đơn cụ thể và người dùng vẫn duyệt từng đơn.
+export const AUTO_TARGETS = ["operator", "movie", "cinema", "package", "period"] as const;
+export type AutoTarget = (typeof AUTO_TARGETS)[number];
+export const AutoPick = z.object({
+  field: z.enum(AUTO_TARGETS),
+  source: z.enum(["text", "reply", "card"]),
+  evidence: z.string().max(200).optional(),
+});
+export type AutoPick = z.infer<typeof AutoPick>;
+/** Ưu tiên khi xếp hạng phương án (không phải điều kiện bắt buộc): "ưu tiên rẻ" không thành mức ngân sách. */
+export const Prefer = z.enum(["cheapest", "earliest", "latest"]);
+
+const base = { budget: Budget, escalateIf: z.array(z.string()).default([]),
+  autoPick: z.array(AutoPick).optional(), prefer: Prefer.optional() };
 const time = z.string().regex(/^\d{2}:\d{2}$/);
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
@@ -20,12 +37,16 @@ export const BusCond = z.object({ service: z.literal("bus"), ...base,
   quantity: z.number().int().min(1).max(6),
   seatsAdjacent: z.boolean(), deck: z.enum(["lower", "upper", "any"]),
   operatorIds: z.array(z.string()).nullable().default(null), // bổ sung theo đặc tả 4.1; null = mọi nhà xe
+  arriveBy: time.optional(),                                   // "đến trước 8 giờ": giờ đến muộn nhất (sáng hôm sau với chuyến đêm)
   zone: SeatZone.optional(),                                   // đầu / giữa / cuối xe
   position: z.enum(["window", "aisle", "any"]).optional(),     // cạnh cửa sổ / cạnh lối đi
   seatNote });
 
 export const MovieCond = z.object({ service: z.literal("movie"), ...base,
-  movieId: z.string(), cinemaIds: z.array(z.string()).nullable(), // null = mọi rạp đã cho phép
+  // movieId null = hệ thống tự chọn phim (chỉ hợp lệ khi autoPick có "movie"); thiếu hẳn = chưa cung cấp (bản nháp).
+  movieId: z.string().nullable(), cinemaIds: z.array(z.string()).nullable(), // null = mọi rạp đã cho phép
+  genres: z.array(z.string().min(1)).optional(),               // chỉ chọn trong các thể loại này ("chọn giúp phim hoạt hình")
+  excludeGenres: z.array(z.string().min(1)).optional(),        // loại trừ ("phim nào cũng được, trừ phim kinh dị")
   date, timeFrom: time, timeTo: time, quantity: z.number().int().min(1).max(8),
   language: z.enum(["subtitled", "dubbed", "any"]), seatsAdjacent: z.boolean(), noCombo: z.boolean(),
   format: z.enum(["2D", "3D", "any"]).optional(),             // định dạng suất chiếu
@@ -41,12 +62,29 @@ export const ElecCond = z.object({ service: z.literal("electricity"), ...utility
 export const WaterCond = z.object({ service: z.literal("water"), ...utility });
 
 export const DataCond = z.object({ service: z.literal("mobile_data"), ...base,
-  contactId: z.string(), subscriberId: z.string(), days: z.number().int().positive(),
-  allocation: z.enum(["daily", "total"]), gb: z.number().positive(),
+  // days/allocation/gb null = người dùng không yêu cầu và đã giao ví tự chọn gói (autoPick "package").
+  contactId: z.string(), subscriberId: z.string(), days: z.number().int().positive().nullable(),
+  allocation: z.enum(["daily", "total"]).nullable(), gb: z.number().positive().nullable(),
   network: z.enum(["4g", "5g", "any"]), autoRenew: z.literal(false), // bản thi chỉ mua một lần
   scope: z.string().nullable().default(null) }); // bổ sung theo đặc tả 4.4: phạm vi truy cập; null = mọi ứng dụng
 
-export const Conditions = z.discriminatedUnion("service", [BusCond, MovieCond, ElecCond, WaterCond, DataCond]);
+/** Trường đang được tự chọn. */
+export const autoPicked = (c: { autoPick?: AutoPick[] }, field: AutoTarget) => !!c.autoPick?.some((a) => a.field === field);
+
+/** Giá trị "tự chọn" (null) chỉ hợp lệ khi có quyền tự chọn tương ứng: không để null vừa là "thiếu" vừa là "tự chọn". */
+export const Conditions = z.discriminatedUnion("service", [BusCond, MovieCond, ElecCond, WaterCond, DataCond]).superRefine((c, ctx) => {
+  if (c.service === "movie" && c.movieId === null && !autoPicked(c, "movie")) {
+    ctx.addIssue({ code: "custom", path: ["movieId"], message: "Chọn phim hoặc chọn \"Hệ thống tự chọn\"" });
+  }
+  if (c.service === "mobile_data" && !autoPicked(c, "package")) {
+    for (const k of ["gb", "days", "allocation"] as const) {
+      if (c[k] === null) ctx.addIssue({ code: "custom", path: [k], message: "Nhập nhu cầu hoặc chọn \"Hệ thống tự chọn gói\"" });
+    }
+  }
+  if (c.service === "mobile_data" && c.gb !== null && c.days !== null && c.allocation === null) {
+    ctx.addIssue({ code: "custom", path: ["allocation"], message: "Chọn dung lượng mỗi ngày hay cả kỳ" });
+  }
+});
 export type Conditions = z.infer<typeof Conditions>;
 export type Service = Conditions["service"];
 export const SERVICES = ["bus", "movie", "electricity", "water", "mobile_data"] as const satisfies readonly Service[];

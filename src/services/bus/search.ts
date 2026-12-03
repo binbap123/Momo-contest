@@ -1,7 +1,7 @@
 // Tìm chuyến và đề xuất giường theo giấy ủy quyền đã xác nhận. Hàm thuần: giường đã đặt trong phiên truyền vào từ api.ts.
 // Dùng chung các phép so điều kiện với rules.ts để "tìm" và "kiểm tra đơn cuối" không lệch nhau.
 import type { z } from "zod";
-import type { BusCond } from "@/core/mandate";
+import { autoPicked, type BusCond } from "@/core/mandate";
 import { formatVnd } from "@/core/normalize";
 import { budgetFit, dateVN, escalateFits, timeFit, type Fit } from "@/core/fits";
 import {
@@ -54,12 +54,33 @@ export function tripMismatches(c: BusConditions, trip: Trip): Mismatch[] {
     out.push({ rule: "B4", field: "departAt", expected: `${c.departFrom}–${c.departTo}`, actual: trip.departAt,
       reason: `Giờ chạy ${trip.departAt} nằm ngoài khung ${c.departFrom}–${c.departTo} đã xác nhận.` });
   }
+  const late = arriveMismatch(c, trip);
+  if (late) out.push(late);
   const allowed = allowedOperatorIds(c);
   if (allowed && !allowed.includes(trip.operatorId)) {
     out.push({ rule: "B5", field: "operator", expected: allowed.map((id) => operatorById(id)?.name ?? id).join(", "),
       actual: operatorById(trip.operatorId)?.name ?? trip.operatorId, reason: "Nhà xe trên đơn không nằm trong danh sách đã cho phép." });
   }
   return out;
+}
+
+/** Phút tính từ 00:00 ngày khởi hành tới lúc đến nơi. */
+export const arrivalMinutes = (trip: Pick<Trip, "departAt" | "durationMin">) => {
+  const [h, m] = trip.departAt.split(":").map(Number);
+  return h * 60 + m + trip.durationMin;
+};
+
+/**
+ * B17 "đến trước HH:MM": giờ đến (theo đồng hồ) không muộn hơn HH:MM, trong ngày khởi hành hoặc sáng hôm sau.
+ * Chuyến đêm 22:00 đến 05:00 hôm sau đạt "trước 8 giờ"; chuyến 08:00 đến 15:00 thì không (15:00 muộn hơn 8 giờ).
+ */
+export function arriveMismatch(c: Pick<BusConditions, "arriveBy">, trip: Trip): Mismatch | null {
+  if (!c.arriveBy) return null;
+  const [h, m] = c.arriveBy.split(":").map(Number);
+  const arr = arrivalMinutes(trip);
+  if (arr < 2880 && arr % 1440 <= h * 60 + m) return null;
+  return { rule: "B17", field: "arriveBy", expected: `đến trước ${c.arriveBy}`, actual: `đến ${arrivalLabel(trip)}`,
+    reason: `Chuyến ${trip.departAt} đến nơi lúc ${arrivalLabel(trip)}, muộn hơn mốc ${c.arriveBy} bạn dặn.` };
 }
 
 /** B16: chuyến đã khởi hành hoặc đã ngừng bán. */
@@ -198,7 +219,9 @@ export function busFits(c: BusConditions, trip: Trip, seats: Seat[], total: numb
   return [
     { key: "route", label: "Tuyến", detail: `${c.origin} → ${c.destination}, ngày ${dateVN(c.date)}` },
     timeFit("Giờ chạy", trip.departAt, c.departFrom, c.departTo),
-    ...(operatorIds ? [{ key: "operator", label: "Nhà xe", detail: `${operatorById(trip.operatorId)?.name ?? trip.operatorId}, đúng nhà xe đã dặn` }] : []),
+    ...(c.arriveBy ? [{ key: "arrive", label: "Giờ đến", detail: `${arrivalLabel(trip)}, trước mốc ${c.arriveBy}` }] : []),
+    ...(operatorIds ? [{ key: "operator", label: "Nhà xe", detail: `${operatorById(trip.operatorId)?.name ?? trip.operatorId}, đúng nhà xe đã dặn` }]
+      : autoPicked(c, "operator") ? [{ key: "operator", label: "Nhà xe", detail: `${operatorById(trip.operatorId)?.name ?? trip.operatorId} (hệ thống tự chọn, bạn không yêu cầu nhà xe cụ thể)` }] : []),
     { key: "seats", label: "Giường", detail: `${seats.map((s) => s.code).join(", ")}${seatParts.length ? `: ${seatParts.join(", ")}` : ""}, còn trống` },
     budgetFit(total, c.budget),
     ...escalateFits(c.escalateIf, trip.departAt),
@@ -285,8 +308,19 @@ export function searchBus(c: BusConditions, booked: Record<string, string[]> = {
     };
     (opt.escalate.length ? res.escalated : res.options).push(opt);
   }
-  const byTime = (a: TripOption, b: TripOption) => a.departAt.localeCompare(b.departAt);
-  res.options.sort(byTime);
-  res.escalated.sort(byTime);
+  res.options.sort(rankTrips(c.prefer));
+  res.escalated.sort(rankTrips(c.prefer));
   return res;
+}
+
+/** Xếp hạng chuyến đạt điều kiện: theo ưu tiên người dùng dặn (rẻ nhất / muộn nhất), mặc định sớm nhất; hòa thì theo mã chuyến. */
+export function rankTrips(prefer: BusConditions["prefer"]) {
+  return (a: TripOption, b: TripOption) => (prefer === "cheapest" ? a.totalVnd - b.totalVnd : 0)
+    || (prefer === "latest" ? b.departAt.localeCompare(a.departAt) : a.departAt.localeCompare(b.departAt))
+    || a.totalVnd - b.totalVnd || a.tripId.localeCompare(b.tripId);
+}
+
+/** Có giao ví chọn nhà xe hay dặn ưu tiên: phương án đầu là đề xuất (người dùng vẫn xem, đổi được). */
+export function recommendsTrip(c: BusConditions): boolean {
+  return autoPicked(c, "operator") || !!c.prefer;
 }

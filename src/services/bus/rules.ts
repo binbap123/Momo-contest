@@ -91,6 +91,8 @@ export const busRules: Rule[] = [
   tripRule("B2"),
   tripRule("B4"),
   tripRule("B5"),
+  // B17: giờ đến muộn nhất người dùng dặn ("đến trước 8 giờ")
+  tripRule("B17"),
   // B3: đúng ngày đi
   (ctx) => {
     const s = scope(ctx);

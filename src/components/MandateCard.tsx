@@ -10,7 +10,7 @@ import { api } from "./api";
 import { CarrierLogo } from "./DataPackagePicker";
 import {
   ALLOCATION_OPTS, BUS_ZONE_OPTS, DECK_OPTS, FORMAT_OPTS, LANGUAGE_OPTS, MOVIE_ZONE_OPTS, NETWORK_OPTS, OPTIONAL_KEYS, POSITION_OPTS,
-  conditionSummary, type Opt,
+  PREFER_OPTS, conditionSummary, type Opt,
 } from "./conditions";
 import { detectCarrier, formatMsisdn, normalizeMsisdn } from "@/services/mobile/carriers";
 import { remainingLabel, validity } from "./flow";
@@ -57,11 +57,24 @@ export type NextAction = { label: string; service?: Service; onClick: () => void
 
 type Tone = "ok" | "missing" | "assumed";
 
-export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error, errorKeys, onConfirm, onDirtyChange, next }: {
+/** Quyền tự chọn trên giấy ủy quyền: mục, nguồn (câu lệnh / câu trả lời / chọn trên thẻ), đoạn câu làm bằng chứng. */
+type AutoPickItem = { field: string; source: "text" | "reply" | "card"; evidence?: string };
+const AUTO = "__auto"; // giá trị của lựa chọn "Hệ thống tự chọn" trong ô chọn
+/** Trường trên thẻ -> mục tự chọn, để biết câu hỏi nào đang mời ví chọn thay (câu "ừ" chỉ đồng ý khi có đúng một lời mời). */
+const OFFER_FIELD: Record<string, string> = { movieId: "movie", cinemaIds: "cinema", operatorIds: "operator", gb: "package", days: "package", billCodes: "period", period: "period" };
+
+/** Câu hỏi có/không mời ví chọn thay: chỉ khi đó "ừ"/"ok" mới là đồng ý (câu "chọn A hoặc Hệ thống tự chọn" thì "ừ" chưa rõ ý). */
+const OFFER_QUESTION = /có muốn hệ thống tự chọn/i;
+
+/** Gửi câu trả lời bổ sung (vd "bạn chọn đi", "thứ Bảy"); trả lời nhắn nếu ví chưa cập nhật gì. */
+export type ReplyHandler = (text: string, conditions: Conditions, missing: string[], offered: string[]) => Promise<string | null>;
+
+export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error, errorKeys, onConfirm, onDirtyChange, next, onReply }: {
   draft: MandateDraft; confirmed: Confirmed | null; catalog: Catalog; sessionId: string | null; busy: boolean; error: string | null;
   /** Khóa các trường máy chủ báo thiếu/sai ở lần xác nhận gần nhất. */
   errorKeys?: string[];
   onConfirm: (conditions: Conditions) => void; onDirtyChange?: (dirty: boolean) => void; next?: NextAction;
+  onReply?: ReplyHandler;
 }) {
   const uid = useId();
   const fid = (k: string) => `${uid}-${k}`;
@@ -86,6 +99,34 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
     setTouched((t) => new Set(t).add(key));
     setErr((e) => ({ ...e, fixed: new Set(e.fixed).add(cellKey(key)) }));
   };
+  // Quyền tự chọn: bật (giữ bằng chứng cũ nếu có, không thì ghi "chọn trên thẻ") hoặc tắt khi người dùng chọn giá trị cụ thể.
+  const picks = Array.isArray(c.autoPick) ? (c.autoPick as AutoPickItem[]) : [];
+  const autoOf = (field: string) => picks.find((p) => p.field === field);
+  const withAuto = (field: string, on: boolean, patch: Conditions) => {
+    setC((prev) => {
+      const cur = Array.isArray(prev.autoPick) ? (prev.autoPick as AutoPickItem[]) : [];
+      const kept = cur.find((p) => p.field === field);
+      const list = [...cur.filter((p) => p.field !== field), ...(on ? [kept ?? { field, source: "card" as const }] : [])];
+      return { ...prev, ...patch, autoPick: list.length ? list : undefined };
+    });
+    const keys = Object.keys(patch);
+    setTouched((t) => new Set([...t, ...keys]));
+    setErr((e) => ({ ...e, fixed: new Set([...e.fixed, ...keys.map(cellKey)]) }));
+  };
+  /** Vì sao có quyền tự chọn: lời dặn, câu trả lời, hay người dùng chọn trên thẻ. */
+  const autoWhy = (field: string) => {
+    const a = autoOf(field);
+    if (!a) return undefined;
+    return a.evidence ? `Theo ${a.source === "reply" ? "câu trả lời" : "lời dặn"} “${a.evidence}”` : a.source === "card" ? "Bạn chọn trên thẻ" : "Theo yêu cầu của bạn";
+  };
+  const autoHint = (field: string, what: string) => {
+    const a = autoOf(field);
+    if (!a) return undefined;
+    if (!a.evidence) return `Hệ thống tự chọn ${what}${a.source === "card" ? " (bạn chọn trên thẻ)" : ""}`;
+    return `Hệ thống tự chọn ${what} theo ${a.source === "reply" ? "câu trả lời" : "lời dặn"} “${a.evidence}”`;
+  };
+  /** Ví lấy mặc định vì người dùng không dặn (khác với giao quyền tự chọn). */
+  const isDefault = (k: string) => !!draft.defaults?.includes(k) && !touched.has(k);
   const errorSet = new Set((error ? errorKeys ?? [] : []).map((k) => cellKey(topKey(k))).filter((k) => !err.fixed.has(k)));
   const missing = new Set(draft.missing.map(topKey).filter((k) => !touched.has(k)));
   const assumed = new Set(draft.assumptions.map(topKey).filter((k) => !touched.has(k)));
@@ -180,12 +221,14 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
   function operatorField(): ReactNode {
     const picked = Array.isArray(c.operatorIds) ? (c.operatorIds as string[]) : [];
     const anyOp = !Array.isArray(c.operatorIds) || picked.length === 0;
+    // Chọn nhà xe cụ thể thì thôi giao quyền tự chọn nhà xe; bỏ hết thì quay về mọi nhà xe.
     const toggle = (id: string, on: boolean) => {
       const next = on ? [...picked.filter((x) => x !== id), id] : picked.filter((x) => x !== id);
-      set("operatorIds", next.length ? next : null);
+      withAuto("operator", !next.length && !!autoOf("operator"), { operatorIds: next.length ? next : null });
     };
+    const hint = anyOp ? autoHint("operator", "nhà xe") ?? (isDefault("operatorIds") ? "Bạn không dặn nhà xe: xét mọi nhà xe" : undefined) : undefined;
     return (
-      <Field key="operatorIds" fieldKey="operatorIds" wide label={FIELD_LABEL.operatorIds} tone={optTone("operatorIds")}>
+      <Field key="operatorIds" fieldKey="operatorIds" wide label={FIELD_LABEL.operatorIds} tone={optTone("operatorIds")} hint={hint}>
         <div className="flex flex-wrap gap-x-5">
           {choicesFor("operatorIds", catalog.operators).map((x) => (
             <label key={x.id} className="flex min-h-10 items-center gap-2.5 text-sm text-ink">
@@ -194,7 +237,7 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
             </label>
           ))}
           <label className="flex min-h-10 items-center gap-2.5 text-sm text-ink-2">
-            <input type="checkbox" className="size-[18px]" checked={anyOp} onChange={() => set("operatorIds", null)} />
+            <input type="checkbox" className="size-[18px]" checked={anyOp} onChange={() => withAuto("operator", !!autoOf("operator"), { operatorIds: null })} />
             Nhà xe nào cũng được
           </label>
         </div>
@@ -204,7 +247,8 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
 
   const timeRange = (key: string, label: string, from: string, to: string) => (
     <Field key={key} fieldKey={from} label={label} tone={tone(from) === "ok" ? tone(to) : tone(from)}
-      hint={str(from) && str(to) ? `Từ ${str(from)} đến ${str(to)} (giờ 24h)` : undefined}>
+      hint={isDefault(from) && str(from) === "00:00" && str(to) === "23:59" ? "Cả ngày (bạn không dặn giờ)"
+        : str(from) && str(to) ? `Từ ${str(from)} đến ${str(to)} (giờ 24h)` : undefined}>
       <div className="flex items-center gap-2">{time(from, `${label}: từ`)}<Icon name="arrowRight" className="size-4 text-ink-3" />{time(to, `${label}: đến`)}</div>
     </Field>
   );
@@ -226,6 +270,15 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
           optionalSelect("position", FIELD_LABEL.position, POSITION_OPTS,
             (c.quantity as number) > 1 ? "Ít nhất một giường" : undefined),
           operatorField(),
+          ...(typeof c.arriveBy === "string" ? [
+            <Field key="arriveBy" fieldKey="arriveBy" htmlFor={fid("arriveBy")} label={FIELD_LABEL.arriveBy} tone={optTone("arriveBy")}
+              hint="Giờ xe dự kiến tới nơi, trong ngày khởi hành hoặc sáng hôm sau">
+              <div className="flex gap-2">
+                {time("arriveBy", FIELD_LABEL.arriveBy)}
+                <Button variant="secondary" icon="dismiss" onClick={() => set("arriveBy", undefined)}>Bỏ</Button>
+              </div>
+            </Field>] : []),
+          optionalSelect("prefer", FIELD_LABEL.prefer, PREFER_OPTS),
           seatNoteField(),
           <Field key="esc" fieldKey="escalateIf" htmlFor={fid("escalateIf")} label="Hỏi trước nếu khởi hành sau" tone={optTone("escalateIf")}>
             <input id={fid("escalateIf")} className="field" type="time" value={afterTime}
@@ -239,12 +292,29 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
         const anyCinema = c.cinemaIds === null;
         const toggleCinema = (id: string, on: boolean) => {
           const next = on ? [...picked.filter((x) => x !== id), id] : picked.filter((x) => x !== id);
-          set("cinemaIds", next.length ? next : undefined);
+          withAuto("cinema", false, { cinemaIds: next.length ? next : undefined });
         };
+        const movieAuto = c.movieId === null && !!autoOf("movie");
+        const inc = Array.isArray(c.genres) ? (c.genres as string[]) : [];
+        const exc = Array.isArray(c.excludeGenres) ? (c.excludeGenres as string[]) : [];
+        const movieHint = [autoHint("movie", "phim"), inc.length ? `chỉ phim ${inc.join(", ")}` : "", exc.length ? `trừ ${exc.join(", ")}` : ""]
+          .filter(Boolean).join("; ") + ". Ví chọn trong các suất đạt mọi điều kiện, bạn xem lại trước khi trả.";
         return {
           main: [
-            row("movieId", select("movieId", choicesFor("movieId", catalog.movies), "Chọn phim…")),
+            row("movieId", (
+              <select id={fid("movieId")} className="field" value={movieAuto ? AUTO : str("movieId")} onChange={(e) => {
+                const v = e.target.value;
+                // Chọn phim cụ thể: bỏ quyền tự chọn phim và phạm vi thể loại (chỉ dùng khi ví chọn thay).
+                if (v === AUTO) withAuto("movie", true, { movieId: null });
+                else withAuto("movie", false, { movieId: v || undefined, genres: undefined, excludeGenres: undefined });
+              }}>
+                <option value="">Chọn phim…</option>
+                <option value={AUTO}>Hệ thống tự chọn</option>
+                {choicesFor("movieId", catalog.movies).map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+              </select>
+            ), movieAuto ? movieHint : undefined),
             <Field key="cinemaIds" fieldKey="cinemaIds" wide label={FIELD_LABEL.cinemaIds}
+              hint={anyCinema ? autoHint("cinema", "rạp") : undefined}
               tone={c.cinemaIds === undefined || missing.has("cinemaIds") || errorSet.has("cinemaIds") ? "missing" : "ok"}>
               <div className="flex flex-wrap gap-x-5">
                 {choicesFor("cinemaIds", catalog.cinemas).map((x) => (
@@ -256,7 +326,7 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
                 ))}
                 <label className="flex min-h-10 items-center gap-2.5 text-sm text-ink">
                   <input type="checkbox" className="size-[18px]" checked={anyCinema}
-                    onChange={(e) => set("cinemaIds", e.target.checked ? null : undefined)} />
+                    onChange={(e) => withAuto("cinema", e.target.checked && !!autoOf("cinema"), { cinemaIds: e.target.checked ? null : undefined })} />
                   Mọi rạp trong danh mục
                 </label>
               </div>
@@ -269,6 +339,7 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
           optional: [
             optionalSelect("format", FIELD_LABEL.format, FORMAT_OPTS),
             optionalSelect("zone", FIELD_LABEL.zone, MOVIE_ZONE_OPTS),
+            optionalSelect("prefer", FIELD_LABEL.prefer, PREFER_OPTS),
             seatNoteField(),
             <Field key="opt" fieldKey="seatsAdjacent" label="Yêu cầu khác"
               tone={[optTone("seatsAdjacent"), optTone("noCombo")].includes("missing") ? "missing" : [optTone("seatsAdjacent"), optTone("noCombo")].includes("assumed") ? "assumed" : "ok"}>
@@ -293,14 +364,17 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
               {choicesFor("placeId", catalog.places).map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
             </select>
           ), undefined, true),
-          <Field key="billCodes" fieldKey="billCodes" wide label={FIELD_LABEL.billCodes} tone={empty ? "ok" : tone("billCodes")}>
+          <Field key="billCodes" fieldKey="billCodes" wide label={FIELD_LABEL.billCodes} tone={empty ? "ok" : tone("billCodes")}
+            hint={autoOf("period") ? `${autoHint("period", "một kỳ")}: kỳ cũ nhất còn nợ. Bạn có thể đổi.` : undefined}>
             <BillPicker sessionId={sessionId} service={s} placeId={str("placeId")} next={next}
               period={typeof c.period === "string" ? c.period : null} suggest={draft.billNotice?.suggest}
+              pickMode={autoOf("period") ? "one" : draft.billPick === "all" ? "all" : undefined}
+              onPreselect={(codes) => set("billCodes", codes)}
               autoPick={autoPickFor !== null && autoPickFor === str("placeId")} onAutoPicked={() => setAutoPickFor(null)}
               placeName={catalog.places.find((p) => p.id === str("placeId"))?.label.split(" · ")[0] ?? ""}
               picked={Array.isArray(c.billCodes) ? (c.billCodes as string[]) : []}
               onEmpty={onEmpty}
-              onChange={(codes) => set("billCodes", codes.length ? codes : undefined)} />
+              onChange={(codes) => withAuto("period", false, { billCodes: codes.length ? codes : undefined })} />
           </Field>,
         ],
         optional: [<OptionalCap key="cap" id={fid("budget")} budget={budget} onChange={(b) => set("budget", b)} />],
@@ -318,6 +392,18 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
           setTouched((t) => new Set(t).add("subscriberId").add("contactId"));
           setErr((e) => ({ ...e, fixed: new Set(e.fixed).add("subscriberId") }));
         };
+        // Ví tự chọn gói: nhu cầu đã nói giữ nguyên, ô để trống là "không yêu cầu" (null); tắt thì ô trống lại là thiếu.
+        const pkgAuto = !!autoOf("package");
+        const togglePkg = (on: boolean) => {
+          const v = (k: string) => (on ? c[k] ?? null : c[k] ?? undefined);
+          withAuto("package", on, { gb: v("gb"), days: v("days"),
+            allocation: on ? c.allocation ?? (typeof c.gb === "number" ? "total" : null) : c.allocation ?? undefined });
+        };
+        const needInput = (k: string, step = 1, min = 1) => (
+          <input id={fid(k)} className="field money" type="number" inputMode="decimal" min={min} step={step} value={num(k)}
+            placeholder={pkgAuto ? "Không yêu cầu" : undefined}
+            onChange={(e) => set(k, e.target.value === "" ? (pkgAuto ? null : undefined) : Number(e.target.value))} />
+        );
         return {
           main: [
             <Field key="sub" fieldKey="subscriberId" htmlFor={fid("subscriberId")} wide label={FIELD_LABEL.subscriberId}
@@ -352,9 +438,22 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
                 )}
               </div>
             </Field>,
-            row("gb", numberInput("gb", 0.5, 0.5)),
-            row("allocation", enumSelect("allocation", ALLOCATION_OPTS)),
-            row("days", numberInput("days")),
+            <Field key="package" fieldKey="package" wide label="Gói" tone="ok"
+              hint={pkgAuto ? `${autoWhy("package")}. Ô để trống nghĩa là không yêu cầu.` : undefined}>
+              <label className="flex min-h-10 items-center gap-2.5 text-sm text-ink">
+                <input type="checkbox" className="size-[18px]" checked={pkgAuto} onChange={(e) => togglePkg(e.target.checked)} />
+                Hệ thống tự chọn gói theo yêu cầu bên dưới
+              </label>
+            </Field>,
+            row("gb", needInput("gb", 0.5, 0.5)),
+            row("allocation", (
+              <select id={fid("allocation")} className="field" value={str("allocation")}
+                onChange={(e) => set("allocation", e.target.value || (pkgAuto ? null : undefined))}>
+                <option value="">{pkgAuto ? "Không yêu cầu" : "Chọn…"}</option>
+                {ALLOCATION_OPTS.map(([id, text]) => <option key={id} value={id}>{text}</option>)}
+              </select>
+            )),
+            row("days", needInput("days")),
             <Field key="renew" fieldKey="autoRenew" label={FIELD_LABEL.autoRenew} tone={optTone("autoRenew")}
               hint={draft.defaults?.includes("autoRenew") && !touched.has("autoRenew") ? "Mặc định của ví" : undefined}>
               <label className="flex min-h-10 items-center gap-2.5 text-sm text-ink">
@@ -380,6 +479,7 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
   const questionOf = (k: string) => draft.clarify?.[k]?.question ?? QUESTION[k];
   const questions = [...missing].filter((k) => questionOf(k) && !((billNotice || empty) && k === "billCodes"));
   const corrections = confirmed ? [] : (draft.corrections ?? []).filter((x) => !touched.has(x.field));
+  const autoNote = draft.autoNote && !touched.has("billCodes") ? draft.autoNote : null;
   const budgetSuggest = !budget?.amountVnd && !touched.has("budget") ? draft.clarify?.budget?.suggest : undefined;
   const notSupported = service && !catalog.services.includes(service);
   const isBill = service === "electricity" || service === "water";
@@ -418,8 +518,14 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
       {questions.length > 0 && (
         <Notice tone="amber" icon="question" title="Cần bổ sung">
           <ul className="list-disc space-y-0.5 pl-5">{questions.map((k) => <li key={k}>{questionOf(k)}</li>)}</ul>
+          {onReply && !confirmed && (
+            <ReplyBox onSend={(text) => onReply(text, c, [...missing],
+              [...new Set(questions.filter((k) => OFFER_QUESTION.test(questionOf(k))).map((k) => OFFER_FIELD[k]).filter(Boolean))])} />
+          )}
         </Notice>
       )}
+      {draft.replyNote && questions.length === 0 && <Notice tone="blue" icon="info">{draft.replyNote}</Notice>}
+      {autoNote && <Notice tone="blue" icon="sparkle" title="Hệ thống tự chọn">{autoNote}</Notice>}
       {corrections.length > 0 && (
         <Notice tone="blue" icon="checkCircle" title="Đã sửa theo lời dặn">
           <ul className="list-disc space-y-0.5 pl-5">{corrections.map((x) => <li key={x.field}>{x.message}</li>)}</ul>
@@ -525,7 +631,7 @@ const fmtPeriod = (p: string) => `${p.slice(5)}/${p.slice(0, 4)}`;
 const fmtDate = (d: string) => d.split("-").reverse().join("/");
 
 /** Danh sách hóa đơn còn nợ của địa điểm (kỳ, số tiền, hạn) để tick chọn, như màn thanh toán hóa đơn của MoMo. */
-function BillPicker({ sessionId, service, placeId, placeName, picked, onChange, onEmpty, next, period, suggest, autoPick, onAutoPicked }: {
+function BillPicker({ sessionId, service, placeId, placeName, picked, onChange, onEmpty, next, period, suggest, autoPick, onAutoPicked, pickMode, onPreselect }: {
   sessionId: string | null; service: "electricity" | "water"; placeId: string; placeName: string; picked: string[];
   onChange: (codes: string[]) => void; onEmpty: (key: string | null) => void; next?: NextAction;
   /** Kỳ người dùng đã nói (YYYY-MM) hoặc null. */
@@ -534,6 +640,10 @@ function BillPicker({ sessionId, service, placeId, placeName, picked, onChange, 
   suggest?: string;
   /** Vừa chọn địa điểm bằng tay: tick sẵn khi danh sách tải xong. */
   autoPick: boolean; onAutoPicked: () => void;
+  /** Cách tick sẵn khi không nói kỳ: "one" = người dùng cho ví chọn một kỳ (kỳ cũ nhất), "all" = trả hết; không có thì chỉ tick khi còn một hóa đơn. */
+  pickMode?: "one" | "all";
+  /** Tick sẵn (không phải người dùng tick): giữ quyền tự chọn kỳ. */
+  onPreselect: (codes: string[]) => void;
 }) {
   const key = sessionId && placeId ? `${sessionId}|${service}|${placeId}` : null;
   const [loaded, setLoaded] = useState<{ key: string; bills: Bill[] | null; paid: PaidBill[]; error: string | null } | null>(null);
@@ -548,17 +658,18 @@ function BillPicker({ sessionId, service, placeId, placeName, picked, onChange, 
     return () => { alive = false; };
   }, [key, sessionId, service, placeId, onEmpty]);
 
-  // Chọn địa điểm bằng tay: tick sẵn hóa đơn kỳ đã nói, không nói kỳ thì mọi hóa đơn còn nợ (giống preselect ở route parse).
-  // Kỳ đã nói không có hóa đơn thì không tick gì, chỉ gợi ý hóa đơn mới nhất bên dưới.
-  const autoRef = useRef({ autoPick, period, onChange, onAutoPicked });
-  useEffect(() => { autoRef.current = { autoPick, period, onChange, onAutoPicked }; });
+  // Chọn địa điểm bằng tay: tick sẵn như preselect ở route parse (kỳ đã nói; "kỳ nào cũng được" = kỳ cũ nhất; "trả hết" = mọi kỳ;
+  // không nói thì chỉ khi còn đúng một hóa đơn, nhiều kỳ thì người dùng tự tick). Kỳ đã nói không có hóa đơn thì chỉ gợi ý bên dưới.
+  const autoRef = useRef({ autoPick, period, pickMode, onPreselect, onAutoPicked });
+  useEffect(() => { autoRef.current = { autoPick, period, pickMode, onPreselect, onAutoPicked }; });
   const loadedKey = loaded?.key, loadedBills = loaded?.bills;
   useEffect(() => {
     const a = autoRef.current;
     if (!a.autoPick || !loadedBills || loadedKey !== key) return;
     a.onAutoPicked();
-    const hit = a.period ? loadedBills.filter((b) => b.period === a.period) : loadedBills;
-    if (hit.length) a.onChange(hit.map((b) => b.billCode));
+    const hit = a.period ? loadedBills.filter((b) => b.period === a.period)
+      : a.pickMode === "all" ? loadedBills : a.pickMode === "one" || loadedBills.length === 1 ? loadedBills.slice(0, 1) : [];
+    if (hit.length) a.onPreselect(hit.map((b) => b.billCode));
   }, [loadedKey, loadedBills, key]);
 
   if (!placeId) return <p className="py-1.5 text-sm text-ink-3">Chọn địa điểm để xem các hóa đơn còn nợ.</p>;
@@ -702,5 +813,34 @@ function Legend({ missing, assumed }: { missing: boolean; assumed: boolean }) {
       {missing && <Badge tone="red" icon="warning">Thiếu</Badge>}
       {assumed && <Badge tone="amber" icon="sparkle">AI tự hiểu</Badge>}
     </div>
+  );
+}
+
+/** Trả lời ngắn ngay dưới câu hỏi ("bạn chọn đi", "cái nào rẻ hơn thì lấy", "thứ Bảy"). Ví không xác nhận thay người dùng. */
+function ReplyBox({ onSend }: { onSend: (text: string) => Promise<string | null> }) {
+  const id = useId();
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const send = async () => {
+    const t = text.trim();
+    if (!t || sending) return;
+    setSending(true);
+    setNote(null);
+    const r = await onSend(t);
+    setSending(false);
+    setNote(r);
+    if (!r) setText("");
+  };
+  return (
+    <form className="mt-2.5" onSubmit={(e) => { e.preventDefault(); void send(); }}>
+      <label htmlFor={id} className="sr-only">Trả lời bổ sung</label>
+      <div className="flex gap-2">
+        <input id={id} className="field" maxLength={300} value={text} onChange={(e) => setText(e.target.value)}
+          placeholder="Trả lời, vd “thứ Bảy”" aria-describedby={note ? `${id}-n` : undefined} />
+        <Button type="submit" variant="secondary" busy={sending} disabled={!text.trim()}>Gửi</Button>
+      </div>
+      {note && <p id={`${id}-n`} role="status" className="mt-1.5 text-sm text-ink-2">{note}</p>}
+    </form>
   );
 }

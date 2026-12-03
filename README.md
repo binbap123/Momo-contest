@@ -139,6 +139,25 @@ Thử bằng tay: điền khóa Groq và tạm để `GEMINI_API_KEY` trống (g
 Bộ đánh giá phần A chạy riêng từng nhà cung cấp: `pnpm eval:parse -- --provider=groq` (mặc định chỉ Gemini; không tự chuyển nên số
 liệu không lẫn).
 
+## Tự chọn phương án
+
+Người dùng có thể để ví chọn thay một số mục: "phim nào cũng được", "nhà xe nào cũng được", "gói nào cũng được", "kỳ nào cũng được",
+"bạn chọn giúp", hoặc trả lời ngắn trên thẻ ("rạp nào cũng được", "cái nào rẻ hơn thì lấy").
+
+- **Mục được tự chọn**: vé xe chỉ nhà xe; vé phim là phim và rạp; gói data là gói; điện/nước chỉ chọn **một** kỳ (kỳ cũ nhất còn nợ).
+  Không bao giờ đoán tuyến, ngày, số vé, ngân sách, số điện thoại, mã khách hàng, địa điểm hay số tiền.
+- **Có bằng chứng**: AI trả `auto_pick` kèm đoạn câu; code chỉ nhận khi đoạn đó có trong câu gốc (`src/core/autopick.ts`).
+  Câu hỏi ("nhà xe nào cũng được à?"), chỉ hỏi gợi ý ("có phim gì hay?") và lời cấm ("đừng chọn hộ tôi") không phải đồng ý.
+  "Ừ" trơn chỉ là đồng ý khi ví vừa hỏi có/không cho đúng một mục.
+- **Lưu trên giấy ủy quyền**: `autoPick` (mục, nguồn: câu lệnh / câu trả lời / chọn trên thẻ, đoạn câu) và `prefer` (rẻ nhất, sớm nhất,
+  muộn nhất: chỉ để xếp hạng, không phải ngân sách). Phim do ví chọn có `movieId: null`, kèm thể loại cho phép/loại trừ nếu người dùng nói.
+  Giấy ủy quyền cũ không có hai trường này vẫn hợp lệ; không cần migration.
+- **Chọn**: lọc theo mọi điều kiện bắt buộc, xếp theo ưu tiên rồi quy tắc ổn định, chọn sẵn một lựa chọn để người dùng xem lại.
+  Không có lựa chọn đạt thì nói điều kiện nào chưa đạt; ví không tự nới điều kiện.
+- **Không phải tự thanh toán**: người dùng vẫn xác nhận giấy ủy quyền và duyệt chi; nhà cung cấp đổi đơn thì ví kiểm tra lại (phim ngoài
+  phạm vi thể loại bị chặn bằng luật M18, xe tới muộn hơn giờ dặn bị chặn bằng luật B17).
+- Bộ đánh giá với model thật: `pnpm eval:autopick` (xem `eval/README.md`).
+
 ## Thanh toán qua MoMo sandbox
 
 Ở bước duyệt chi, đơn KHỚP có thể trả qua cổng thanh toán MoMo môi trường thử nghiệm (`test-payment.momo.vn`, không dùng tiền thật):

@@ -70,26 +70,45 @@ export async function paidBills(tx: Tx, sessionId: string, service: UtilityServi
     .map((r) => ({ billCode: r.billCode, period: r.period, amountVnd: r.amountVnd, viaWallet: viaWallet.includes(r.billCode) }));
 }
 
-/** Chọn sẵn hóa đơn từ câu lệnh: có kỳ thì chọn hóa đơn kỳ đó, không nói kỳ thì chọn mọi hóa đơn còn nợ. */
-export function preselect(list: OutstandingBill[], period: string | null | undefined): string[] {
-  const hit = period ? list.filter((b) => b.period === period) : list;
-  return hit.map((b) => b.billCode);
+/**
+ * Chọn sẵn hóa đơn từ câu lệnh (danh sách đã xếp kỳ cũ trước):
+ * - có kỳ: các hóa đơn kỳ đó;
+ * - pick "all" (người dùng nói rõ trả hết các kỳ còn nợ): mọi hóa đơn;
+ * - pick "one" (người dùng cho ví chọn: "kỳ nào cũng được"): MỘT hóa đơn, kỳ cũ nhất (tránh quá hạn), không phải trả hết;
+ * - không nói kỳ: chỉ chọn sẵn khi còn đúng một hóa đơn; nhiều kỳ thì để trống và hỏi (đặc tả CH-05: không tự chọn).
+ */
+export function preselect(list: OutstandingBill[], period: string | null | undefined, pick?: "one" | "all"): string[] {
+  if (period) return list.filter((b) => b.period === period).map((b) => b.billCode);
+  if (pick === "all") return list.map((b) => b.billCode);
+  if (pick === "one") return list.slice(0, 1).map((b) => b.billCode);
+  return list.length === 1 ? [list[0].billCode] : [];
 }
 
 /** Kết quả chọn sẵn hóa đơn cho thẻ nháp. notice: báo kết quả tra khi không chọn sẵn được hóa đơn nào (đặc tả 4.3:
  * "không tìm thấy khoản phải trả thì báo kết quả tra cứu", "hóa đơn đã trả thì hiển thị trạng thái và dừng").
  * nothingToPay: địa điểm không còn hóa đơn nào chưa trả cho dịch vụ này. */
-export type DraftBills = { picked: string[]; notice?: string; nothingToPay?: boolean; suggest?: string };
+export type DraftBills = { picked: string[]; notice?: string; nothingToPay?: boolean; suggest?: string;
+  /** Không nói kỳ mà còn nhiều kỳ chưa trả: câu hỏi chọn kỳ (không tự chọn hết). */
+  question?: string;
+  /** Ví tự chọn một kỳ theo quyền người dùng giao: kỳ đã chọn và lý do, để hiện trên thẻ cho người dùng xem lại. */
+  autoNote?: string };
 
 /** Chọn sẵn hóa đơn cho thẻ ủy quyền nháp điện/nước (route parse và lượt thứ hai của "điện lẫn nước"). */
-export async function preselectForDraft(tx: Tx, sessionId: string, c: Record<string, unknown>): Promise<DraftBills> {
+export async function preselectForDraft(tx: Tx, sessionId: string, c: Record<string, unknown>, pick?: "one" | "all"): Promise<DraftBills> {
   if ((c.service !== "electricity" && c.service !== "water") || typeof c.placeId !== "string") return { picked: [] };
   const place = placeById(c.placeId);
   const list = await outstandingBills(tx, sessionId, c.service, c.placeId);
   if (!place || !list) return { picked: [] };
   const period = typeof c.period === "string" ? c.period : null;
-  const picked = preselect(list, period);
-  if (picked.length) return { picked };
+  const picked = preselect(list, period, pick);
+  if (picked.length) {
+    const b = list.find((x) => x.billCode === picked[0])!;
+    return { picked, ...(!period && pick === "one" && list.length > 1
+      ? { autoNote: `Hệ thống chọn kỳ ${formatPeriod(b.period)} (${formatVnd(b.amountVnd)}): kỳ cũ nhất trong ${list.length} kỳ chưa trả. Chỉ trả một hóa đơn; bạn có thể đổi.` } : {}) };
+  }
+  if (!period && list.length > 1) {
+    return { picked: [], question: `Có ${list.length} hóa đơn chưa trả (${list.map((b) => `kỳ ${formatPeriod(b.period)}`).join(", ")}): chọn hóa đơn cần thanh toán` };
+  }
   const label = `${SERVICE_LABEL[c.service]} ${place.name}`;
   // Gợi ý hóa đơn mới nhất chưa trả (người hay nói "tháng này" với ý "hóa đơn mới nhất"), nhưng không tự chọn: người dùng tự tick.
   const latest = list[list.length - 1];

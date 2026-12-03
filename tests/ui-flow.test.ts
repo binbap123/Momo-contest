@@ -89,6 +89,18 @@ describe("bản tóm tắt điều kiện", () => {
     expect(values({ service: "movie", cinemaIds: ["anh_sao"] }).cinemaIds).toBe("Rạp Ánh Sao");
   });
 
+  it("tự chọn: ghi “Hệ thống tự chọn” kèm phạm vi; không giao quyền thì không ghi", () => {
+    const auto = (field: string) => [{ field, source: "text" }];
+    expect(values({ service: "movie", movieId: null, autoPick: auto("movie"), genres: ["hoạt hình"], excludeGenres: ["kinh dị"] }).movieId)
+      .toBe("Hệ thống tự chọn (chỉ phim hoạt hình; trừ kinh dị)");
+    expect(values({ service: "movie", cinemaIds: null, autoPick: auto("cinema") }).cinemaIds).toBe("Hệ thống tự chọn (mọi rạp)");
+    expect(values({ service: "bus", operatorIds: null, autoPick: auto("operator"), prefer: "cheapest", arriveBy: "06:00" }))
+      .toMatchObject({ operatorIds: "Hệ thống tự chọn", prefer: "Rẻ nhất", arriveBy: "trước 06:00" });
+    expect(values({ service: "bus", operatorIds: null }).operatorIds).toBeUndefined(); // mặc định của ví, không phải giao quyền
+    expect(values({ service: "mobile_data", gb: null, autoPick: auto("package") }).package).toBe("Hệ thống tự chọn theo yêu cầu bên dưới");
+    expect(values({ service: "water", period: null, autoPick: auto("period") }).period).toBe("Hệ thống chọn một kỳ");
+  });
+
   it("điện/nước và gói data", () => {
     expect(values({ service: "electricity", placeId: "nha_me", billCodes: ["HDD-1", "HDD-2"], period: "2026-10" }))
       .toMatchObject({ placeId: "Nhà mẹ", billCodes: "2 hóa đơn (HDD-1, HDD-2)", period: "10/2026" });
@@ -99,8 +111,8 @@ describe("bản tóm tắt điều kiện", () => {
   it("mọi trường trong nhóm “Tùy chọn bổ sung” đều có mặt trong bản tóm tắt khi người dùng đã nêu", () => {
     const stated: Record<string, Conditions> = {
       bus: { service: "bus", deck: "upper", seatsAdjacent: true, zone: "front", position: "window", operatorIds: ["op_bxl"],
-        seatNote: "gần cửa lên xuống", escalateIf: ["after:21:00"] },
-      movie: { service: "movie", format: "3D", zone: "middle", seatNote: "ghế đôi", seatsAdjacent: true, noCombo: true },
+        seatNote: "gần cửa lên xuống", escalateIf: ["after:21:00"], arriveBy: "06:00", prefer: "cheapest" },
+      movie: { service: "movie", format: "3D", zone: "middle", seatNote: "ghế đôi", seatsAdjacent: true, noCombo: true, prefer: "latest" },
       electricity: { service: "electricity", budget: { op: "lte", amountVnd: 600_000 } },
       water: { service: "water", budget: { op: "lte", amountVnd: 300_000 } },
       mobile_data: { service: "mobile_data", network: "5g" },

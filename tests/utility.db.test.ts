@@ -210,9 +210,14 @@ describe.skipIf(!TEST_DB)("điện/nước trên database thật", async () => {
   it("điện lẫn nước: lượt 2/2 chọn sẵn hóa đơn nước cùng địa điểm và kỳ; hai lượt trả riêng, ghi nợ riêng", async () => {
     const s = await createSession();
     const { preselectForDraft } = await import("@/services/utility/lookup");
-    const pick = async (c: Record<string, unknown>) => (await db.transaction((tx) => preselectForDraft(tx, s, c))).picked;
+    const pick = async (c: Record<string, unknown>, how?: "one" | "all") => (await db.transaction((tx) => preselectForDraft(tx, s, c, how))).picked;
     expect(await pick({ service: "water", placeId: "place_nha_me", period: "2026-10" })).toEqual(["HDN-2610-203561"]);
-    expect(await pick({ service: "water", placeId: "place_nha_me", period: null })).toEqual(["HDN-2609-203561", "HDN-2610-203561"]);
+    // Lượt đầu không nói kỳ: nhiều kỳ thì hỏi (không tự chọn hết); "trả hết" thì mọi kỳ; "kỳ nào cũng được" thì một kỳ cũ nhất.
+    expect(await pick({ service: "water", placeId: "place_nha_me", period: null })).toEqual([]);
+    const asked = await db.transaction((tx) => preselectForDraft(tx, s, { service: "water", placeId: "place_nha_me", period: null }));
+    expect(asked.question).toContain("2 hóa đơn chưa trả");
+    expect(await pick({ service: "water", placeId: "place_nha_me", period: null }, "all")).toEqual(["HDN-2609-203561", "HDN-2610-203561"]);
+    expect(await pick({ service: "water", placeId: "place_nha_me", period: null }, "one")).toEqual(["HDN-2609-203561"]);
     expect(await pick({ service: "water", period: "2026-10" })).toEqual([]); // chưa rõ địa điểm: người dùng chọn trên thẻ
     expect(await pick({ service: "bus", placeId: "place_nha_me" })).toEqual([]);
     const { o: e } = await orderFor(s, elec());

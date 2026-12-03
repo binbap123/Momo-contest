@@ -91,11 +91,12 @@ export const ENTITIES: EntitySpec[] = [
       { key: "sold", label: "Giường đã bán", kind: "seats", seatsFrom: { field: "layoutId", ref: "layouts" } },
     ] },
   { key: "movie.movies", group: "movie", label: "Phim", idOf: (x) => s(x.id), title: (x) => s(x.name),
-    blank: () => ({ id: "", name: "", aliases: [], durationMin: 100 }),
+    blank: () => ({ id: "", name: "", aliases: [], genres: [], durationMin: 100 }),
     fields: [
       { key: "id", label: "Mã phim", kind: "id", required: true },
       { key: "name", label: "Tên phim", kind: "text", required: true },
       { key: "aliases", label: "Bí danh", kind: "aliases", hint: "Cách gọi khác, phân cách bằng dấu phẩy" },
+      { key: "genres", label: "Thể loại", kind: "aliases", hint: "Vd: hoạt hình, kinh dị (dùng khi người dùng để ví tự chọn phim)" },
       { key: "durationMin", label: "Thời lượng (phút)", kind: "int", required: true, min: 1, max: 600 },
     ] },
   { key: "movie.shows", group: "movie", label: "Suất chiếu", idOf: (x) => s(x.id),
@@ -225,7 +226,8 @@ export const DatasetSchema = z.object({
       priceVnd: z.object({ lower: MONEY, upper: MONEY }), sold: SEATS })),
   }),
   movie: z.object({
-    movies: list(z.object({ id: ID, name: TEXT, aliases: ALIASES, durationMin: z.number().int().min(1).max(600) })),
+    movies: list(z.object({ id: ID, name: TEXT, aliases: ALIASES, genres: z.array(z.string().trim().min(1).max(40)).max(10, "Tối đa 10 thể loại").optional(),
+      durationMin: z.number().int().min(1).max(600) })),
     shows: list(z.object({ id: ID, movieId: ID, cinemaId: ID, roomId: ID, startAt: TIME,
       language: z.enum(["subtitled", "dubbed"]), format: z.enum(["2D", "3D"]), priceVnd: MONEY, sold: SEATS })),
     combos: list(z.object({ id: ID, cinemaId: ID, name: TEXT, priceVnd: MONEY })),
