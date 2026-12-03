@@ -1,4 +1,55 @@
-# Tiến độ: hiểu yêu cầu tự nhiên và tự chọn phương án (vé xe, vé phim, điện/nước, gói data)
+# Tiến độ: bỏ ô trả lời bổ sung, phân tích lại, và điều kiện giá đầy đủ (nhánh `khoi/price-conditions`)
+
+## Mục tiêu
+
+- Bỏ ô trả lời bổ sung và luồng nhiều lượt. Sửa yêu cầu bằng hai cách: sửa nguyên câu rồi "Phân tích lại", hoặc sửa từng trường trên thẻ.
+- Điều kiện giá đủ năm toán tử (<, ≤, >, ≥, =) và khoảng có/không gồm biên; phân biệt giá mỗi vé, tổng đơn, giá gói, số tiền hóa đơn;
+  dùng chung một bộ so sánh từ phân tích câu tới lúc trừ tiền.
+
+## Chặng
+
+| Chặng | Nội dung | Trạng thái |
+| --- | --- | --- |
+| 1 | Bỏ trả lời bổ sung; phân tích lại; sửa từng trường | Xong |
+| 2 | Schema và bộ so sánh giá; dữ liệu cũ vẫn đọc được | Chưa |
+| 3 | Hiểu câu, tìm kiếm, kiểm tra, thanh toán dùng chung bộ so sánh | Chưa |
+| 4 | Test hồi quy, tài liệu, bộ đánh giá model thật (chưa chạy) | Chưa |
+
+## Chặng 1: đã làm
+
+- Xóa `src/app/api/mandate/reply` và `src/core/reply.ts`; bỏ ô nhập, nút gửi, câu hỏi "trả lời 'bạn chọn đi'" trên thẻ
+  (`MandateCard`, `WalletApp`, `types.ts`). Nguồn `autoPick` "reply" vẫn nằm trong schema để giấy ủy quyền cũ đọc được (có test).
+- **Phân tích lại** (`src/core/replace.ts`): route parse và nhập tay nhận `replaces` (giấy đang hiện). Giấy đó chuyển trạng thái
+  `replaced` ngay khi bắt đầu, kể cả khi phân tích lỗi. Xác nhận lại trả 409; tìm, tạo đơn và trả tiền bị chặn (C1, lý do "Yêu cầu đã
+  được phân tích lại"). Giấy đã dùng hay hết hạn giữ nguyên; giao dịch và lịch sử không bị đụng. Không cần migration vì cột trạng thái
+  là text.
+- **Giao diện**:
+  - Nút đổi thành "Phân tích lại" khi đã có giấy ủy quyền.
+  - Bắt đầu phân tích lại thì xóa xác nhận, kết quả tìm và đơn cũ; câu đang gõ giữ trong ô; lỗi thì mở nhập tay.
+  - Bộ đếm luồng `flowGen` bỏ phản hồi đến muộn của parse, nhập tay, lượt 2/2, xác nhận, tìm, tạo đơn và mở liên kết.
+  - Đang chờ MoMo thì không thay giấy, báo ngắn "Đang chờ MoMo xác nhận đơn hiện tại…".
+  - Liên kết tới giấy đã bị thay thì báo, không dựng lại.
+- **Sửa từng trường**: thẻ chỉ ghi đúng khóa vừa sửa (không gọi AI). Sửa sau khi xác nhận thì vẫn qua cơ chế cũ: chặn duyệt tới khi
+  xác nhận lại, phiên bản tăng, tìm lại.
+
+## Kiểm tra đã chạy
+
+- Chặng 1:
+  - `tsc` và `eslint` sạch.
+  - `tests/reparse.db.test.ts` (4 test, database Docker cổng 5434, AI giả lập):
+    - câu mới không mang tầng, cạnh nhau, ngân sách hay giờ hỏi lại của câu cũ;
+    - giấy cũ không xác nhận, tìm hay trả tiền được (C1), không phát sinh giao dịch;
+    - giấy đã trả giữ trạng thái `used` và giao dịch;
+    - lỗi phân tích vẫn thay giấy cũ, nhập tay bắt đầu từ thẻ trống;
+    - mã giấy của phiên khác không bị đụng.
+  - Kịch bản trình duyệt `reparse-ui` (20 kiểm tra, vá `fetch` trong trang để giả lập MoMo và lỗi AI): không còn ô trả lời; tắt/bật
+    cạnh nhau vẫn giữ tầng dưới và ngân sách; đang chờ MoMo thì không gửi phân tích, đơn còn nguyên; "Phân tích lại" gửi `replaces`
+    và xóa bước 3–4 cũ; phản hồi chậm của câu trước không ghi đè; lỗi giữ câu; liên kết giấy cũ; 390px.
+
+---
+
+# Việc trước: hiểu yêu cầu tự nhiên và tự chọn phương án
+
 
 Nhánh: `khoi/auto-choice` (tách từ `khoi/logo-no-samples`). Cập nhật sau mỗi chặng.
 Đợt trước (Thiết kế dữ liệu, bộ dữ liệu theo phiên, kiểm tra khi bấm thanh toán) đã xong; chi tiết xem lịch sử git của file này.

@@ -37,7 +37,7 @@ export function GuidePage() {
         <li>Ô đỏ là thông tin còn thiếu; ô vàng là chỗ AI tự hiểu, nên xem lại. Ví đối chiếu với câu gốc và tự sửa chỗ AI hiểu sai, có ghi lại trên thẻ.</li>
         <li>Ngân sách: <b>≤ 500.000đ</b> cho phép đúng 500.000đ; <b>&lt; 500.000đ</b> phải nhỏ hơn hẳn.</li>
         <li>Không chọn nhà xe nào nghĩa là nhà xe nào cũng được; đã chọn thì đơn của nhà xe khác bị chặn.</li>
-        <li><b>Hệ thống tự chọn</b>: khi bạn dặn “phim nào cũng được”, “nhà xe nào cũng được”, “gói nào cũng được” hay “kỳ nào cũng được”, ô đó ghi rõ ví sẽ chọn thay và theo lời dặn nào. Bạn có thể chọn trên thẻ hoặc trả lời ngắn dưới mục Cần bổ sung (vd “rạp nào cũng được”); câu hỏi như “… à?” không được coi là đồng ý. Ví không tự chọn ngày, tuyến, số vé, ngân sách, số điện thoại hay mã khách hàng.</li>
+        <li><b>Hệ thống tự chọn</b>: khi bạn dặn “phim nào cũng được”, “nhà xe nào cũng được”, “gói nào cũng được” hay “kỳ nào cũng được”, ô đó ghi rõ ví sẽ chọn thay và theo lời dặn nào. Bạn cũng có thể chọn “Hệ thống tự chọn” ngay trong ô trên thẻ, hoặc sửa nguyên câu rồi bấm <b>Phân tích lại</b>; câu hỏi như “… à?” không được coi là đồng ý. Ví không tự chọn ngày, tuyến, số vé, ngân sách, số điện thoại hay mã khách hàng.</li>
         <li>“Hỏi trước nếu khởi hành sau”: chuyến sau giờ đó không được tự chọn, ví hỏi bạn trước.</li>
         <li>Yêu cầu vị trí mà ví chưa kiểm tự động được sẽ dẫn tới CẦN LÀM RÕ ở bước cuối. Đặt nhiều chỗ thì yêu cầu khu vực áp dụng cho ít nhất một chỗ.</li>
         <li>Điện/nước: tick từng hóa đơn muốn trả; số tiền là tổng các hóa đơn đó theo sổ công nợ. Hạn mức tổng là tùy chọn.</li>

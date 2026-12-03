@@ -57,24 +57,14 @@ export type NextAction = { label: string; service?: Service; onClick: () => void
 
 type Tone = "ok" | "missing" | "assumed";
 
-/** Quyền tự chọn trên giấy ủy quyền: mục, nguồn (câu lệnh / câu trả lời / chọn trên thẻ), đoạn câu làm bằng chứng. */
+/** Quyền tự chọn trên giấy ủy quyền: mục, nguồn (câu lệnh / chọn trên thẻ; "reply" chỉ có ở dữ liệu cũ), đoạn câu làm bằng chứng. */
 type AutoPickItem = { field: string; source: "text" | "reply" | "card"; evidence?: string };
 const AUTO = "__auto"; // giá trị của lựa chọn "Hệ thống tự chọn" trong ô chọn
-/** Trường trên thẻ -> mục tự chọn, để biết câu hỏi nào đang mời ví chọn thay (câu "ừ" chỉ đồng ý khi có đúng một lời mời). */
-const OFFER_FIELD: Record<string, string> = { movieId: "movie", cinemaIds: "cinema", operatorIds: "operator", gb: "package", days: "package", billCodes: "period", period: "period" };
-
-/** Câu hỏi có/không mời ví chọn thay: chỉ khi đó "ừ"/"ok" mới là đồng ý (câu "chọn A hoặc Hệ thống tự chọn" thì "ừ" chưa rõ ý). */
-const OFFER_QUESTION = /có muốn hệ thống tự chọn/i;
-
-/** Gửi câu trả lời bổ sung (vd "bạn chọn đi", "thứ Bảy"); trả lời nhắn nếu ví chưa cập nhật gì. */
-export type ReplyHandler = (text: string, conditions: Conditions, missing: string[], offered: string[]) => Promise<string | null>;
-
-export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error, errorKeys, onConfirm, onDirtyChange, next, onReply }: {
+export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error, errorKeys, onConfirm, onDirtyChange, next }: {
   draft: MandateDraft; confirmed: Confirmed | null; catalog: Catalog; sessionId: string | null; busy: boolean; error: string | null;
   /** Khóa các trường máy chủ báo thiếu/sai ở lần xác nhận gần nhất. */
   errorKeys?: string[];
   onConfirm: (conditions: Conditions) => void; onDirtyChange?: (dirty: boolean) => void; next?: NextAction;
-  onReply?: ReplyHandler;
 }) {
   const uid = useId();
   const fid = (k: string) => `${uid}-${k}`;
@@ -518,13 +508,8 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
       {questions.length > 0 && (
         <Notice tone="amber" icon="question" title="Cần bổ sung">
           <ul className="list-disc space-y-0.5 pl-5">{questions.map((k) => <li key={k}>{questionOf(k)}</li>)}</ul>
-          {onReply && !confirmed && (
-            <ReplyBox onSend={(text) => onReply(text, c, [...missing],
-              [...new Set(questions.filter((k) => OFFER_QUESTION.test(questionOf(k))).map((k) => OFFER_FIELD[k]).filter(Boolean))])} />
-          )}
         </Notice>
       )}
-      {draft.replyNote && questions.length === 0 && <Notice tone="blue" icon="info">{draft.replyNote}</Notice>}
       {autoNote && <Notice tone="blue" icon="sparkle" title="Hệ thống tự chọn">{autoNote}</Notice>}
       {corrections.length > 0 && (
         <Notice tone="blue" icon="checkCircle" title="Đã sửa theo lời dặn">
@@ -813,34 +798,5 @@ function Legend({ missing, assumed }: { missing: boolean; assumed: boolean }) {
       {missing && <Badge tone="red" icon="warning">Thiếu</Badge>}
       {assumed && <Badge tone="amber" icon="sparkle">AI tự hiểu</Badge>}
     </div>
-  );
-}
-
-/** Trả lời ngắn ngay dưới câu hỏi ("bạn chọn đi", "cái nào rẻ hơn thì lấy", "thứ Bảy"). Ví không xác nhận thay người dùng. */
-function ReplyBox({ onSend }: { onSend: (text: string) => Promise<string | null> }) {
-  const id = useId();
-  const [text, setText] = useState("");
-  const [sending, setSending] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
-  const send = async () => {
-    const t = text.trim();
-    if (!t || sending) return;
-    setSending(true);
-    setNote(null);
-    const r = await onSend(t);
-    setSending(false);
-    setNote(r);
-    if (!r) setText("");
-  };
-  return (
-    <form className="mt-2.5" onSubmit={(e) => { e.preventDefault(); void send(); }}>
-      <label htmlFor={id} className="sr-only">Trả lời bổ sung</label>
-      <div className="flex gap-2">
-        <input id={id} className="field" maxLength={300} value={text} onChange={(e) => setText(e.target.value)}
-          placeholder="Trả lời, vd “thứ Bảy”" aria-describedby={note ? `${id}-n` : undefined} />
-        <Button type="submit" variant="secondary" busy={sending} disabled={!text.trim()}>Gửi</Button>
-      </div>
-      {note && <p id={`${id}-n`} role="status" className="mt-1.5 text-sm text-ink-2">{note}</p>}
-    </form>
   );
 }

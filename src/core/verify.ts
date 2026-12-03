@@ -61,7 +61,9 @@ export const commonRules: Rule[] = [
     if (mandate.status === "confirmed" && !expired) return null;
     const actual = expired ? `hết hạn lúc ${vnTime(mandate.expiresAt!)}` : mandate.status;
     return { rule: "C1", level: "BLOCK", field: "mandate", expected: "ủy quyền còn hiệu lực", actual,
-      reason: expired ? "Giấy ủy quyền đã hết hạn." : `Giấy ủy quyền đang ở trạng thái "${mandate.status}", không dùng để trả tiền được.` };
+      reason: expired ? "Giấy ủy quyền đã hết hạn."
+        : mandate.status === "replaced" ? "Yêu cầu đã được phân tích lại; giấy ủy quyền cũ không dùng để trả tiền được."
+        : `Giấy ủy quyền đang ở trạng thái "${mandate.status}", không dùng để trả tiền được.` };
   },
   // C2: tổng tiền trong ngân sách ("tối đa" = ≤, "dưới" = <)
   ({ mandate, order }) => {

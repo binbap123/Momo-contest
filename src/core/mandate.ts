@@ -8,7 +8,8 @@ export type Budget = z.infer<typeof Budget>;
 
 // Quyền tự chọn (đặc tả mở rộng): trường người dùng giao cho ví chọn thay, kèm nguồn và căn cứ.
 // - "text": câu gốc nói rõ (evidence là đoạn trích đúng câu người dùng gõ);
-// - "reply": câu trả lời bổ sung trên thẻ; "card": người dùng tự chọn "Hệ thống tự chọn" trên thẻ (không có đoạn trích).
+// - "card": người dùng tự chọn "Hệ thống tự chọn" trên thẻ (không có đoạn trích);
+// - "reply": câu trả lời bổ sung của luồng nhiều lượt đã bỏ; chỉ giữ để giấy ủy quyền cũ trong database vẫn đọc được.
 // Ví không tự thêm mục nào khi không có một trong ba nguồn trên. Quyền tự chọn KHÔNG phải quyền tự thanh toán:
 // đơn cuối luôn có suất/chuyến/gói/hóa đơn cụ thể và người dùng vẫn duyệt từng đơn.
 export const AUTO_TARGETS = ["operator", "movie", "cinema", "package", "period"] as const;

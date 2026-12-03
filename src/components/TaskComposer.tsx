@@ -9,8 +9,9 @@ export const MAX_TEXT = 500;
 
 export type ComposerHandle = { get: () => string; set: (text: string) => void; focus: () => void };
 
-export function TaskComposer({ ref, busy, ready, onSubmit }: {
-  ref: Ref<ComposerHandle>; busy: boolean; ready: boolean; onSubmit: () => void;
+/** again: đã có giấy ủy quyền từ câu trước; sửa nguyên câu rồi bấm "Phân tích lại" để thay hẳn bằng yêu cầu mới. */
+export function TaskComposer({ ref, busy, ready, again = false, onSubmit }: {
+  ref: Ref<ComposerHandle>; busy: boolean; ready: boolean; again?: boolean; onSubmit: () => void;
 }) {
   const [text, setText] = useState("");
   const input = useRef<HTMLTextAreaElement>(null);
@@ -33,7 +34,7 @@ export function TaskComposer({ ref, busy, ready, onSubmit }: {
 
       <div className="flex items-center justify-between gap-3">
         <span id="task-count" className="money text-xs text-ink-3" aria-label={`${text.length} trên ${MAX_TEXT} ký tự`}>{text.length}/{MAX_TEXT}</span>
-        <Button type="submit" size="lg" icon="send" busy={busy} disabled={!ready || !text.trim()}>Giao việc</Button>
+        <Button type="submit" size="lg" icon="send" busy={busy} disabled={!ready || !text.trim()}>{again ? "Phân tích lại" : "Giao việc"}</Button>
       </div>
     </>
   );

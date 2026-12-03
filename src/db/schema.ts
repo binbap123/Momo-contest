@@ -51,7 +51,7 @@ export const mandates = pgTable("mandates", {
   service: text("service").notNull(),              // bus | movie | electricity | water | mobile_data
   rawText: text("raw_text").notNull(),             // lời dặn gốc
   conditions: jsonb("conditions").$type<Conditions>().notNull(),      // điều kiện đã chuẩn hoá
-  status: text("status").notNull().default("draft"), // draft | confirmed | used | expired
+  status: text("status").notNull().default("draft"), // draft | confirmed | used | expired | replaced (đã phân tích lại)
   expiresAt: timestamp("expires_at", { withTimezone: true }),
   createdAt: now(),
 });

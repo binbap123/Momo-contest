@@ -10,17 +10,20 @@ import { jsonError, readBody } from "@/core/http";
 import { placeById } from "@/services/utility/data";
 import { preselectForDraft } from "@/services/utility/lookup";
 import { withSessionData } from "@/core/session-data";
+import { retireMandate } from "@/core/replace";
 
 // pick: cách chọn kỳ của lượt đầu ("one" = người dùng cho ví chọn một kỳ, "all" = trả hết); không có thì nhiều kỳ phải hỏi.
 const Prefill = z.object({ placeId: z.string().optional(), period: z.string().regex(/^\d{4}-\d{2}$/).nullable().optional(),
   pick: z.enum(["one", "all"]).optional() });
-const Body = z.object({ sessionId: z.uuid(), service: z.enum(SERVICES), text: z.string().trim().max(500).default(""), prefill: Prefill.optional() });
+const Body = z.object({ sessionId: z.uuid(), service: z.enum(SERVICES), text: z.string().trim().max(500).default(""), prefill: Prefill.optional(),
+  replaces: z.uuid().optional() }); // nhập tay thay cho yêu cầu đang hiện (xem core/replace.ts)
 
 export async function POST(req: Request) {
   const body = await readBody(req, Body);
   if ("error" in body) return body.error;
-  const { sessionId, service, text, prefill } = body.data;
+  const { sessionId, service, text, prefill, replaces } = body.data;
   return withSessionData(sessionId, async () => {
+  await retireMandate(sessionId, replaces);
   const conditions = { service, escalateIf: [] } as Record<string, unknown>;
   if (service === "mobile_data") Object.assign(conditions, { autoRenew: false, scope: null });
   if (service === "bus") conditions.operatorIds = null;

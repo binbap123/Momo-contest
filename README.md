@@ -142,14 +142,14 @@ liệu không lẫn).
 ## Tự chọn phương án
 
 Người dùng có thể để ví chọn thay một số mục: "phim nào cũng được", "nhà xe nào cũng được", "gói nào cũng được", "kỳ nào cũng được",
-"bạn chọn giúp", hoặc trả lời ngắn trên thẻ ("rạp nào cũng được", "cái nào rẻ hơn thì lấy").
+"bạn chọn giúp", hoặc chọn "Hệ thống tự chọn" trong ô tương ứng trên thẻ.
 
 - **Mục được tự chọn**: vé xe chỉ nhà xe; vé phim là phim và rạp; gói data là gói; điện/nước chỉ chọn **một** kỳ (kỳ cũ nhất còn nợ).
   Không bao giờ đoán tuyến, ngày, số vé, ngân sách, số điện thoại, mã khách hàng, địa điểm hay số tiền.
 - **Có bằng chứng**: AI trả `auto_pick` kèm đoạn câu; code chỉ nhận khi đoạn đó có trong câu gốc (`src/core/autopick.ts`).
   Câu hỏi ("nhà xe nào cũng được à?"), chỉ hỏi gợi ý ("có phim gì hay?") và lời cấm ("đừng chọn hộ tôi") không phải đồng ý.
-  "Ừ" trơn chỉ là đồng ý khi ví vừa hỏi có/không cho đúng một mục.
-- **Lưu trên giấy ủy quyền**: `autoPick` (mục, nguồn: câu lệnh / câu trả lời / chọn trên thẻ, đoạn câu) và `prefer` (rẻ nhất, sớm nhất,
+- **Lưu trên giấy ủy quyền**: `autoPick` (mục, nguồn: câu lệnh / chọn trên thẻ, đoạn câu;
+  nguồn "câu trả lời" của luồng trả lời bổ sung cũ vẫn đọc được) và `prefer` (rẻ nhất, sớm nhất,
   muộn nhất: chỉ để xếp hạng, không phải ngân sách). Phim do ví chọn có `movieId: null`, kèm thể loại cho phép/loại trừ nếu người dùng nói.
   Giấy ủy quyền cũ không có hai trường này vẫn hợp lệ; không cần migration.
 - **Chọn**: lọc theo mọi điều kiện bắt buộc, xếp theo ưu tiên rồi quy tắc ổn định, chọn sẵn một lựa chọn để người dùng xem lại.
