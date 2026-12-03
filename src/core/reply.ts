@@ -69,6 +69,8 @@ export function resolveReply(reply: string, ctx: ReplyContext): ReplyOutcome {
   if (targets.length > 1) {
     return { kind: "ask", question: `Hệ thống tự chọn mục nào: ${targets.map((k) => LABEL[k]).join(", ")}? Trả lời vd “${LABEL[targets[0]]} thì tùy bạn”, hoặc chọn trên thẻ.` };
   }
+  // "Ừ" trơn mà ví không vừa mời tự chọn mục nào: không đoán là đồng ý điều gì.
+  if (agree && !delegate) return { kind: "ask", question: "Chưa rõ bạn đồng ý với điều gì. Hãy nói rõ mục muốn ví chọn thay, vd “phim nào cũng được”, hoặc chọn trên thẻ." };
   const never = ctx.missing.map((k) => NEVER[k.split(".")[0]]).filter(Boolean);
   if (never.length) return { kind: "ask", question: `Ví không tự chọn ${[...new Set(never)].join(", ")}. Hãy nhập trên thẻ hoặc trả lời, vd “thứ Bảy”.` };
   return { kind: "ask", question: agree ? "Chưa rõ bạn đồng ý với điều gì. Hãy nói rõ mục muốn ví chọn thay, vd “phim nào cũng được”." : "Không còn mục nào đang chờ để ví chọn thay." };

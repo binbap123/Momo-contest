@@ -107,7 +107,7 @@ export function DataPackagePicker({ result, selected, onSelect, onCreate, busy, 
             <div className="money text-lg font-semibold tracking-wide text-ink">{sub.msisdnMasked}</div>
           </div>
           <div className="text-right text-sm text-ink-3">
-            Nhà mạng <b className="text-ink">{sub.carrierName}</b><br /><span className="text-xs">nhận diện từ đầu số</span>
+            Nhà mạng <b className="text-ink">{sub.carrierName}</b><br /><span className="text-xs">{sub.id.startsWith("tel:") ? "đoán theo đầu số (số ngoài danh bạ)" : "theo danh bạ thuê bao"}</span>
           </div>
         </div>
       )}

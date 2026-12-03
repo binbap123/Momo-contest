@@ -37,10 +37,11 @@ export function GuidePage() {
         <li>Ô đỏ là thông tin còn thiếu; ô vàng là chỗ AI tự hiểu, nên xem lại. Ví đối chiếu với câu gốc và tự sửa chỗ AI hiểu sai, có ghi lại trên thẻ.</li>
         <li>Ngân sách: <b>≤ 500.000đ</b> cho phép đúng 500.000đ; <b>&lt; 500.000đ</b> phải nhỏ hơn hẳn.</li>
         <li>Không chọn nhà xe nào nghĩa là nhà xe nào cũng được; đã chọn thì đơn của nhà xe khác bị chặn.</li>
+        <li><b>Hệ thống tự chọn</b>: khi bạn dặn “phim nào cũng được”, “nhà xe nào cũng được”, “gói nào cũng được” hay “kỳ nào cũng được”, ô đó ghi rõ ví sẽ chọn thay và theo lời dặn nào. Bạn có thể chọn trên thẻ hoặc trả lời ngắn dưới mục Cần bổ sung (vd “rạp nào cũng được”); câu hỏi như “… à?” không được coi là đồng ý. Ví không tự chọn ngày, tuyến, số vé, ngân sách, số điện thoại hay mã khách hàng.</li>
         <li>“Hỏi trước nếu khởi hành sau”: chuyến sau giờ đó không được tự chọn, ví hỏi bạn trước.</li>
         <li>Yêu cầu vị trí mà ví chưa kiểm tự động được sẽ dẫn tới CẦN LÀM RÕ ở bước cuối. Đặt nhiều chỗ thì yêu cầu khu vực áp dụng cho ít nhất một chỗ.</li>
         <li>Điện/nước: tick từng hóa đơn muốn trả; số tiền là tổng các hóa đơn đó theo sổ công nợ. Hạn mức tổng là tùy chọn.</li>
-        <li>Gói data: nhà mạng nhận diện theo đầu số và là bên nhận tiền. Số nhập tay được coi là thuê bao trả trước, chỉ 4G. Bản thử nghiệm chỉ mua một lần, không tự gia hạn.</li>
+        <li>Gói data: nhà mạng lấy theo danh bạ thuê bao (số ngoài danh bạ thì chỉ đoán theo đầu số, có thể sai nếu đã chuyển mạng) và là bên nhận tiền. Số nhập tay được coi là thuê bao trả trước, chỉ 4G. Bản thử nghiệm chỉ mua một lần, không tự gia hạn.</li>
         <li>Xác nhận chưa trừ tiền. Giấy ủy quyền có hiệu lực 60 phút; sửa điều kiện sau khi xác nhận thì phải xác nhận lại.</li>
       </Part>
 
@@ -48,6 +49,7 @@ export function GuidePage() {
         <li>Ví tìm chuyến, suất chiếu, hóa đơn hoặc gói theo giấy ủy quyền và nêu vì sao mỗi lựa chọn đạt hay bị loại.</li>
         <li>Chọn ghế/giường trên sơ đồ. Đã dặn cạnh nhau thì các chỗ phải liền nhau, cùng hàng, không cách lối đi.</li>
         <li>Lựa chọn chạm điều kiện “phải hỏi” nằm riêng để bạn quyết định.</li>
+        <li>Mục bạn để ví tự chọn: ví chọn sẵn một lựa chọn đạt mọi điều kiện (theo ưu tiên bạn dặn, không có thì sớm nhất / rẻ nhất) và nêu lý do. Không có lựa chọn đạt thì ví nói điều kiện nào chưa đạt, không tự nới.</li>
         <li><b>Tạo đơn cuối</b> / <b>Tiếp tục</b>: nhà cung cấp gửi đơn cuối để ví đối chiếu. Chưa trừ tiền. Máy chủ kiểm lại mọi điều kiện khi tạo đơn và trước khi trừ tiền.</li>
       </Part>
 

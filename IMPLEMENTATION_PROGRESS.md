@@ -35,14 +35,21 @@ Nhánh: `khoi/auto-choice` (tách từ `khoi/logo-no-samples`). Cập nhật sau
 |---|---|---|
 | 1 | Hợp đồng AI + biểu diễn + chuẩn hoá + đối chiếu câu gốc | xong: `core/mandate.ts` (AutoPick, Prefer, nullable có điều kiện), `core/parseSchema.ts` (kiểu `object_array`, schema Gemini/Groq strict), `core/llm.ts` (lời dặn auto_pick), `core/autopick.ts` (mới: đọc quyền, bằng chứng, câu hỏi, cấm, thể loại, ưu tiên, giờ đến), `core/normalize.ts`, `core/intent.ts`, `core/reply.ts` (mới: câu trả lời ngắn theo ngữ cảnh, gộp sửa đổi), route `/api/mandate/reply` (mới), `/api/mandate/parse`, `/api/mandate/manual` |
 | 2 | Tìm và chọn theo quyền | xong: phim (`rankShows`, M18, chọn sẵn suất, thông báo), xe (`rankTrips`, B17 giờ đến), data (nhu cầu null, nhãn nhà mạng, chọn sẵn khi bằng giá), điện/nước (`preselect` một/hết/hỏi, `findPlaceByCode`), `core/fits.ts` (`unmetSummary`: điều kiện chưa đạt, không tự nới); thể loại phim trong bộ dữ liệu (trường tùy chọn) |
-| 3 | Giao diện: trạng thái "Hệ thống tự chọn", ô trả lời nhanh, tóm tắt điều kiện, đề xuất trên kết quả | chưa làm |
-| 4 | Kiểm thử hồi quy bổ sung, bộ đánh giá ngữ nghĩa cho model thật (chuẩn bị, không chạy), kịch bản trình duyệt, hướng dẫn/README, build | chưa làm |
+| 3 | Giao diện: trạng thái "Hệ thống tự chọn", ô trả lời nhanh, tóm tắt điều kiện, đề xuất trên kết quả | xong: `MandateCard.tsx` (phim: lựa chọn "Hệ thống tự chọn", phạm vi thể loại trong gợi ý; rạp/nhà xe: gợi ý theo lời dặn hoặc câu trả lời, chọn giá trị cụ thể thì bỏ quyền; gói data: ô "Hệ thống tự chọn gói", ô trống = không yêu cầu; hóa đơn: tick sẵn một kỳ cũ nhất, tự tick thì bỏ quyền; ưu tiên, giờ đến; "Cả ngày (bạn không dặn giờ)", "Bạn không dặn nhà xe"; ô trả lời ngắn dưới "Cần bổ sung"; ghi chú ví đã chọn kỳ nào), `WalletApp.tsx` (gửi câu trả lời, dựng lại thẻ), `conditions.ts` (tóm tắt), `SearchResults.tsx` (nhãn lý do đề xuất), `DataPackagePicker.tsx` (nhà mạng "theo danh bạ thuê bao" / "đoán theo đầu số"), `types.ts`. Lượt 2/2 điện lẫn nước mang cách chọn kỳ (`followUp.pick`, route manual) |
+| 4 | Kiểm thử hồi quy bổ sung, bộ đánh giá ngữ nghĩa cho model thật (chuẩn bị, không chạy), kịch bản trình duyệt, hướng dẫn/README, build | xong: `tests/autopick.db.test.ts` (6, route reply/manual/confirm/search, parseRequest bị mock để không gọi AI), thêm 4 test duyệt chi (M18, M2 giữ nguyên, movieId null không quyền thì không hợp lệ, B17) và test tóm tắt; `eval/autopick-cases.ts` (29 câu cách nói mới) + `eval/run-autopick.ts` + `pnpm eval:autopick` + `tests/eval-autopick.test.ts` (chỉ kiểm bộ câu và hàm chấm); README, `eval/README.md`, trang Hướng dẫn |
 
 ## Migration
 
 Không cần migration: `conditions` lưu JSON; `genres` của phim là trường tùy chọn trong bộ dữ liệu (JSON). Database không đổi.
 
 ## Kiểm tra đã chạy
+
+- Chặng 3–4: `tsc`, `eslint` sạch; `pnpm test` 613/613 (gồm database); `next build` sạch; `pnpm eval:verify` (bỏ lọt 0, chặn nhầm 0) và
+  `pnpm eval:intent` (86/86) giống báo cáo đã commit. Kịch bản trình duyệt mới `ap-ui` 32/32 (đầu ra AI giả lập: phim nào cũng được,
+  trả lời "rạp nào cũng được", câu hỏi "à?", "ừ" trơn, "bạn chọn đi" khi hai mục chờ, đổi sang phim cụ thể, giữ qua tải lại, xe ưu tiên
+  rẻ nhất + nhãn đề xuất, gói data tự chọn, điện một kỳ cũ nhất, điện thoại 390px) và 13 kịch bản cũ qua hết (nav 25, scenarios 42,
+  urlstate 19, busmap 7, expiry 5, whyfits 5, guide 5, datareceipt 2, intent-ui 17, paylatest 9, designer 10, header 4, bàn phím 3).
+- **Chưa chạy**: `pnpm eval:autopick` với Gemini/Groq thật (tốn lượt gọi) nên chưa có số liệu model thật hiểu cách nói mới tới đâu.
 
 - Chặng 1–2: `tsc` sạch; `pnpm test` 600/600 (Docker DB cổng 5434), trong đó `tests/autopick.test.ts` 65 test mới
   (cặp câu gần giống khác ý, chuẩn hoá từng dịch vụ, Zod, tìm/chọn từng dịch vụ, câu trả lời ngắn, gộp sửa đổi, lượt 2/2 điện lẫn nước);
@@ -54,8 +61,10 @@ Không cần migration: `conditions` lưu JSON; `genres` của phim là trườn
 - Dữ liệu vé xe không có điểm đón/trả nên lời dặn kiểu "đón ở bến Miền Đông" chưa kiểm được.
 - Câu trả lời theo ngữ cảnh chỉ trên thẻ nháp (trước khi xác nhận), chưa có trên danh sách kết quả.
 - Chưa chạy đánh giá với model thật (Gemini/Groq) cho cách nói mới.
+- Thể loại phim chỉ có ở 3 phim mẫu; phim chưa ghi thể loại thì bị loại khi người dùng giới hạn thể loại (không đoán).
+- "Ừ" trơn chỉ được coi là đồng ý khi ví vừa hỏi có/không cho đúng một mục; câu trả lời có thông tin mới vẫn tốn một lượt AI.
 
 ## Bước tiếp theo
 
-Chặng 3: MandateCard (lựa chọn "Hệ thống tự chọn" cho phim/rạp/nhà xe/gói/kỳ, bỏ nhãn "Thiếu" với trường đã giao, đổi sang giá trị cụ thể thì bỏ quyền),
-ô trả lời nhanh dưới "Cần bổ sung" gọi `/api/mandate/reply`, `conditionSummary`, nhãn đề xuất trên kết quả tìm.
+Các chặng đã xong và kiểm chứng (trừ đánh giá model thật). Chờ người dùng xem; nếu đồng ý thì chạy `pnpm eval:autopick` (tốn lượt),
+push và tạo PR (nhánh xếp chồng trên `khoi/logo-no-samples`, cần push nhánh đó trước).

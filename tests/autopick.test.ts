@@ -419,3 +419,47 @@ describe("câu trả lời ngắn phụ thuộc ngữ cảnh", () => {
     expect(m.conditions.date).toBeUndefined(); // ngày không nói: không tự điền mặc định
   });
 });
+
+describe("duyệt chi khi nhà cung cấp đổi đơn: tự chọn không phải tự thanh toán", async () => {
+  const { verify } = await import("@/core/verify");
+  const { orderFor: movieOrderFor } = await import("@/services/movie/api");
+  const { orderFor: busOrderFor } = await import("@/services/bus/api");
+  const { showById } = await import("@/services/movie/data");
+  const { tripById } = await import("@/services/bus/data");
+  const { mandate, order, busConditions, BUS_DATE } = await import("./fixtures");
+  type MovieC = Extract<Conditions, { service: "movie" }>;
+  type BusC = Extract<Conditions, { service: "bus" }>;
+  const autoMovie: MovieC = {
+    service: "movie", budget: { op: "lte", amountVnd: 250_000 }, escalateIf: [], movieId: null, cinemaIds: ["anh_sao"], date: BUS_DATE,
+    timeFrom: "18:00", timeTo: "23:59", quantity: 2, language: "subtitled", seatsAdjacent: true, noCombo: true,
+    autoPick: [{ field: "movie", source: "text", evidence: "phim nào cũng được" }], excludeGenres: ["kinh dị"],
+  };
+  const movieRules = (c: MovieC, showId: string) => verify({
+    mandate: mandate({ service: "movie", conditions: c }), now: NOW,
+    order: order({ ...movieOrderFor(showById(showId)!, BUS_DATE, ["A1", "A2"]) } as never),
+  }).violations.map((v) => v.rule);
+
+  it("phim do ví chọn: suất trong phạm vi thì KHỚP; nhà cung cấp đổi sang phim bị loại trừ (kinh dị) thì CHẶN M18", () => {
+    expect(Conditions.safeParse(autoMovie).success).toBe(true);
+    expect(movieRules(autoMovie, "as_mh_1900_sub")).toEqual([]);
+    expect(movieRules(autoMovie, "as_gb_2000_sub")).toEqual(["M18"]);
+  });
+
+  it("phim chỉ định cụ thể: đổi phim vẫn CHẶN M2 như cũ (không bị nới vì tính năng tự chọn)", () => {
+    const fixed: MovieC = { ...autoMovie, movieId: "mua_he", autoPick: undefined, excludeGenres: undefined };
+    expect(movieRules(fixed, "as_gb_2000_sub")).toEqual(["M2"]);
+  });
+
+  it("movieId null mà không có quyền tự chọn thì giấy ủy quyền không hợp lệ (không xác nhận được)", () => {
+    expect(Conditions.safeParse({ ...autoMovie, autoPick: undefined }).success).toBe(false);
+  });
+
+  it("vé xe 'đến trước giờ X': chuyến tới muộn hơn thì CHẶN B17; nhà xe do ví chọn không nới điều kiện khác", () => {
+    const base: BusC = { ...(busConditions as BusC), operatorIds: null, autoPick: [{ field: "operator", source: "text" }] };
+    const t = tripById("gcn_1930")!; // 19:30 + 7h30 = 03:00 hôm sau
+    const run = (c: BusC) => verify({ mandate: mandate({ conditions: c }), now: NOW,
+      order: order({ ...busOrderFor(t, BUS_DATE, ["A04", "A05"]) } as never) }).violations.map((v) => v.rule);
+    expect(run({ ...base, arriveBy: "08:00" })).not.toContain("B17");
+    expect(run({ ...base, arriveBy: "02:00" })).toContain("B17");
+  });
+});
