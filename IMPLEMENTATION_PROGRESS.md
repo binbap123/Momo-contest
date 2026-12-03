@@ -36,7 +36,7 @@ Mục tiêu: hai tab cùng phiên thấy đúng giao dịch; giữ tiến độ 
    - `ToolsPage`: đơn đang thử đọc từ máy chủ, "Chưa có đơn", tải lại khi tab khác báo / focus; nút "Đặt lại toàn bộ phiên"
      + ConfirmDialog; SupplierPanel gửi `baseVersion`, 409 → "Tải lại đơn".
    - `ui.tsx`: `ConfirmDialog` (<dialog>, Escape/đóng/bấm ngoài = không).
-3. [x] Đặt lại toàn bộ phiên + xung đột nhà cung cấp: code xong cùng chặng 2, chưa chạy trình duyệt.
+3. [x] Đặt lại toàn bộ phiên + xung đột nhà cung cấp: code cùng chặng 2, đã chạy trình duyệt (A, C).
 4. [x] Popup đổi ghế: `BusSeatPicker.busSeatIssues`, `SeatPicker.seatIssues` (mã B7/B8/B13/B14, M9/M15, giá không đồng ý được),
    giường khác tầng bấm được; `SearchResults` hỏi bằng ConfirmDialog "Có, đổi ghế" / "Không, giữ ghế cũ" khi đủ số ghế,
    lựa chọn cũ giữ tới khi đồng ý; `createOrder` gửi `seatConsent`. Máy chủ gửi `zone` cho sơ đồ phim. Chưa chạy trình duyệt.
@@ -117,8 +117,7 @@ Mục tiêu: hai tab cùng phiên thấy đúng giao dịch; giữ tiến độ 
 
 ## Bước tiếp theo
 
-- Server thử đang chạy: `next dev -p 3201` (khóa AI trống, MOMO_ENDPOINT=MoMo giả :3299, DB vi_uy_quyen) + `node momo-mock.mjs`.
-  Server 3200 của người dùng ĐÃ DỪNG, nhớ khởi động lại khi xong.
+- Server thử 3201 + MoMo giả đã dừng. Server 3200 của người dùng đã bật lại (khóa AI như cũ, DB Docker vi_uy_quyen).
 - A, B, B2, C, E đã qua (ở trên).
 - **16 kịch bản giao diện cũ pb-*.mjs: QUA HẾT** (chạy với `PB_FRESH=1`: cdp.mjs bỏ giao dịch đang làm trước khi mở "/", vì
   kịch bản cũ giả định mở "/" là bước 1 trống). ap-ui 27, busmap 9, datareceipt 2, designer 10, expiry 5, guide 5, hdr 4,
