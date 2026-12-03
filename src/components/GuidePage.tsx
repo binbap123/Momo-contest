@@ -28,7 +28,7 @@ export function GuidePage() {
 
       <Part id="g-1" title="1. Giao việc">
         <li>Gõ việc cần làm bằng tiếng Việt: vé xe, vé phim, tiền điện, tiền nước, gói data. Tối đa {MAX_TEXT} ký tự; Ctrl + Enter để gửi.</li>
-        <li>Bấm một câu mẫu để điền sẵn, sửa tùy ý rồi bấm <b>Giao việc</b>. Câu mẫu giữ nguyên văn dùng kết quả tách lệnh lưu sẵn, không tốn lượt gọi AI.</li>
+        <li>Muốn thử nhanh các ca nghiệm thu: vào <b>Công cụ</b> → <b>Thử nhanh các tình huống</b>, bấm <b>Điền câu</b> để đưa câu của ca đó vào ô giao việc, sửa tùy ý rồi bấm <b>Giao việc</b>. Giữ nguyên văn câu của ca thì dùng kết quả tách lệnh lưu sẵn, không tốn lượt gọi AI.</li>
         <li>AI chỉ đọc câu và lập giấy ủy quyền nháp. Mỗi phiên có giới hạn lượt gọi AI; khi AI không dùng được, chọn dịch vụ để nhập tay.</li>
         <li>Lệnh “cả điện lẫn nước” được tách thành hai lượt duyệt chi riêng, lượt 2/2 dùng cùng địa điểm và kỳ.</li>
       </Part>
