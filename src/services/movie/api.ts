@@ -4,13 +4,13 @@ import type { Tx } from "@/db";
 import { seatBookings, type MandateRow, type OrderRow } from "@/db/schema";
 import type { NewOrder, SearchOption, SearchResult, ServiceApi } from "@/core/service-api";
 import { formatVnd } from "@/core/normalize";
-import { dateVN } from "@/core/fits";
+import { dateVN, unmetSummary } from "@/core/fits";
 import {
   type Show, LANGUAGE_LABEL, bookingShowId, cinemaById, combos, isAdjacentGroup, movieById, roomById, seatLabel, seatOf,
   showById, shows,
 } from "./data";
 import {
-  type MovieConditions, type MovieSearch, type ShowOption, checkSeatChoice, parseOptionId, searchMovie, seatGroups,
+  type MovieConditions, type MovieSearch, type ShowOption, checkSeatChoice, parseOptionId, recommends, searchMovie, seatGroups,
 } from "./search";
 import type { MovieOrderDetails } from "./rules";
 
@@ -18,7 +18,14 @@ import type { MovieOrderDetails } from "./rules";
 export type MovieSearchResponse = SearchResult & {
   escalated: SearchOption[];
   excluded: MovieSearch["excluded"];
+  /** Có quyền tự chọn hoặc ưu tiên: suất đề xuất (đứng đầu sau khi xếp hạng) và lý do ngắn. Người dùng vẫn đổi được. */
+  recommendedId?: string | null;
+  recommendNote?: string;
 };
+
+const PREFER_NOTE = { cheapest: "rẻ nhất", earliest: "sớm nhất", latest: "muộn nhất" } as const;
+/** Lý do đề xuất: tiêu chí người dùng dặn, không có thì tiêu chí mặc định ổn định của ví (suất sớm nhất). */
+export const recommendNote = (c: MovieConditions) => `Hệ thống chọn: ${PREFER_NOTE[c.prefer ?? "earliest"]} trong các suất đạt điều kiện`;
 
 function movieCond(m: MandateRow): MovieConditions | null {
   return m.conditions.service === "movie" ? m.conditions : null;
@@ -62,6 +69,11 @@ function message(c: MovieConditions, r: MovieSearch): { status: SearchResult["st
       + `ghế ${o.seats.join(", ")}, tổng ${formatVnd(o.totalVnd)}.` };
   }
   if (r.options.length > 1) {
+    if (recommends(c)) {
+      const o = r.options[0];
+      return { status: "choose", message: `Có ${r.options.length} suất đạt đủ điều kiện ngày ${dateVN(c.date)}. Hệ thống chọn sẵn `
+        + `${o.movieName} ${o.startAt} tại ${o.cinemaName} (${PREFER_NOTE[c.prefer ?? "earliest"]}), tổng ${formatVnd(o.totalVnd)}. Bạn có thể đổi trước khi tạo đơn.` };
+    }
     return { status: "choose", message: `Có ${r.options.length} suất đáp ứng đủ điều kiện ngày ${dateVN(c.date)}. Hãy chọn một suất.` };
   }
   if (r.escalated.length) {
@@ -70,7 +82,7 @@ function message(c: MovieConditions, r: MovieSearch): { status: SearchResult["st
     return { status: "stop", message: `Không còn suất nào trước ${after} đáp ứng đủ điều kiện. Còn suất sau ${after}: ${list}. `
       + "Bạn đã dặn phải hỏi trước. Nếu đồng ý, hãy sửa điều kiện trên giấy ủy quyền và xác nhận lại." };
   }
-  return { status: "none", message: `Không có suất nào ngày ${dateVN(c.date)} đáp ứng đủ điều kiện. Xem lý do từng suất bên dưới.` };
+  return { status: "none", message: `Không có suất nào ngày ${dateVN(c.date)} đáp ứng đủ điều kiện.${unmetSummary(r.excluded)}` };
 }
 
 /** Kịch bản sửa đơn có sẵn cho bảng nhà cung cấp (đặc tả mục 7.4 và mục 8). */
@@ -173,6 +185,7 @@ export const movieApi: ServiceApi = {
       options: r.options.map(toSearchOption),
       escalated: r.escalated.map(toSearchOption),
       excluded: r.excluded, // vd suất lồng tiếng bị loại kèm lý do M6 (PH-01)
+      ...(recommends(c) && r.options.length ? { recommendedId: r.options[0].id, recommendNote: recommendNote(c) } : {}),
     };
     return res;
   },

@@ -11,7 +11,9 @@ import { placeById } from "@/services/utility/data";
 import { preselectForDraft } from "@/services/utility/lookup";
 import { withSessionData } from "@/core/session-data";
 
-const Prefill = z.object({ placeId: z.string().optional(), period: z.string().regex(/^\d{4}-\d{2}$/).nullable().optional() });
+// pick: cách chọn kỳ của lượt đầu ("one" = người dùng cho ví chọn một kỳ, "all" = trả hết); không có thì nhiều kỳ phải hỏi.
+const Prefill = z.object({ placeId: z.string().optional(), period: z.string().regex(/^\d{4}-\d{2}$/).nullable().optional(),
+  pick: z.enum(["one", "all"]).optional() });
 const Body = z.object({ sessionId: z.uuid(), service: z.enum(SERVICES), text: z.string().trim().max(500).default(""), prefill: Prefill.optional() });
 
 export async function POST(req: Request) {
@@ -24,12 +26,18 @@ export async function POST(req: Request) {
   if (service === "bus") conditions.operatorIds = null;
   const assumptions: string[] = [];
   let billNotice: { message: string; nothingToPay: boolean; suggest?: string } | undefined;
+  let clarify: Record<string, { question: string }> | undefined;
+  let autoNote: string | undefined;
   try {
     if ((service === "electricity" || service === "water") && prefill) {
       if (prefill.placeId && placeById(prefill.placeId)) conditions.placeId = prefill.placeId;
       conditions.period = prefill.period ?? null;
-      const bills = await db.transaction((tx) => preselectForDraft(tx, sessionId, conditions));
+      // Lượt đầu người dùng đã cho ví chọn kỳ: lượt này giữ quyền đó (cùng câu lệnh), vẫn chỉ một kỳ.
+      if (prefill.pick === "one" && !conditions.period) conditions.autoPick = [{ field: "period", source: "text" }];
+      const bills = await db.transaction((tx) => preselectForDraft(tx, sessionId, conditions, prefill.pick));
       if (bills.picked.length) { conditions.billCodes = bills.picked; assumptions.push("billCodes"); }
+      if (bills.question) clarify = { billCodes: { question: bills.question } };
+      autoNote = bills.autoNote;
       if (bills.notice) billNotice = { message: bills.notice, nothingToPay: !!bills.nothingToPay, ...(bills.suggest ? { suggest: bills.suggest } : {}) };
     }
     const check = Conditions.safeParse(conditions);
@@ -37,7 +45,8 @@ export async function POST(req: Request) {
     const [row] = await db.insert(mandates).values({ sessionId, service, rawText: text || "(nhập tay)",
       conditions: (check.success ? check.data : conditions) as Conditions, status: "draft" }).returning({ id: mandates.id });
     return Response.json({ mandateId: row.id, conditions: check.success ? check.data : conditions, missing, assumptions, choices: {}, rawText: text,
-      ...(billNotice ? { billNotice } : {}) });
+      ...(billNotice ? { billNotice } : {}), ...(clarify ? { clarify } : {}), ...(autoNote ? { autoNote } : {}),
+      ...(prefill?.pick ? { billPick: prefill.pick } : {}) });
   } catch {
     return jsonError("Không tạo được giấy ủy quyền. Phiên có thể đã bị xoá, hãy tạo phiên mới.", 400);
   }

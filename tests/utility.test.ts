@@ -156,13 +156,18 @@ describe("chuẩn hoá lệnh điện/nước", () => {
     expect(d.conditions).toMatchObject({ period: null, budget: { op: "lte", amountVnd: 300_000 } });
   });
 
-  it("chọn sẵn hóa đơn theo kỳ trong câu lệnh, không nói kỳ thì chọn mọi hóa đơn còn nợ", () => {
+  it("chọn sẵn hóa đơn theo kỳ trong câu lệnh; không nói kỳ thì chỉ chọn sẵn khi còn một hóa đơn", () => {
     const list = [
       { billCode: "A", period: "2026-09", amountVnd: 1, dueDate: "2026-10-20" },
       { billCode: "B", period: "2026-10", amountVnd: 2, dueDate: "2026-11-20" },
     ];
     expect(preselect(list, "2026-10")).toEqual(["B"]);
-    expect(preselect(list, null)).toEqual(["A", "B"]);
+    // Không nói kỳ, còn nhiều kỳ: không tự chọn hết (CH-05), để người dùng chọn; nói rõ "trả hết" thì chọn tất cả;
+    // "kỳ nào cũng được" thì chọn MỘT kỳ cũ nhất; còn đúng một hóa đơn thì chọn sẵn hóa đơn đó.
+    expect(preselect(list, null)).toEqual([]);
+    expect(preselect(list, null, "all")).toEqual(["A", "B"]);
+    expect(preselect(list, null, "one")).toEqual(["A"]);
+    expect(preselect(list.slice(1), null)).toEqual(["B"]);
     expect(preselect(list, "2026-07")).toEqual([]);
     expect(dueDateOf("2026-10")).toBe("2026-12-05");
     expect(dueDateOf("2026-11")).toBe("2027-01-05");

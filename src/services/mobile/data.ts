@@ -199,8 +199,11 @@ export function findContactByAlias(alias: string): Contact | undefined {
   const short = full.replace(/^(cho\s+)?(số\s+)?(của\s+)?/, "").trim();
   const known = contacts.find((c) => c.aliases.includes(full) || c.aliases.includes(short));
   if (known) return known;
-  // Người dùng đọc thẳng số điện thoại: nhận diện nhà mạng từ đầu số; đầu số lạ thì không nhận.
+  // Người dùng đọc thẳng số điện thoại: số có trong danh bạ thuê bao thì theo danh bạ (nhà mạng, loại thuê bao đã lưu).
+  // Số ngoài danh bạ: nhà mạng chỉ đoán theo đầu số (có thể sai nếu chuyển mạng giữ số), thẻ ủy quyền tô vàng để kiểm tra.
   const msisdn = findMsisdnIn(alias);
+  const listed = msisdn ? subscribers.find((s) => s.msisdn === msisdn) : undefined;
+  if (listed) return contacts.find((c) => c.id === listed.contactId);
   const sub = msisdn ? typedSubscriber(telId(msisdn)) : undefined;
   return sub && { id: sub.contactId, name: `Số ${formatMsisdn(sub.msisdn)}`, aliases: [] };
 }

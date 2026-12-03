@@ -10,13 +10,14 @@ const fold = (s: string) => foldName(s);
 
 // ---------------------------------------------------------------- Phim
 
-export type Movie = { id: string; name: string; aliases: string[]; durationMin: number };
+/** genres: thể loại viết thường ("tình cảm", "hoạt hình", "kinh dị"); dùng khi người dùng giao ví tự chọn phim trong một phạm vi. */
+export type Movie = { id: string; name: string; aliases: string[]; durationMin: number; genres?: string[] };
 
 /** Bí danh viết thường, bỏ dấu cách và dấu câu (xem fold). Bộ mặc định. */
 export const DEFAULT_MOVIES: Movie[] = [
-  { id: "mua_he", name: "Mưa Hè", aliases: ["muahe", "phimmưahè"], durationMin: 112 },
-  { id: "duong_ve_bien", name: "Đường Về Biển", aliases: ["duongvebien", "đườngvề"], durationMin: 98 },
-  { id: "gio_bac", name: "Gió Bấc", aliases: ["giobac", "phimgióbấc"], durationMin: 125 },
+  { id: "mua_he", name: "Mưa Hè", aliases: ["muahe", "phimmưahè"], durationMin: 112, genres: ["tình cảm"] },
+  { id: "duong_ve_bien", name: "Đường Về Biển", aliases: ["duongvebien", "đườngvề"], durationMin: 98, genres: ["hoạt hình", "gia đình"] },
+  { id: "gio_bac", name: "Gió Bấc", aliases: ["giobac", "phimgióbấc"], durationMin: 125, genres: ["kinh dị"] },
 ];
 
 /** Phim của bộ dữ liệu hiện hành. */
@@ -48,6 +49,14 @@ export function resolveCinema(text: string | null | undefined): Cinema | undefin
 /** Rạp nói "mọi rạp", "rạp nào cũng được": tìm ở tất cả rạp trong danh mục (cinemaIds = null). */
 export function meansAnyCinema(text: string | null | undefined): boolean {
   return !!text && /moi rap|tat ca (cac )?rap|rap nao cung|bat ky rap|rap nao gan/.test(deaccent(text));
+}
+
+/** Thể loại của phim (viết thường, bỏ dấu để so). */
+export const genresOf = (m: Movie | undefined) => (m?.genres ?? []).map((g) => deaccent(g).trim()).filter(Boolean);
+
+/** Mọi thể loại có trong bộ dữ liệu hiện hành (giữ dấu để hiển thị). */
+export function knownGenres(): string[] {
+  return [...new Map(movies.flatMap((m) => m.genres ?? []).map((g) => [deaccent(g).trim(), g.trim().toLowerCase()])).values()];
 }
 
 /** Phim được nhắc trong câu gốc (khi LLM bỏ sót hoặc tự thêm dấu sai, vd "mua he" -> "mùa hè"). */

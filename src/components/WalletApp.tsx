@@ -243,7 +243,7 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
     if (!sessionId || !turn || !next || next.service === null) return;
     setParsing(true);
     const r = await api<MandateDraft>("/api/mandate/manual", { sessionId, service: next.service, text: turn.text,
-      prefill: { placeId: next.placeId, period: next.period ?? null } });
+      prefill: { placeId: next.placeId, period: next.period ?? null, ...(next.pick ? { pick: next.pick } : {}) } });
     setParsing(false);
     if ("error" in r) { setParseError({ message: r.error, manual: true }); return; }
     setParseError(null);
