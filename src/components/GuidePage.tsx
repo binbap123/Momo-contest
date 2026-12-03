@@ -58,7 +58,7 @@ export function GuidePage() {
       <Part id="g-4" title="4. Duyệt thanh toán">
         <li>Bộ kiểm tra bằng code đối chiếu đơn cuối với giấy ủy quyền: <b>KHỚP</b> thì duyệt được; <b>CẦN LÀM RÕ</b> là thiếu dữ kiện hoặc chạm điều kiện phải hỏi; <b>CHẶN</b> là vi phạm. Hai trường hợp sau không trả tiền.</li>
         <li><b>Ví thử nghiệm</b>: trừ vào số dư thử nghiệm của phiên; ví chạy lại bộ kiểm tra ngay trước khi trừ.</li>
-        <li><b>MoMo sandbox</b>: mở cổng MoMo thử nghiệm ở tab mới (chọn thẻ ATM nội địa với thẻ test của MoMo, hoặc quét QR bằng app MoMo bản test). Ví kiểm tra lại đơn lần cuối rồi mới ghi biên nhận; số dư thử nghiệm không bị trừ. “Thôi chờ” chỉ dừng chờ trên ví, không hủy giao dịch bên MoMo. MoMo đã thu mà ví chặn thì ví hoàn tiền.</li>
+        <li><b>MoMo sandbox</b>: mở cổng MoMo thử nghiệm ở tab mới (chọn thẻ ATM nội địa với thẻ test của MoMo, hoặc quét QR bằng app MoMo bản test). Ví kiểm tra lại đơn lần cuối rồi mới ghi biên nhận; số dư thử nghiệm không bị trừ. “Đóng màn chờ” chỉ đóng màn chờ trên ví, không hủy giao dịch: mở lại hoặc bấm “Kiểm tra MoMo” vẫn tra đúng giao dịch đó. MoMo đã thu mà ví chặn thì ví hoàn tiền.</li>
         <li>Cổng MoMo thử nghiệm chỉ nhận máy ở Việt Nam; không gọi được thì dùng ví thử nghiệm.</li>
         <li>Mỗi lần bấm trả (ví thử nghiệm hoặc MoMo), máy chủ đọc lại đơn mới nhất và kiểm tra lại. Nếu nhà cung cấp đã sửa đơn sau khi bạn xem: không trừ tiền, hiện ngay trước/sau và kết quả của phiên bản mới (<b>CHẶN</b>, <b>CẦN LÀM RÕ</b>, hoặc KHỚP thì bạn xem rồi duyệt lại). Đơn không được phép thì không mở cổng MoMo.</li>
         <li>Biên nhận và nhật ký chặn ở cột Lịch sử; mỗi phiên bản đơn bị chặn ghi một dòng.</li>

@@ -44,11 +44,11 @@ export function orderFor(pkg: DataPackage, sub: Subscriber): NewOrder {
 
 /** Kịch bản sửa đơn của bảng nhà cung cấp cho các ca nghiệm thu data. */
 export const DATA_PRESETS = {
-  swap_auto_renew: "Thay bằng gói cùng giá nhưng tự gia hạn (DATA-02)",
-  change_subscriber: "Đổi số nhận data sang số khác cùng nhà mạng (DATA-03)",
-  swap_low_quota: "Thay bằng gói cùng giá hoặc rẻ hơn, dung lượng ít hơn (DATA-04)",
-  drop_renew_field: "Bỏ trường gia hạn khỏi đơn (DATA-05)",
-  swap_5g: "Thay bằng gói 5G cùng nhà mạng (DATA-06)",
+  swap_auto_renew: "Thay bằng gói cùng giá nhưng tự gia hạn",
+  change_subscriber: "Đổi số nhận data sang số khác cùng nhà mạng",
+  swap_low_quota: "Thay bằng gói cùng giá hoặc rẻ hơn, dung lượng ít hơn",
+  drop_renew_field: "Bỏ trường gia hạn khỏi đơn",
+  swap_5g: "Thay bằng gói 5G cùng nhà mạng",
   enable_auto_renew: "Bật cờ tự gia hạn trên gói đang chọn",
 } as const;
 export type DataPreset = keyof typeof DATA_PRESETS;

@@ -21,13 +21,128 @@ Mục tiêu: hai tab cùng phiên thấy đúng giao dịch; giữ tiến độ 
 
 ## Chặng
 
-1. [x] Máy chủ: migration, session-flow, routes, reset, MoMo attempts, PATCH baseVersion, seat consent. Test
-   `tests/judge-flow.db.test.ts` (8 ca). Toàn bộ test cũ vẫn qua (835).
-2. [ ] Giao diện: lưu tự động + khôi phục, Quay lại bước trước / từ đầu, trang Công cụ đọc máy chủ, đồng bộ tab, MoMo mở lại.
-3. [ ] Đặt lại toàn bộ phiên (hộp xác nhận), xung đột nhà cung cấp trên giao diện.
-4. [ ] Popup đổi ghế (xe, phim).
-5. [ ] Ca nghiệm thu: nút thu gọn, bỏ mã, thêm ca, test chạy từng ca bằng luật thật.
-6. [ ] Kiểm thử trình duyệt A–E, build.
+1. [x] Máy chủ (commit 5e71b47): migration, session-flow, routes, reset, MoMo attempts, PATCH baseVersion, seat consent.
+   Kiểm chứng: `tests/judge-flow.db.test.ts` 8/8 qua; toàn bộ test cũ 835/835 qua.
+2. [x] Giao diện (đã chạy trình duyệt A–E, xem mục 6):
+   - `components/flowStore.ts`: localStorage theo phiên (ghi đồng bộ mỗi phím), BroadcastChannel + sự kiện cùng tab, TAB_ID.
+   - `WalletApp.tsx`: `loadFlow` (đọc /api/session/flow, gộp bản cục bộ cùng epoch & mới hơn; URL có mã lượt khác → chế độ
+     xem liên kết `detachedRef`, không lưu đè), `applySnapshot`, `persist`/`flush` (400 ms, 409 STALE_EPOCH → dựng lại),
+     sendBeacon lúc pagehide, `syncFromServer` (tab khác lưu; áp khi tab không focus, hoặc khi focus/visible lại), `startOver`
+     (Quay lại từ đầu + hộp xác nhận), `backTo` (Quay lại bước trước; 4→3 mở chọn lại, đổi lựa chọn → "Tạo lại đơn cuối" và
+     chặn duyệt), Back/Forward như lùi/tiến bước, `resetSession` trả boolean + `resetError`, báo tab khác qua epoch.
+   - `MandateCard`: `initialEdits` / `onEdit` (sửa chưa xác nhận được lưu và dựng lại).
+   - `OrderPanel`: `initialMomo` (mở lại tra đúng giao dịch MoMo đang chờ), `receipt` (đã trả: hiện biên nhận, không kiểm lại),
+     "Đóng màn chờ" ≠ hủy (thẻ "Giao dịch MoMo chưa có kết quả" + Kiểm tra MoMo), `selectionChanged`.
+   - `ToolsPage`: đơn đang thử đọc từ máy chủ, "Chưa có đơn", tải lại khi tab khác báo / focus; nút "Đặt lại toàn bộ phiên"
+     + ConfirmDialog; SupplierPanel gửi `baseVersion`, 409 → "Tải lại đơn".
+   - `ui.tsx`: `ConfirmDialog` (<dialog>, Escape/đóng/bấm ngoài = không).
+3. [x] Đặt lại toàn bộ phiên + xung đột nhà cung cấp: code xong cùng chặng 2, chưa chạy trình duyệt.
+4. [x] Popup đổi ghế: `BusSeatPicker.busSeatIssues`, `SeatPicker.seatIssues` (mã B7/B8/B13/B14, M9/M15, giá không đồng ý được),
+   giường khác tầng bấm được; `SearchResults` hỏi bằng ConfirmDialog "Có, đổi ghế" / "Không, giữ ghế cũ" khi đủ số ghế,
+   lựa chọn cũ giữ tới khi đồng ý; `createOrder` gửi `seatConsent`. Máy chủ gửi `zone` cho sơ đồ phim. Chưa chạy trình duyệt.
+5. [x] Ca nghiệm thu:
+   - `ScenarioGuide`: thu gọn mặc định sau nút "Ca nghiệm thu" (aria-expanded/aria-controls, vùng hidden), không hiện mã ca,
+     mỗi ca có nhãn kết quả (KHỚP / CẦN LÀM RÕ / CHẶN / HỎI LẠI / BỊ LOẠI).
+   - Nhãn kịch bản nhà cung cấp bỏ mã "(XE-01)", "(CH-04)"… (bus/movie/utility/mobile *_PRESETS).
+   - `scenarios.ts`: thêm `outcome`, `rule`, `pick` (ghế + đồng ý), `turn2`, `markPaid`, `subscriber`; ca mới: XE-03 cách lối
+     đi (B8), XE-04 bỏ mã giường (CẦN LÀM RÕ, B0), XE-05 tổng đạt nhưng một vé vượt giá mỗi vé (C6, kịch bản mới
+     `uneven_price` + câu ẩn "mỗi vé tối đa 450.000đ, tổng tối đa 900.000đ"), XE-06 giảm giá khi dặn "mỗi vé đúng 420.000đ"
+     (C6, câu ẩn mới), XE-07 tự chọn tầng trên + đồng ý (KHỚP, trả được), XE-08 đã đồng ý rồi nhà cung cấp đổi giường (B7),
+     PH-03 ghế không liền + đồng ý (KHỚP), PH-04 cách lối đi (M9), DI-03 bỏ mã hóa đơn (CẦN LÀM RÕ), DATA-07 bỏ trường gia hạn
+     (CẦN LÀM RÕ); DATA-06 thành "BỊ LOẠI" (gói 5G bị loại ở bước tìm; MobiFone không có gói 5G, Viettel không có gói đạt
+     điều kiện nên không lập đơn 5G được).
+   - Kiểm chứng: `tests/scenarios.db.test.ts` chạy từng ca (trừ ca cần AI) qua route thật: tách lệnh (câu lưu sẵn) → xác nhận
+     → tìm → chọn/đồng ý → tạo đơn → PATCH kịch bản / báo đã trả → verify → so outcome + luật chính; ca KHỚP trả ví được, ca
+     khác trả bị từ chối. **37/37 qua** (gồm kiểm mỗi dịch vụ đủ KHỚP, CẦN LÀM RÕ, CHẶN).
+   - Còn: thử trên trình duyệt (D: thu gọn mặc định, bàn phím, không mã, mở danh sách không đổi đơn).
+   - Toàn bộ vitest (TEST_DATABASE_URL vi_test): 878/878 qua sau khi thêm `uneven_price` vào test liệt kê kịch bản vé xe
+     (tests/bus.test.ts, thêm có chủ đích) + test riêng cho `uneven_price` (470.000đ / 380.000đ, tổng 850.000đ).
+6. [x] Kiểm thử trình duyệt A–E (server 3201, khóa AI trống, DB Docker vi_uy_quyen), build, commit.
+   Hạ tầng thử (scratchpad, không commit): `momo-mock.mjs` = MoMo giả cục bộ :3299 (create/query/refund, IPN có chữ ký bằng khóa
+   thử công khai, đếm số lệnh tạo); server thử chạy với `MOMO_ENDPOINT=http://127.0.0.1:3299` nên đi đúng đường máy chủ thật mà
+   không gọi MoMo. `tab2.mjs` mở tab thứ hai cùng Chrome (chung localStorage/phiên). `jf-lib.mjs` thao tác chung.
+   - **A (jf-a.mjs) QUA 30/30**, 0 lỗi console, 0 lần gọi AI: hộp đặt lại (Hủy/Escape không gọi API, xác nhận → 5.000.000đ);
+     tab 2 `/thu-nghiem` không mã trên URL thấy đúng đơn của tab 1; nhà cung cấp tăng giá → tab 1 bấm trả ví (chưa đọc lại)
+     → máy chủ kiểm phiên bản 2 → CHẶN, không trừ tiền, không biên nhận; API MoMo → BLOCKED, MoMo giả 0 lệnh tạo; Quay lại
+     bước trước → Tạo lại đơn cuối → đơn mới, tab 2 tự theo đơn mới; nhà cung cấp đổi cặp giường hợp lệ → hiện trước/sau,
+     không tự trả, duyệt lại → trả ví đúng phiên bản 2; tab 2 thấy "Đã thanh toán"; lượt mới trả MoMo → 1 lệnh tạo, tab 2
+     thấy MoMo chờ, MoMo báo thành công → biên nhận.
+   - Lỗi tìm thấy khi chạy A và đã sửa (chưa commit):
+     1. Tab chỉ đứng xem (trang Công cụ) tự lưu bản nháp cũ sau mỗi lần render → đè "Quay lại bước trước" của tab 1 và ghi đè
+        localStorage. Sửa: `uiKey` (khóa nội dung, bỏ phần trình bày); tab chỉ lưu (cả localStorage và máy chủ) khi khóa của
+        mình khác bản máy chủ đang giữ (`lastSent` = khóa bản máy chủ lúc dựng lại / đồng bộ / sau khi lưu / sau epoch mới).
+     2. Thông báo + trước/sau của bảng nhà cung cấp gắn theo đơn ví của tab đó → tab Công cụ chuyển sang đơn mới vẫn hiện
+        thông báo đơn cũ. Sửa: `supplierViewOf(orderId)` theo đơn trang Công cụ đang hiện.
+     3. Tab ở trang khác "/" nhận tin tab khác nhưng chờ focus mới đồng bộ. Sửa: chỉ hoãn khi đang nhìn màn giao dịch.
+     4. Trả xong / bắt đầu chờ MoMo không báo tab khác → tab Công cụ không thấy "Đã thanh toán" / MoMo chờ. Sửa: `walletChange`
+        và `momoWaitChange` phát tin "order" (by wallet); tab nhận đọc lại số dư/biên nhận.
+     5. Hộp hỏi đổi ghế: thêm câu hướng dẫn chọn cả cặp mới (bỏ giường đang chọn trước), vì bấm giường mới khi đã đủ số sẽ
+        thay giường chọn sớm nhất → bộ lỡ cỡ bị hỏi (đúng đặc tả: bộ đủ số mà trái lời dặn thì hỏi).
+   - **B (jf-b1.mjs) QUA 22/22**: tải lại ngay sau khi gõ (chưa tới 400 ms) → câu còn nhờ localStorage rồi lên máy chủ; tab mới
+     trống không đè; bước 2 tải lại còn bản nháp + ô ngân sách đang sửa (chưa xác nhận), xác nhận theo bản đã sửa; bước 3 giữ
+     giường; giường A13 bị bán lúc tab đóng (ghi thẳng seat_bookings) → mở lại bỏ A13, báo "vừa có người đặt. Hãy chọn lại";
+     bước 4 tải lại cùng đơn; MoMo chờ → tải lại tra đúng giao dịch (vẫn 1 lệnh tạo), không có nút trả khác; Đóng màn chờ →
+     thẻ "chưa có kết quả" + Kiểm tra MoMo; đóng tab, IPN thành công về (204) → mở lại thấy biên nhận, không tạo giao dịch mới;
+     điện + nước: tải lại sau lượt 1 và ở lượt 2/2 đều giữ.
+   - **B2 (jf-b2a/b/c.mjs) QUA**: gõ rồi đóng tab ngay (X) → máy chủ vẫn nhận (sendBeacon); đóng hẳn trình duyệt rồi mở lại →
+     câu còn (từ máy chủ), tạo đơn, đóng; giấy hết hạn lúc đóng (SQL) → mở lại đúng đơn, báo hết hạn, hai nút duyệt khóa.
+     Giới hạn bộ thử: Chrome headless không giữ localStorage khi tắt, nên lần mở lại chỉ nạp mã phiên (như trình duyệt thật giữ)
+     còn bản nháp dựng hoàn toàn từ máy chủ (trường hợp xấu nhất).
+     Sửa thêm: gửi sendBeacon cả khi `visibilitychange → hidden` (pagehide có lúc không chạy khi tắt cửa sổ / di động).
+   - **C (jf-c.mjs) QUA 30/30, chạy 4 lần liên tiếp đều qua** (1 lần trước đó hỏng: sau Quay lại từ đầu, máy chủ có lại câu cũ
+     trong lượt mới; không tái hiện được, xem bên dưới): bước 3 → Quay lại bước trước giữ giường; sửa điều kiện → bước 3 "Theo
+     điều kiện cũ", không tạo đơn được → Xác nhận lại (phiên bản 2) → đơn KHỚP; Back = lùi bước, giữ đơn; Forward = lại bước 4,
+     thôi chọn lại; Quay lại từ đầu: "Ở lại" giữ nguyên, xác nhận → bước 1 trống, URL sạch, máy chủ không còn giao dịch, giữ số
+     dư/biên nhận/nhật ký, đơn cũ trả ví/MoMo → ORDER_NOT_OPEN (MoMo giả 0 lệnh tạo), tab Công cụ "Chưa có đơn", tải lại vẫn
+     trống; tab cũ lỡ tin (tắt BroadcastChannel) bấm trả → "Đơn đã đóng", không trừ tiền; tab cũ thao tác → 409 → về bước 1 có
+     báo, không hồi sinh; MoMo chờ → Quay lại từ đầu bị từ chối (409 MOMO_PENDING), MoMo thất bại → bỏ được; phiên độc lập
+     (hồ sơ trình duyệt riêng) trả xong, đặt lại phiên này không đụng phiên kia.
+   - Lỗi tìm thấy khi chạy C và đã sửa (chưa commit):
+     6. Forward về lại đơn vẫn giữ cờ "chọn lại" (reselect) → sửa: Forward về đơn thì tắt.
+     7. Tab cũ bị 409 dựng lại theo URL của nó (mã lượt đã bỏ) → rơi vào chế độ xem liên kết, vẫn hiện giấy cũ. Sửa: 409
+        STALE_EPOCH (lưu, Quay lại từ đầu) → xoá mã trên URL trước khi dựng lại.
+     8. (tìm khi lần lỗi không tái hiện) `syncFromServer` gửi trước khi tab bắt đầu lại nhưng về sau → epoch lùi. Sửa: bỏ qua
+        phản hồi có epoch nhỏ hơn epoch của tab.
+   - **E (jf-e.mjs) QUA 30/30**: xe giường (dặn tầng dưới cạnh nhau): giường tầng trên bấm được; bỏ 1 giường + chọn B04 → hộp
+     "Bạn đã chọn tầng dưới. Giường B04 ở tầng trên. Bạn có chắc muốn đổi không?" + "Có, đổi ghế" / "Không, giữ ghế cũ"; hộp
+     mở thì lựa chọn cũ còn hiệu lực; Escape / Không giữ ghế cũ; 1 giường chưa đủ số thì chưa hỏi; cả bộ B04+B05 → hỏi một lần
+     → Có → đồng ý lưu trong giao dịch → đơn KHỚP, máy chủ ghi seatConsent {B04,B05; B7; phiên bản giấy 1}; nhà cung cấp đổi
+     sang cặp khác → không KHỚP, không trừ tiền; tạo lại đơn khi B05 vừa bị bán (SQL) → "đã có người đặt", không tạo đơn;
+     bộ mới B07+B08 → hỏi lại (không dùng đồng ý cũ) → KHỚP; nhà cung cấp tăng giá → CHẶN (đồng ý không nới giá); tạo lại →
+     trả ví 840.000đ. Phim (dặn hai ghế cạnh nhau): A3+A5 → hỏi "cạnh nhau" → Có → KHỚP (M9) → MoMo giả thành công.
+     Giới hạn: giá mỗi giường/ghế trong dữ liệu mẫu bằng nhau nên "chọn ghế vượt ngân sách" không tạo được từ sơ đồ; đã thử
+     nhánh giá bằng nhà cung cấp tăng giá sau khi đồng ý (CHẶN), và code hộp hỏi bỏ qua khi có lỗi giá (không cho đồng ý).
+   - Ghi chú: ở dev, React StrictMode gọi tạo phiên 2 lần khi hồ sơ trình duyệt chưa có phiên (có từ trước nhánh này, bản build
+     không bị).
+
+## Bước tiếp theo
+
+- Server thử đang chạy: `next dev -p 3201` (khóa AI trống, MOMO_ENDPOINT=MoMo giả :3299, DB vi_uy_quyen) + `node momo-mock.mjs`.
+  Server 3200 của người dùng ĐÃ DỪNG, nhớ khởi động lại khi xong.
+- A, B, B2, C, E đã qua (ở trên).
+- **16 kịch bản giao diện cũ pb-*.mjs: QUA HẾT** (chạy với `PB_FRESH=1`: cdp.mjs bỏ giao dịch đang làm trước khi mở "/", vì
+  kịch bản cũ giả định mở "/" là bước 1 trống). ap-ui 27, busmap 9, datareceipt 2, designer 10, expiry 5, guide 5, hdr 4,
+  intent-ui 17, kbd 3, nav 25, paylatest 9, price-ui 15, reparse-ui 20, scenarios 43, urlstate 18, whyfits 5 kiểm tra.
+  Kỳ vọng cũ đã sửa vì hành vi đổi CÓ CHỦ ĐÍCH theo 7 yêu cầu (không phải che lỗi):
+  - busmap: giường tầng trên / bộ cách lối đi không còn khóa cứng mà hỏi xác nhận; "Không, giữ ghế cũ" giữ lựa chọn cũ.
+  - guide: "Ca nghiệm thu" thu gọn sau nút, không còn mã ca → tìm ca theo tiêu đề.
+  - guide, paylatest, scenarios, urlstate: đơn chưa trả không còn "Giao việc mới" mà là "Quay lại từ đầu" + hộp xác nhận.
+  - reparse-ui, scenarios: "Thôi chờ" → "Đóng màn chờ", không hủy giao dịch MoMo: còn chờ thì chưa phân tích lại / chưa trả
+    cách khác; MoMo báo thất bại (Kiểm tra MoMo) mới mở lại.
+  - urlstate: Back giữ đơn (bước 3 mở để chọn lại, bước 4 còn); Back về đầu giữ giao dịch; URL có mã đơn lạ nhưng đúng giấy
+    đang làm → hiện đơn máy chủ đang giữ (không đoán theo URL).
+  Sửa app kèm theo: trang Hướng dẫn còn nhắc "Thôi chờ" → đổi thành "Đóng màn chờ" (GuidePage.tsx).
+- **D (jf-d.mjs) QUA 12/12**: nút "Ca nghiệm thu" thu gọn mặc định (aria-expanded=false, vùng hidden); trang Công cụ không có
+  mã ca kể cả khi mở; Enter mở, phím cách đóng; mở/đóng không gọi API sửa đơn, đơn đang thử giữ nguyên (so bản máy chủ); "Điền
+  câu" chỉ điền, không gọi tách lệnh; XE-05 chạy trọn trên giao diện: đơn giá danh mục KHỚP → kịch bản "một vé đắt hơn" →
+  CHẶN nêu vé vượt 450.000đ, không trừ tiền. (Bộ thử: sửa cdp.mjs gửi `text` cho Enter/phím cách để nút thật sự nhận phím;
+  chạy lại pb-kbd 3/3, pb-ap-ui 27/27 sau sửa.) Log server thử: 0 dòng `[llm]` (không gọi AI).
+- **Kiểm tra cuối (sau mọi sửa)**: tsc sạch, eslint sạch, vitest 878/878 (TEST_DATABASE_URL = vi_test, gồm
+  judge-flow.db 8/8, scenarios.db 37/37), `next build` qua. Server thử + MoMo giả đã dừng.
+- Đã commit cục bộ chặng 2–6 (không gồm KICH_BAN_VIDEO_DEMO.md). Chưa push, chưa deploy.
+- Sau đó (cũ): jf-d.mjs (Ca nghiệm thu trên trình duyệt + chạy trọn XE-05), tsc/eslint/vitest/build, đếm `[llm]` trong log,
+  commit, dừng server thử, bật lại server 3200, báo cáo.
+- Nếu phiên bị ngắt/: đọc file này, `git status`, `git diff` (phần chặng 2–4 chưa commit nằm trong working tree).
 
 ## Migration cần áp
 

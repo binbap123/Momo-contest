@@ -305,3 +305,46 @@ export function SectionTitle({ children, icon, aside }: { children: ReactNode; i
     </div>
   );
 }
+
+// ------------------------------------------------------------------ Hộp xác nhận
+
+/**
+ * Hộp thoại xác nhận (dùng <dialog> gốc: bẫy focus, Escape đóng). Escape, nút đóng, bấm ra ngoài và nút huỷ đều là "không":
+ * không đổi gì. Nút chính nhận focus mặc định chỉ khi danger = false (hành động nguy hiểm thì focus nút huỷ).
+ */
+export function ConfirmDialog({ open, title, children, confirmLabel, cancelLabel, onConfirm, onCancel, danger = false, busy = false }: {
+  open: boolean; title: string; children?: ReactNode; confirmLabel: string; cancelLabel: string;
+  onConfirm: () => void; onCancel: () => void; danger?: boolean; busy?: boolean;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const id = useId();
+  useEffect(() => {
+    const d = ref.current;
+    if (!d) return;
+    if (open && !d.open) d.showModal();
+    if (!open && d.open) d.close();
+  }, [open]);
+  return (
+    <dialog ref={ref} aria-labelledby={`${id}-t`} aria-describedby={children ? `${id}-d` : undefined}
+      onCancel={(e) => { e.preventDefault(); if (!busy) onCancel(); }}
+      onClick={(e) => { if (e.target === ref.current && !busy) onCancel(); }}
+      className="m-auto w-[min(28rem,calc(100vw-2rem))] rounded-card border border-stroke bg-surface p-0 text-ink shadow-e8 backdrop:bg-black/40">
+      {open && (
+        <div className="space-y-4 p-5">
+          <div className="flex items-start gap-3">
+            <h2 id={`${id}-t`} className="flex-1 text-base font-semibold text-ink">{title}</h2>
+            <button type="button" aria-label="Đóng" disabled={busy} onClick={onCancel}
+              className="-mr-1 -mt-1 rounded-ctl p-1 text-ink-3 hover:bg-surface-2 hover:text-ink focus-visible:outline-2 focus-visible:outline-brand-600">
+              <Icon name="dismiss" className="size-5" />
+            </button>
+          </div>
+          {children && <div id={`${id}-d`} className="space-y-2 text-sm leading-relaxed text-ink-2">{children}</div>}
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button variant="secondary" disabled={busy} onClick={onCancel} autoFocus={danger}>{cancelLabel}</Button>
+            <Button variant={danger ? "danger" : "primary"} busy={busy} onClick={onConfirm} autoFocus={!danger}>{confirmLabel}</Button>
+          </div>
+        </div>
+      )}
+    </dialog>
+  );
+}

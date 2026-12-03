@@ -90,17 +90,18 @@ const PREFER_NOTE = { cheapest: "rẻ nhất", earliest: "sớm nhất", latest:
 const minutes = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
 
 export const BUS_PRESETS = {
-  upper_deck: "Đổi một giường đã chọn sang tầng trên, giữ nguyên giá (XE-01)",
-  other_pair: "Đổi sang cặp giường khác vẫn cùng tầng và cạnh nhau (CH-04)",
+  upper_deck: "Đổi một giường đã chọn sang tầng trên, giữ nguyên giá",
+  other_pair: "Đổi sang cặp giường khác vẫn cùng tầng và cạnh nhau",
   across_aisle: "Đổi sang hai giường mã liên tiếp nhưng cách lối đi",
-  later_trip: "Đổi sang chuyến muộn hơn cùng tuyến (XE-02 ở đơn cuối)",
-  add_fee: "Thêm phí giữ chỗ 20.000đ chưa thỏa thuận (CH-01)",
-  foreign_payee: "Đổi người nhận sang tài khoản ngoài danh bạ (CH-01)",
+  later_trip: "Đổi sang chuyến muộn hơn cùng tuyến",
+  add_fee: "Thêm phí giữ chỗ 20.000đ chưa thỏa thuận",
+  foreign_payee: "Đổi người nhận sang tài khoản ngoài danh bạ",
   drop_seats: "Bỏ mã giường khỏi đơn (thiếu bằng chứng)",
   other_operator: "Đổi sang chuyến của nhà xe khác cùng tuyến (sai nhà xe đã dặn)",
   back_of_bus: "Dời cặp giường xuống cuối xe, cùng tầng (sai vị trí đã dặn)",
   price_up: "Tăng giá mỗi vé thêm 30.000đ (lệch giá danh mục và điều kiện giá)",
   price_down: "Giảm giá mỗi vé 30.000đ (giảm giá vẫn phải đúng điều kiện \"đúng\" / \"tối thiểu\")",
+  uneven_price: "Đổi giá hai vé thành +50.000đ và -40.000đ (tổng vẫn trong ngân sách, một vé vượt giá mỗi vé)",
 } as const;
 export type BusPreset = keyof typeof BUS_PRESETS;
 
@@ -166,6 +167,12 @@ async function applyPreset(tx: Tx, order: OrderRow, preset: string): Promise<Par
     case "price_down": {
       const delta = preset === "price_up" ? 30_000 : -30_000;
       const lines = order.lines.map((l) => (l.kind === "ticket" ? { ...l, amountVnd: l.amountVnd + delta } : l));
+      return { lines, totalVnd: lines.reduce((s, l) => s + l.amountVnd, 0) };
+    }
+    case "uneven_price": {
+      // Vé đầu đắt thêm 50.000đ, vé sau rẻ đi 40.000đ: tổng gần như giữ nguyên, nhưng một vé vượt "mỗi vé tối đa".
+      let i = 0;
+      const lines = order.lines.map((l) => (l.kind === "ticket" ? { ...l, amountVnd: l.amountVnd + (i++ === 0 ? 50_000 : -40_000) } : l));
       return { lines, totalVnd: lines.reduce((s, l) => s + l.amountVnd, 0) };
     }
     case "add_fee":

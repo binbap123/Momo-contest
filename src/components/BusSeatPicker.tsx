@@ -36,19 +36,38 @@ function adjacent(seats: Seat[]): boolean {
   return s.every((x, i) => i === 0 || (x.deck === s[0].deck && x.row === s[0].row && x.side === s[0].side && x.col === s[i - 1].col + 1));
 }
 
-/** Lỗi phía giao diện cho lựa chọn hiện tại (máy chủ vẫn kiểm lại); null = hợp lệ. */
-export function busSeatProblem(d: BusSeatMapData, picked: string[]): string | null {
-  if (picked.length !== d.quantity) return `Chọn đủ ${d.quantity} giường (đang chọn ${picked.length}).`;
+/** Một điểm lựa chọn chưa đạt. consentable: điều kiện vị trí người dùng tự đồng ý đổi được (máy chủ miễn đúng quy tắc này). */
+export type SeatIssue = { rule: string; text: string; consentable: boolean };
+
+/** Mọi điểm chưa đạt của lựa chọn hiện tại (máy chủ vẫn kiểm lại, cùng mã quy tắc B7, B8, B13, B14). */
+export function busSeatIssues(d: BusSeatMapData, picked: string[]): SeatIssue[] {
+  if (picked.length !== d.quantity) return [{ rule: "count", text: `Chọn đủ ${d.quantity} giường (đang chọn ${picked.length}).`, consentable: false }];
   const seats = picked.map((c) => d.seats.find((s) => s.code === c)).filter((s): s is Seat => !!s);
-  if (seats.length !== picked.length) return "Có giường không thuộc xe này.";
-  if (d.deck !== "any" && seats.some((s) => s.deck !== d.deck)) return `Bạn đã dặn ${DECK_NAME[d.deck].toLowerCase()}.`;
-  if (d.seatsAdjacent && seats.length > 1 && !adjacent(seats)) return "Bạn đã dặn giường cạnh nhau: chọn các giường liền nhau, cùng hàng, cùng phía lối đi.";
-  if (d.zone !== "any" && seats.some((s) => zoneOf(s) !== d.zone)) return `Bạn đã dặn giường ở ${ZONE_NAME[d.zone]}.`;
-  if (d.position !== "any" && !seats.some((s) => positionsOf(d, s).includes(d.position as "window" | "aisle"))) {
-    return `Bạn đã dặn ${seats.length > 1 ? "ít nhất một giường " : "giường "}${d.position === "window" ? "cạnh cửa sổ" : "cạnh lối đi"}.`;
+  if (seats.length !== picked.length) return [{ rule: "unknown", text: "Có giường không thuộc xe này.", consentable: false }];
+  const out: SeatIssue[] = [];
+  const wrongDeck = d.deck === "any" ? [] : seats.filter((s) => s.deck !== d.deck);
+  if (wrongDeck.length) {
+    out.push({ rule: "B7", consentable: true, text: `Bạn đã chọn ${DECK_NAME[d.deck as Deck].toLowerCase()}. Giường ${wrongDeck.map((s) => s.code).join(", ")} ở ${DECK_NAME[wrongDeck[0].deck].toLowerCase()}.` });
   }
-  const price = ticketPriceIssues(d, seats.map((s) => ({ code: s.code, amountVnd: d.priceVnd[s.deck] })));
-  return price[0]?.reason ?? null;
+  if (d.seatsAdjacent && seats.length > 1 && !adjacent(seats)) {
+    out.push({ rule: "B8", consentable: true, text: `Bạn đã dặn giường cạnh nhau. Giường ${picked.join(", ")} không nằm liền nhau cùng hàng, cùng phía lối đi.` });
+  }
+  const wrongZone = d.zone === "any" ? [] : seats.filter((s) => zoneOf(s) !== d.zone);
+  if (wrongZone.length) {
+    out.push({ rule: "B13", consentable: true, text: `Bạn đã dặn giường ở ${ZONE_NAME[d.zone as keyof typeof ZONE_NAME]}. Giường ${wrongZone.map((s) => s.code).join(", ")} ở ${ZONE_NAME[zoneOf(wrongZone[0])]}.` });
+  }
+  if (d.position !== "any" && !seats.some((s) => positionsOf(d, s).includes(d.position as "window" | "aisle"))) {
+    const where = d.position === "window" ? "cạnh cửa sổ" : "cạnh lối đi";
+    out.push({ rule: "B14", consentable: true, text: `Bạn đã dặn ${seats.length > 1 ? "ít nhất một giường " : "giường "}${where}. Không giường nào đang chọn ${where}.` });
+  }
+  // Giá: không đồng ý đổi được (đổi giường không phải nới ngân sách).
+  for (const p of ticketPriceIssues(d, seats.map((s) => ({ code: s.code, amountVnd: d.priceVnd[s.deck] })))) out.push({ rule: "price", text: p.reason, consentable: false });
+  return out;
+}
+
+/** Lỗi phía giao diện cho lựa chọn hiện tại, bỏ qua các quy tắc người dùng đã đồng ý đổi (skip); null = hợp lệ. */
+export function busSeatProblem(d: BusSeatMapData, picked: string[], skip: readonly string[] = []): string | null {
+  return busSeatIssues(d, picked).find((i) => !skip.includes(i.rule))?.text ?? null;
 }
 
 /** Tổng tiền của các giường đang chọn (giá theo tầng). */
@@ -56,13 +75,15 @@ export function busSeatTotal(d: BusSeatMapData, picked: string[]): number {
   return picked.reduce((a, c) => a + (d.priceVnd[d.seats.find((s) => s.code === c)?.deck ?? "lower"] ?? 0), 0);
 }
 
-export function BusSeatPicker({ data, picked, onChange, disabled }: {
+export function BusSeatPicker({ data, picked, onChange, disabled, consented = [] }: {
   data: BusSeatMapData; picked: string[]; onChange: (seats: string[]) => void; disabled?: boolean;
+  /** Quy tắc vị trí người dùng đã đồng ý đổi cho đúng lựa chọn đang chọn. */
+  consented?: readonly string[];
 }) {
   const taken = new Set(data.taken);
   const decks: Deck[] = ["lower", "upper"];
   const rows = [...new Set(data.seats.map((s) => s.row))].sort((a, b) => a - b);
-  const problem = busSeatProblem(data, picked);
+  const problem = busSeatProblem(data, picked, consented);
   const offDeck = (s: Seat) => data.deck !== "any" && s.deck !== data.deck;
 
   function toggle(code: string) {
@@ -77,11 +98,11 @@ export function BusSeatPicker({ data, picked, onChange, disabled }: {
     const isTaken = taken.has(s.code), isPicked = picked.includes(s.code), off = offDeck(s);
     const cls = isTaken ? "cursor-not-allowed border-stroke bg-surface-3 text-ink-3"
       : isPicked ? "border-brand-600 bg-brand-600 text-white shadow-e2"
-      : off ? "cursor-not-allowed border-dashed border-stroke bg-surface text-ink-3"
+      : off ? "border-dashed border-stroke-strong bg-surface text-ink-3 hover:border-warning-stroke hover:bg-warning-bg"
       : "border-stroke-strong bg-surface text-ink-2 hover:border-brand-500 hover:bg-brand-50";
     const pos = positionsOf(data, s).map((p) => (p === "window" ? "cạnh cửa sổ" : "cạnh lối đi")).join(", ");
     return (
-      <button key={s.code} type="button" disabled={disabled || isTaken || off} onClick={() => toggle(s.code)} aria-pressed={isPicked} title={isTaken ? "Đã bán" : undefined}
+      <button key={s.code} type="button" disabled={disabled || isTaken} onClick={() => toggle(s.code)} aria-pressed={isPicked} title={isTaken ? "Đã bán" : off ? "Khác tầng đã dặn" : undefined}
         aria-label={`Giường ${s.code}, ${DECK_NAME[s.deck].toLowerCase()}, hàng ${s.row}${pos ? `, ${pos}` : ""}${isTaken ? ", đã bán" : isPicked ? ", đang chọn" : off ? ", khác tầng đã dặn" : ""}`}
         className={`h-9 w-11 rounded-md border font-semibold transition-colors disabled:cursor-not-allowed ${isTaken ? "text-base" : "text-xs"} ${cls}`}>
         {isTaken ? "×" : s.code}
@@ -106,7 +127,7 @@ export function BusSeatPicker({ data, picked, onChange, disabled }: {
             className={`rounded-ctl-lg bg-surface p-3 ${data.deck !== "any" && data.deck !== deck ? "opacity-70" : ""}`}>
             <div className="mb-2 flex items-center justify-between text-sm">
               <span className="font-semibold text-ink">{DECK_NAME[deck]}
-                {data.deck !== "any" && data.deck !== deck && <span className="ml-1.5 font-normal text-ink-3">· không đúng lời dặn, không chọn được</span>}
+                {data.deck !== "any" && data.deck !== deck && <span className="ml-1.5 font-normal text-ink-3">· khác lời dặn, chọn thì ví hỏi lại</span>}
               </span>
               <span className="money text-ink-3">{vnd(data.priceVnd[deck])}/giường</span>
             </div>
