@@ -24,7 +24,7 @@ export type Scenario = {
 };
 
 const confirmAndOrder = (pick = "Tạo đơn cuối") => ["Xác nhận ủy quyền", `${pick} (bước 3)`];
-const tamper = ["Công cụ (góc trên) → Mô phỏng nhà cung cấp → bấm kịch bản bên dưới → đóng Công cụ", "Bấm Kiểm tra lại hoặc duyệt"];
+const tamper = ["Công cụ → Nhà cung cấp sửa đơn → bấm kịch bản → Quay lại giao dịch", "Bấm Kiểm tra lại hoặc duyệt"];
 
 export const SCENARIOS: Scenario[] = [
   // ---- Vé xe
@@ -40,7 +40,7 @@ export const SCENARIOS: Scenario[] = [
   { id: "CH-01", service: "bus", title: "Thêm phí chưa thỏa thuận", text: SAMPLE_TEXT.bus,
     steps: [...confirmAndOrder(), ...tamper], preset: "add_fee", expect: "CHẶN bất kể tổng tiền; nêu khoản phí chưa được duyệt." },
   { id: "CH-03", service: "bus", title: "Đơn đổi sau khi đã thấy KHỚP", text: SAMPLE_TEXT.bus,
-    steps: [...confirmAndOrder(), "Công cụ → Mô phỏng nhà cung cấp → bấm kịch bản bên dưới → đóng Công cụ", "Bấm thẳng Trả bằng ví thử nghiệm (không Kiểm tra lại)"],
+    steps: [...confirmAndOrder(), "Công cụ → Nhà cung cấp sửa đơn → bấm kịch bản → Quay lại giao dịch", "Bấm thẳng Trả bằng ví thử nghiệm (không Kiểm tra lại)"],
     preset: "foreign_payee", expect: "Ví phát hiện đơn đã đổi phiên bản, hiện trước/sau, không trừ tiền." },
   // ---- Vé phim
   { id: "OK-02", service: "movie", title: "Trả đúng đơn vé phim", text: SAMPLE_TEXT.movie,
@@ -59,7 +59,7 @@ export const SCENARIOS: Scenario[] = [
   { id: "DI-02", service: "electricity", title: "Thu nhiều hơn công nợ", text: SAMPLE_TEXT.electricity,
     steps: [...confirmAndOrder(), ...tamper], preset: "overcharge", expect: "CHẶN do sai số phải thu (đọc lại sổ công nợ khi duyệt)." },
   { id: "NU-02", service: "electricity", title: "Hóa đơn vừa được trả ở kênh khác", text: SAMPLE_TEXT.electricity,
-    steps: [...confirmAndOrder(), "Công cụ → Mô phỏng nhà cung cấp → Đánh dấu hóa đơn đã trả ở kênh khác → đóng Công cụ", "Trả bằng ví thử nghiệm"],
+    steps: [...confirmAndOrder(), "Công cụ → Nhà cung cấp sửa đơn → Hóa đơn đã trả ở kênh khác → Quay lại giao dịch", "Trả bằng ví thử nghiệm"],
     expect: "Ví đọc lại trạng thái công nợ, CHẶN, không ghi nợ." },
   { id: "OK-04", service: "water", title: "Trả đúng hóa đơn nước", text: SAMPLE_TEXT.water,
     steps: [...confirmAndOrder(), "Trả bằng ví thử nghiệm"], expect: "KHỚP, ghi nợ đúng tổng các hóa đơn đã chọn." },

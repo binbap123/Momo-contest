@@ -70,7 +70,7 @@ export const commonRules: Rule[] = [
     const ok = b.op === "lte" ? order.totalVnd <= b.amountVnd : order.totalVnd < b.amountVnd;
     return ok ? null : { rule: "C2", level: "BLOCK", field: "total",
       expected: `${b.op === "lte" ? "≤" : "<"} ${formatVnd(b.amountVnd)}`, actual: formatVnd(order.totalVnd),
-      reason: `Tổng tiền ${formatVnd(order.totalVnd)} vượt ngân sách ${b.op === "lte" ? "tối đa" : "dưới"} ${formatVnd(b.amountVnd)}.` };
+      reason: `Tổng tiền ${formatVnd(order.totalVnd)} vượt ngân sách ${b.op === "lte" ? "≤" : "<"} ${formatVnd(b.amountVnd)}.` };
   },
   // C3: người nhận nằm trong danh bạ đã xác minh của đúng dịch vụ
   ({ mandate, order }) => isVerifiedPayee(mandate.conditions.service, order.payeeId) ? null

@@ -125,7 +125,7 @@ describe("áp vào bản nháp", () => {
     const d = draftOf({ ...BUS, budget_text: "tối đa 900k" }, "Tìm 2 vé từ TP.HCM đi Đà Lạt thứ Bảy, dưới 900k");
     expect(d.conditions.budget).toEqual({ op: "lt", amountVnd: 900_000 });
     expect(d.missing).toEqual([]);
-    expect(d.intent!.corrections).toEqual([{ field: "budget", message: "Ngân sách theo lời dặn “dưới 900k”: dưới 900.000đ (AI hiểu: tối đa 900.000đ)." }]);
+    expect(d.intent!.corrections).toEqual([{ field: "budget", message: "Ngân sách “dưới 900k”: < 900.000đ (AI: ≤ 900.000đ)" }]);
     expect(d.intent!.clarify).toEqual({});
   });
 
@@ -147,7 +147,7 @@ describe("áp vào bản nháp", () => {
     const d = draftOf({ ...BUS, seat_text: "không ngồi cạnh nhau" }, "Tìm 2 vé đi Đà Lạt thứ Bảy, khoảng 900k, không ngồi cạnh nhau");
     expect(new Set(d.missing)).toEqual(new Set(["origin", "budget", "seatsAdjacent"]));
     expect(Object.keys(d.intent!.clarify).sort()).toEqual(["budget", "seatsAdjacent"]); // điểm đi dùng câu hỏi chung "Bạn đi từ đâu?"
-    expect(d.intent!.clarify.budget.suggest).toEqual({ label: "Dùng tối đa 900.000đ", value: { op: "lte", amountVnd: 900_000 } });
+    expect(d.intent!.clarify.budget.suggest).toEqual({ label: "Dùng ≤ 900.000đ", value: { op: "lte", amountVnd: 900_000 } });
     const filled = { ...d.conditions, origin: "TP.HCM", budget: { op: "lte", amountVnd: 900_000 }, seatsAdjacent: false };
     expect(Conditions.safeParse(filled).success).toBe(true);
   });

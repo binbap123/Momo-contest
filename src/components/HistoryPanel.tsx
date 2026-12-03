@@ -38,7 +38,7 @@ export function HistoryPanel({ state, catalog }: { state: SessionState | null; c
 
       <div id={`${uid}-receipts-panel`} role="tabpanel" aria-labelledby={`${uid}-receipts`} hidden={tab !== "receipts"}>
         {state.receipts.length === 0 ? (
-          <p className="px-4 py-5 text-sm text-ink-3">Chưa có khoản chi nào. Ví chỉ ghi nợ khi bạn duyệt đơn KHỚP.</p>
+          <p className="px-4 py-5 text-sm text-ink-3">Chưa có khoản chi.</p>
         ) : (
           <ul className="divide-y divide-stroke">
             {state.receipts.map((r) => {

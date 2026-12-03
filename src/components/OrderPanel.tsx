@@ -4,10 +4,12 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import type { Catalog, MomoStartResponse, MomoStatusResponse, Order, PayResponse, Service, VerifyResponse, Violation } from "./types";
 import { DETAIL_LABEL, SERVICE_LABEL, detailValue, vnd } from "./format";
 import { api } from "./api";
-import { Badge, Button, Notice, SectionTitle, Spinner, VerdictBanner, ViolationList } from "./ui";
+import { Badge, Button, ButtonLink, Notice, SectionTitle, Spinner, VerdictBanner, ViolationList } from "./ui";
 import { Icon, ServiceIcon } from "./icons";
 
 type Compare = { before: Order; after: Order; note: string };
+/** Kết quả gần nhất của bảng nhà cung cấp (trước/sau, thông báo). Giữ ở WalletApp để không mất khi rời trang Công cụ. */
+export type SupplierView = { compare: Compare | null; msg: { tone: "red" | "green" | "blue"; text: string } | null };
 
 export function OrderPanel({ sessionId, initial, service, catalog, onWalletChange, mandateDirty = false, mandateExpired = false,
   supplierSent = null, onSupplierSeen }: {
@@ -97,7 +99,7 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
     if (r.status !== "REDIRECT") { await settle(r, check.orderVersion); return; }
     if (tab) tab.location.href = r.payUrl;
     setMomoWait({ momoOrderId: r.momoOrderId, payUrl: r.payUrl,
-      message: tab ? "Đã mở trang MoMo ở tab mới. Thanh toán xong, ví tự cập nhật ở đây." : "Trình duyệt chặn tab mới. Bấm \"Mở trang MoMo\" để thanh toán." });
+      message: tab ? "Đã mở MoMo ở tab mới." : "Trình duyệt chặn tab mới. Bấm “Mở lại trang MoMo”." });
   }
 
   // Hỏi trạng thái MoMo mỗi 3 giây trong lúc chờ (tối đa 15 phút).
@@ -115,13 +117,13 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
       if (stop) return;
       if (!("error" in r) && r.status !== "PENDING") {
         setMomoWait(null);
-        if (r.status === "FAILED") setMomoNote({ tone: "red", text: `MoMo báo giao dịch không thành công: ${r.message} Ví không ghi nợ khoản nào.` });
+        if (r.status === "FAILED") setMomoNote({ tone: "red", text: `MoMo: giao dịch không thành công. ${r.message} Chưa ghi nợ.` });
         else await settleRef.current(r, checkedVersion);
         return;
       }
       if (Date.now() - started > 15 * 60_000) {
         setMomoWait(null);
-        setMomoNote({ tone: "amber", text: "Quá 15 phút chưa thấy kết quả MoMo nên ví thôi chờ. Đơn chưa bị trừ tiền." });
+        setMomoNote({ tone: "amber", text: "Hết 15 phút chờ MoMo. Chưa trừ tiền." });
         return;
       }
       setTimeout(poll, 3000);
@@ -133,10 +135,10 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
   const verdict = check?.verdict;
   const stale = check !== null && check.orderVersion !== order.version;
   const canApprove = verdict === "MATCH" && !stale && !checking && !mandateDirty && !mandateExpired;
-  const payBlockedReason = mandateDirty ? "Bạn đang sửa giấy ủy quyền. Xác nhận lại (hoặc trả về như cũ) trước khi duyệt."
-    : mandateExpired ? "Giấy ủy quyền đã hết hạn. Mở bước 2 và bấm “Xác nhận lại để gia hạn”."
+  const payBlockedReason = mandateDirty ? "Đang sửa giấy ủy quyền: xác nhận lại trước khi duyệt."
+    : mandateExpired ? "Giấy ủy quyền hết hạn: xác nhận lại ở bước 2."
     : checking || stale ? "Đang kiểm tra đơn…"
-    : verdict !== "MATCH" ? "Chỉ duyệt được khi kết quả kiểm tra là KHỚP." : null;
+    : verdict !== "MATCH" ? "Chỉ duyệt được đơn KHỚP." : null;
 
   return (
     <div className="space-y-5">
@@ -144,17 +146,15 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
       <section className="space-y-3" aria-label="Đơn cuối">
         <SectionTitle icon="receipt" aside={
           <Button size="sm" variant="subtle" icon="refresh" busy={checking} disabled={paid}
-            onClick={() => reload("Đơn đã được nhà cung cấp sửa từ lần kiểm tra trước.")}>Kiểm tra lại</Button>
+            onClick={() => reload("Nhà cung cấp đã sửa đơn.")}>Kiểm tra lại</Button>
         }>
-          <span className="sm:hidden">Đơn cuối</span><span className="hidden sm:inline">Đơn cuối ví nhận được</span>{" "}
+          Đơn cuối{" "}
           <span className="whitespace-nowrap"><Badge>phiên bản {order.version}</Badge></span>
         </SectionTitle>
         {/* Thứ tự: nhận gì, trả cho ai, tổng bao nhiêu -> kết quả kiểm tra -> duyệt; các dòng và chi tiết đơn ở dưới nút duyệt. */}
         <OrderView order={order} catalog={catalog} service={service} part="head" />
         {supplierSent !== null && supplierSent !== order.version && !paid && (
-          <Notice tone="blue" icon="store" title={`Nhà cung cấp vừa gửi đơn phiên bản ${supplierSent}`}>
-            Ví chưa được báo. Bấm <b>Kiểm tra lại</b> hoặc duyệt để xem ví phát hiện.
-          </Notice>
+          <Notice tone="blue" icon="store" title={`Nhà cung cấp vừa gửi đơn phiên bản ${supplierSent}`}>Ví chưa đọc lại.</Notice>
         )}
         {walletCompare && (
           <div className="space-y-2">
@@ -168,28 +168,24 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
       <section className="space-y-2.5" aria-label="Kết quả kiểm tra" aria-live="polite">
         {(checking || stale) && !error && (
           <div role="status" className="flex items-center gap-2 rounded-ctl-lg border border-stroke bg-surface-2 px-4 py-3 text-sm text-ink-2">
-            <Spinner label="Ví đang đối chiếu đơn với giấy ủy quyền…" />
+            <Spinner label="Đang đối chiếu…" />
           </div>
         )}
         {verdict && !stale && !checking && (
           <VerdictBanner verdict={verdict}>
             {verdict === "MATCH" && (mandateDirty
-              ? "Đơn khớp giấy ủy quyền đã xác nhận trước đó, chưa đối chiếu với điều kiện bạn vừa sửa."
-              : mandateExpired ? "Đơn khớp điều kiện, nhưng giấy ủy quyền đã hết hạn nên chưa duyệt được."
-              : "Đơn khớp giấy ủy quyền. Bạn có thể duyệt thanh toán bên dưới.")}
-            {verdict === "CLARIFY" && "Đơn thiếu dữ kiện hoặc chạm điều kiện phải hỏi. Ví dừng lại, không trả tiền."}
-            {verdict === "BLOCK" && "Đơn vi phạm giấy ủy quyền. Ví giữ nguyên số dư."}
+              ? "Khớp phiên bản đã xác nhận trước, chưa theo điều kiện vừa sửa."
+              : mandateExpired ? "Khớp điều kiện, nhưng giấy ủy quyền đã hết hạn."
+              : "Đơn khớp giấy ủy quyền.")}
+            {verdict === "CLARIFY" && "Thiếu dữ kiện hoặc cần hỏi bạn. Chưa trả tiền."}
+            {verdict === "BLOCK" && "Đơn vi phạm giấy ủy quyền. Số dư giữ nguyên."}
           </VerdictBanner>
         )}
         {mandateExpired && !mandateDirty && !paid && (
-          <Notice tone="red" icon="clock" title="Giấy ủy quyền đã hết hạn">
-            Ví sẽ không trả đơn này (quy tắc C1). Mở bước 2 và bấm “Xác nhận lại để gia hạn”, ví sẽ tìm và kiểm tra lại.
-          </Notice>
+          <Notice tone="red" icon="clock" title="Giấy ủy quyền đã hết hạn">Xác nhận lại ở bước 2 để duyệt.</Notice>
         )}
         {mandateDirty && verdict && !stale && (
-          <Notice tone="amber" icon="edit" title="Kết quả này theo điều kiện cũ">
-            Bạn vừa sửa giấy ủy quyền. Xác nhận lại để ví tìm và kiểm tra theo điều kiện mới.
-          </Notice>
+          <Notice tone="amber" icon="edit" title="Kết quả theo điều kiện cũ">Xác nhận lại giấy ủy quyền để kiểm tra theo điều kiện mới.</Notice>
         )}
         {check && !stale && <ViolationList violations={check.violations} />}
         {error && <Notice tone="red" live="assertive">{error}</Notice>}
@@ -208,8 +204,6 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
             <Button variant="secondary" onClick={() => { setMomoWait(null); momoTab.current?.close(); }}>Thôi chờ</Button>
           </>}>
           <p>{momoWait.message}</p>
-          <p className="mt-1 text-sm">Trang MoMo thử nghiệm: chọn thẻ ATM nội địa và nhập thẻ test của MoMo, hoặc quét QR bằng app MoMo bản test.
-            “Thôi chờ” chỉ dừng chờ ở đây, không hủy giao dịch bên MoMo.</p>
         </Notice>
       )}
 
@@ -218,13 +212,13 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
         <section aria-label="Duyệt thanh toán" className="border-t border-stroke pt-4">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="flex-1 text-sm font-semibold text-ink">Duyệt {vnd(order.totalVnd)}</h3>
-            <Badge tone="amber" icon="beaker">Môi trường thử nghiệm · không dùng tiền thật</Badge>
+            <Badge tone="amber" icon="beaker">Thử nghiệm · không dùng tiền thật</Badge>
           </div>
           <div className="mt-3 grid gap-5 sm:grid-cols-2">
-            <PayMethod icon="phone" title="MoMo sandbox" desc="Mở cổng MoMo thử nghiệm ở tab mới. Ví kiểm tra lại đơn lần cuối trước khi ghi biên nhận.">
+            <PayMethod icon="phone" title="MoMo sandbox">
               <Button size="lg" full busy={paying} disabled={!canApprove} onClick={approveMomo} icon="shield">Duyệt, trả qua MoMo</Button>
             </PayMethod>
-            <PayMethod icon="wallet" title="Ví thử nghiệm" desc="Trừ vào số dư thử nghiệm của phiên này. Ví chạy lại bộ kiểm tra ngay trước khi trừ.">
+            <PayMethod icon="wallet" title="Ví thử nghiệm">
               <Button size="lg" full variant="secondary" busy={paying} disabled={!canApprove} onClick={approve}>Trả bằng ví thử nghiệm</Button>
             </PayMethod>
           </div>
@@ -245,13 +239,10 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
   );
 }
 
-function PayMethod({ icon, title, desc, children }: { icon: "phone" | "wallet"; title: string; desc: string; children: ReactNode }) {
+function PayMethod({ icon, title, children }: { icon: "phone" | "wallet"; title: string; children: ReactNode }) {
   return (
-    <div className="flex flex-col gap-3">
-      <div className="min-w-0">
-        <div className="flex items-center gap-2 font-semibold text-ink"><Icon name={icon} className="size-[18px] text-brand-700" />{title}</div>
-        <p className="mt-0.5 text-sm text-ink-3">{desc}</p>
-      </div>
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center gap-2 font-semibold text-ink"><Icon name={icon} className="size-[18px] text-brand-700" />{title}</div>
       <div className="mt-auto">{children}</div>
     </div>
   );
@@ -264,10 +255,10 @@ function PayOutcome({ pay }: { pay: PayResponse | null }) {
     case "ALREADY_PAID":
       return (
         <Notice tone="green" live="polite" title={pay.status === "PAID" ? (pay.momo ? "Đã thanh toán qua MoMo sandbox" : "Đã thanh toán bằng ví thử nghiệm") : "Đơn này đã được thanh toán trước đó, đây là biên nhận cũ"}>
-          {pay.momo && !pay.refund && <p>Mã giao dịch MoMo {pay.momo.transId}. Ví kiểm tra lại đơn lần cuối rồi mới ghi biên nhận; số dư thử nghiệm không bị trừ.</p>}
+          {pay.momo && !pay.refund && <p>Mã giao dịch MoMo {pay.momo.transId}. Số dư thử nghiệm không đổi.</p>}
           {pay.refund && <p>{pay.refund.message}</p>}
           {pay.transaction && (
-            <p>Biên nhận <span className="font-mono">{pay.transaction.id.slice(0, 8)}</span> · <span className="money font-semibold">{vnd(pay.transaction.amountVnd)}</span> · phiên bản đơn {pay.transaction.orderVersion}. Xem trong mục Lịch sử.</p>
+            <p>Biên nhận <span className="font-mono">{pay.transaction.id.slice(0, 8)}</span> · <span className="money font-semibold">{vnd(pay.transaction.amountVnd)}</span> · phiên bản đơn {pay.transaction.orderVersion}</p>
           )}
         </Notice>
       );
@@ -275,7 +266,7 @@ function PayOutcome({ pay }: { pay: PayResponse | null }) {
       const all: Violation[] = [...pay.result.violations, ...pay.live.violations];
       return (
         <div className="space-y-2.5">
-          <VerdictBanner verdict="BLOCK">Ví chạy lại bộ kiểm tra ngay trước khi trừ tiền và đã chặn. Số dư giữ nguyên, lần chặn được ghi vào nhật ký.</VerdictBanner>
+          <VerdictBanner verdict="BLOCK">Chặn lúc trừ tiền. Số dư giữ nguyên, đã ghi nhật ký chặn.</VerdictBanner>
           {pay.refund && <Notice tone={pay.refund.ok ? "amber" : "red"} title="Hoàn tiền MoMo">{pay.refund.message}</Notice>}
           <ViolationList violations={all} />
         </div>
@@ -284,22 +275,27 @@ function PayOutcome({ pay }: { pay: PayResponse | null }) {
     case "ORDER_CHANGED":
       return pay.refund ? <Notice tone={pay.refund.ok ? "amber" : "red"} title="Hoàn tiền MoMo">{pay.refund.message}</Notice> : null; // trước/sau đã hiện ở trên
     case "INSUFFICIENT_FUNDS":
-      return <Notice tone="red" live="assertive" title="Không đủ số dư">Số dư {vnd(pay.balanceVnd)} không đủ trả {vnd(pay.totalVnd)}. Ví đã chặn và ghi nhật ký. Bạn có thể đặt lại dữ liệu mẫu (Công cụ thử nghiệm) để nạp lại số dư.</Notice>;
+      return <Notice tone="red" live="assertive" title="Không đủ số dư">Số dư {vnd(pay.balanceVnd)} &lt; {vnd(pay.totalVnd)}. Đã chặn và ghi nhật ký.</Notice>;
     case "ORDER_NOT_OPEN":
-      return <Notice tone="red" live="assertive" title="Đơn đã đóng">Đơn đã đóng, không duyệt được nữa.{pay.refund && ` ${pay.refund.message}`}</Notice>;
+      return <Notice tone="red" live="assertive" title="Đơn đã đóng">Không duyệt được nữa.{pay.refund && ` ${pay.refund.message}`}</Notice>;
     case "NO_WALLET":
-      return <Notice tone="red" live="assertive">Không tìm thấy ví của phiên. Hãy tạo phiên mới trong Công cụ thử nghiệm.</Notice>;
+      return <Notice tone="red" live="assertive" title="Không tìm thấy ví của phiên">Tạo phiên mới ở Công cụ.</Notice>;
   }
 }
 
 /** Bảng nhà cung cấp: sửa bản đơn cuối gửi đến ví (mỗi lần sửa tăng phiên bản). Ví không được báo, phải tự phát hiện. */
-export function SupplierPanel({ sessionId, orderId, service, catalog, locked, onSent }: {
+export function SupplierPanel({ sessionId, orderId, service, catalog, locked, onSent, returnHref, view, onView }: {
   sessionId: string; orderId: string; service: Service; catalog: Catalog; locked: boolean; onSent: (version: number) => void;
+  /** Đường quay lại màn giao dịch (để bấm Kiểm tra lại hoặc duyệt). */
+  returnHref?: string;
+  /** Kết quả gần nhất do nơi gọi giữ (không truyền thì bảng tự giữ). */
+  view?: SupplierView | null; onView?: (v: SupplierView) => void;
 }) {
   const presets = catalog.presets[service] ?? {};
   const [busy, setBusy] = useState<string | null>(null);
-  const [compare, setCompare] = useState<Compare | null>(null);
-  const [msg, setMsg] = useState<{ tone: "red" | "green" | "blue"; text: string } | null>(null);
+  const [own, setOwn] = useState<SupplierView>({ compare: null, msg: null });
+  const { compare, msg } = view ?? (onView ? { compare: null, msg: null } : own);
+  const save = (v: SupplierView) => (onView ? onView(v) : setOwn(v));
   const [payee, setPayee] = useState("");
   const [total, setTotal] = useState("");
 
@@ -307,25 +303,24 @@ export function SupplierPanel({ sessionId, orderId, service, catalog, locked, on
     setBusy(key);
     const r = await api<{ before: Order; after: Order }>("/api/order", { sessionId, orderId, ...body }, "PATCH");
     setBusy(null);
-    if ("error" in r) { setMsg({ tone: "red", text: r.error }); return; }
-    setCompare({ ...r, note: label });
+    if ("error" in r) { save({ compare, msg: { tone: "red", text: r.error } }); return; }
     onSent(r.after.version);
-    setMsg({ tone: "blue", text: `Đã gửi đơn phiên bản ${r.after.version}. Ví chưa được báo: đóng Công cụ rồi bấm “Kiểm tra lại” ở bước 4 hoặc duyệt để xem ví phát hiện.` });
+    save({ compare: { ...r, note: label }, msg: { tone: "blue", text: `Đã gửi đơn phiên bản ${r.after.version}. Ví chưa được báo.` } });
   }
 
   async function markPaid() {
     setBusy("mark");
     const r = await api<{ billCode: string }>("/api/utility/mark-paid", { sessionId, orderId });
     setBusy(null);
-    setMsg("error" in r ? { tone: "red", text: r.error }
-      : { tone: "blue", text: `Hóa đơn ${r.billCode} đã được đánh dấu trả qua kênh khác. Đơn không đổi phiên bản; ví phải tự đọc lại công nợ khi duyệt (NU-02).` });
+    save({ compare, msg: "error" in r ? { tone: "red", text: r.error }
+      : { tone: "blue", text: `Hóa đơn ${r.billCode} đã trả ở kênh khác. Đơn giữ nguyên phiên bản.` } });
   }
 
   return (
     <div className="space-y-4">
-      {locked && <Notice tone="zinc">Đơn đã được thanh toán nên không sửa được nữa.</Notice>}
+      {locked && <Notice tone="zinc">Đơn đã thanh toán, không sửa được.</Notice>}
       <section className="space-y-2" aria-label="Kịch bản sửa đơn">
-        <h3 className="text-sm font-semibold text-ink">Kịch bản có sẵn</h3>
+        <h4 className="text-sm font-semibold text-ink">Kịch bản</h4>
         <div className="grid gap-2">
           {Object.entries(presets).map(([key, label]) => (
             <Button key={key} variant="secondary" busy={busy === key} disabled={locked || busy !== null} className="justify-start text-left"
@@ -335,7 +330,7 @@ export function SupplierPanel({ sessionId, orderId, service, catalog, locked, on
           ))}
           {(service === "electricity" || service === "water") && (
             <Button variant="danger" busy={busy === "mark"} disabled={locked || busy !== null} className="justify-start text-left" onClick={markPaid}>
-              <span className="w-full py-1.5">Đánh dấu hóa đơn đã trả ở kênh khác (NU-02)</span>
+              <span className="w-full py-1.5">Hóa đơn đã trả ở kênh khác (NU-02)</span>
             </Button>
           )}
         </div>
@@ -363,7 +358,12 @@ export function SupplierPanel({ sessionId, orderId, service, catalog, locked, on
         </div>
       </details>
 
-      {msg && <Notice tone={msg.tone} live={msg.tone === "red" ? "assertive" : "polite"}>{msg.text}</Notice>}
+      {msg && (
+        <Notice tone={msg.tone} live={msg.tone === "red" ? "assertive" : "polite"}
+          action={msg.tone === "blue" && returnHref ? <ButtonLink href={returnHref} size="sm" icon="chevronLeft">Quay lại giao dịch</ButtonLink> : undefined}>
+          {msg.text}
+        </Notice>
+      )}
       {compare && <CompareView compare={compare} catalog={catalog} stacked />}
     </div>
   );

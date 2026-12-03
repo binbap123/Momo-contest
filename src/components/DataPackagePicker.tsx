@@ -116,12 +116,11 @@ export function DataPackagePicker({ result, selected, onSelect, onCreate, busy, 
         <div className="mb-2.5 flex flex-wrap items-center gap-2">
           <span aria-hidden className="flex size-7 items-center justify-center rounded-full bg-brand-50 text-brand-600"><Icon name="sparkle" className="size-4" /></span>
           <h3 className="flex-1 text-base font-semibold text-ink">AI đề xuất gói phù hợp</h3>
-          {suggested.length > 0 && <span className="text-xs text-ink-3">Gói ở đây không lặp lại bên dưới</span>}
         </div>
         {suggested.length ? (
           <div className="grid grid-cols-2 gap-2.5">{suggested.map((it) => card(it))}</div>
         ) : (
-          <p className="text-sm text-ink-2">Không gói nào của {sub?.carrierName ?? "nhà mạng này"} khớp đủ giấy ủy quyền. Xem lý do ở từng gói bên dưới.</p>
+          <p className="text-sm text-ink-2">Không gói {sub?.carrierName ?? ""} nào khớp giấy ủy quyền.</p>
         )}
         {detailIn(suggested)}
       </section>
@@ -157,7 +156,6 @@ export function DataPackagePicker({ result, selected, onSelect, onCreate, busy, 
           <Button size="lg" busy={busy} disabled={!picked?.eligible || !!locked} onClick={onCreate} iconEnd="arrowRight">Tiếp tục</Button>
         </div>
       )}
-      {selectable && <p className="px-1 text-sm text-ink-3">Bấm “Tiếp tục” để nhà mạng gửi đơn cuối. Ví đối chiếu đơn với giấy ủy quyền; chưa trừ tiền ở bước này.</p>}
     </div>
   );
 }
@@ -218,9 +216,8 @@ function Detail({ item, chosen, canPick }: { item: Item; chosen: boolean; canPic
       {item.eligible && p.fits && <FitList fits={p.fits} />}
       {!item.eligible && (
         <ul className="mt-2 space-y-1 border-t border-danger-stroke pt-2 text-danger">
-          <li className="font-semibold">AI không chọn gói này vì không khớp giấy ủy quyền:</li>
+          <li className="font-semibold">Không khớp giấy ủy quyền:</li>
           {item.reasons.map((r, i) => <li key={i}>• {r.reason} <span className="text-ink-2">(cần {r.expected}, gói có {r.actual})</span></li>)}
-          <li className="text-ink-3">Muốn mua gói này, hãy sửa điều kiện trên giấy ủy quyền rồi xác nhận lại.</li>
         </ul>
       )}
     </div>

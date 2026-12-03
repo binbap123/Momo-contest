@@ -1,5 +1,4 @@
-// Màn giao việc + ví. Trang (server) chỉ gom danh mục tĩnh; toàn bộ thao tác chạy trong WalletApp (client) qua các API route.
-import { WalletApp } from "@/components/WalletApp";
+// Gom danh mục tĩnh từ services/* (chạy ở server, chỉ dữ liệu hiển thị) cho layout của màn ví.
 import type { Catalog, Service } from "@/components/types";
 import { SAMPLES } from "@/core/samples";
 import { serviceApis } from "@/services/registry";
@@ -12,7 +11,8 @@ import * as movieData from "@/services/movie/data";
 import * as utilityData from "@/services/utility/data";
 import * as mobileData from "@/services/mobile/data";
 
-function catalog(): Catalog {
+/** Danh mục tĩnh cho giao diện (server): câu mẫu, dịch vụ đã nối, tên hiển thị, kịch bản nhà cung cấp. Không chứa bí mật. */
+export function catalog(): Catalog {
   const payees = Object.fromEntries([busData, movieData, utilityData, mobileData]
     .flatMap((c) => c.verifiedPayees.map((p) => [p.id, p.name] as const)));
   const contactName = (id: string) => mobileData.contacts.find((c) => c.id === id)?.name ?? id;
@@ -38,8 +38,4 @@ function catalog(): Catalog {
     cinemas: movieData.cinemas.map((c) => ({ id: c.id, label: c.name })),
     presets: { bus: BUS_PRESETS, movie: MOVIE_PRESETS, electricity: UTILITY_PRESETS, water: UTILITY_PRESETS, mobile_data: DATA_PRESETS },
   };
-}
-
-export default function Home() {
-  return <WalletApp catalog={catalog()} />;
 }

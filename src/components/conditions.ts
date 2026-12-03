@@ -1,6 +1,6 @@
 // Nhãn lựa chọn trên thẻ ủy quyền và bản tóm tắt điều kiện (thuần, không React: dùng chung cho thẻ, bước đã thu gọn và test).
 import type { Catalog, Conditions, Service } from "./types";
-import { LANGUAGE_LABEL, dayLabel, escalateLabel, vnd } from "./format";
+import { LANGUAGE_LABEL, budgetLabel, dayLabel, escalateLabel } from "./format";
 
 export type Opt = [id: string, label: string];
 
@@ -37,7 +37,7 @@ export function conditionSummary(c: Conditions, catalog: Lookup): SummaryItem[] 
   const add = (key: string, l: string, value: string | undefined | null | false) => { if (value) out.push({ key, label: l, value }); };
   const s = c.service;
   const budget = c.budget as { op?: "lte" | "lt"; amountVnd?: number } | undefined;
-  const budgetText = budget?.amountVnd ? `${budget.op === "lt" ? "Dưới" : "Tối đa"} ${vnd(budget.amountVnd)}` : undefined;
+  const budgetText = budget?.amountVnd ? budgetLabel({ op: budget.op, amountVnd: budget.amountVnd }) : undefined;
   const timeRange = (from: unknown, to: unknown) =>
     typeof from === "string" && typeof to === "string" && !(from === "00:00" && to === "23:59") ? `${from}–${to}` : undefined;
   const escalate = (Array.isArray(c.escalateIf) ? (c.escalateIf as string[]) : []).map(escalateLabel).join(", ");

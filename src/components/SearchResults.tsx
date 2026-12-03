@@ -66,7 +66,7 @@ export function SearchResults({ service, result, selected, onSelect, onCreate, b
 
       {result.escalated && result.escalated.length > 0 && (
         <section className="space-y-2.5" aria-label="Phương án cần bạn quyết định">
-          <h3 className="flex items-center gap-2 text-sm font-semibold text-warning"><Icon name="question" className="size-[18px]" />Cần bạn quyết định (chạm điều kiện “phải hỏi”)</h3>
+          <h3 className="flex items-center gap-2 text-sm font-semibold text-warning"><Icon name="question" className="size-[18px]" />Cần bạn quyết định</h3>
           <ul className="space-y-2.5">
             {result.escalated.map((o) => (
               <OptionCard key={o.id} service={service} option={o} selectable={false} selected={false} onSelect={() => {}}
@@ -106,9 +106,9 @@ export function SearchResults({ service, result, selected, onSelect, onCreate, b
 
       {selectable && !ordered && (
         <div className="flex flex-col gap-3 border-t border-stroke pt-4 sm:flex-row sm:items-center sm:justify-end">
-          <p className={`text-sm sm:mr-auto ${seatError ? "text-warning" : "text-ink-3"}`} role={seatError ? "status" : undefined}>
-            {locked ? "Xác nhận lại giấy ủy quyền để tìm theo điều kiện mới." : seatError ?? "Nhà cung cấp sẽ gửi đơn cuối cho lựa chọn này để ví đối chiếu. Chưa trừ tiền."}
-          </p>
+          {(locked || seatError) ? (
+            <p className="text-sm text-warning sm:mr-auto" role="status">{locked ? "Xác nhận lại giấy ủy quyền để tìm theo điều kiện mới." : seatError}</p>
+          ) : <span className="hidden sm:mr-auto sm:block" />}
           <Button size="lg" className="shrink-0 whitespace-nowrap" busy={busy} disabled={!selected || !!seatError || !!locked} onClick={onCreate} iconEnd="arrowRight">Tạo đơn cuối</Button>
         </div>
       )}
@@ -182,7 +182,7 @@ function WhyFits({ data, pickedSeats, seatError }: { data: Record<string, unknow
     if (f.key === "total" && changed && !seatError) return { ...f, detail: "Trong ngân sách với ghế bạn chọn" };
     return f;
   });
-  return <FitList fits={shown} note="Máy chủ kiểm lại mọi điều kiện khi tạo đơn cuối và trước khi trừ tiền." />;
+  return <FitList fits={shown} />;
 }
 
 function renderOption(service: Service, o: SearchOption): { title: ReactNode; sub: ReactNode; price: ReactNode; priceNote?: ReactNode } {

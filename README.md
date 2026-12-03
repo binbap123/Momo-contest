@@ -58,8 +58,10 @@ pnpm test         # toàn bộ test, gồm cả test ghi nợ trên database tes
   Google AI Studio), rồi chạy lại `pnpm dev`.
 - Muốn có AI dự phòng khi Gemini hết lượt: điền thêm `GROQ_API_KEY` và `GROQ_MODEL` (xem mục **AI tách lệnh và dự phòng Groq** bên dưới).
 - Lần đầu mở trang app tạo một phiên (lưu trong trình duyệt): ví thử nghiệm 5.000.000đ cùng công nợ điện/nước mẫu. Nút **Công cụ**
-  (biểu tượng ống nghiệm, góc trên bên phải) có **Đặt lại dữ liệu mẫu** (giữ phiên, nạp lại số dư, công nợ, ghế; xoá biên nhận
-  và nhật ký chặn) và **Phiên mới** (một ví khác).
+  (biểu tượng ống nghiệm, góc trên bên phải) mở trang `/thu-nghiem`: **Thử nhanh các tình huống** (nhà cung cấp sửa đơn đang thử,
+  danh sách ca nghiệm thu), **Đặt lại dữ liệu mẫu** (giữ phiên, nạp lại số dư, công nợ, ghế; xoá biên nhận và nhật ký chặn),
+  **Thiết kế dữ liệu** (chưa làm) và **Phiên mới** (một ví khác). Nút **Hướng dẫn** mở `/huong-dan` (giải thích cách dùng và nghiệp vụ).
+  Chuyển sang hai trang này rồi quay lại không mất giao dịch đang làm (câu đang gõ, giấy ủy quyền, lựa chọn, đơn, chờ MoMo).
 - Dừng database: `pnpm db:down` (dữ liệu giữ lại); xoá hẳn: `docker compose down -v`.
 - Bộ đánh giá AI tách lệnh và bộ kiểm tra đơn: xem `eval/README.md`.
 
@@ -74,9 +76,9 @@ Luồng có bốn bước, thanh tiến trình ở đầu trang: **Giao việc**
 4. Ví đối chiếu đơn cuối: **KHỚP** thì duyệt bằng ví thử nghiệm hoặc MoMo sandbox; **CẦN LÀM RÕ** / **CHẶN** thì ví nêu lý do,
    điều kiện và thực tế.
 
-Thử gian lận: khi đã có đơn ở bước 4, mở **Công cụ** → **Mô phỏng nhà cung cấp** để đổi đơn như một nhà cung cấp gian lận,
-đóng Công cụ rồi bấm **Kiểm tra lại** hoặc duyệt để xem ví phát hiện. **Thử nhanh các tình huống** (cũng trong Công cụ)
-liệt kê từng ca nghiệm thu và các bước bấm. Biên nhận và nhật ký chặn ở cột bên phải (trên điện thoại: nút **Lịch sử**).
+Thử gian lận: khi đã có đơn ở bước 4, mở **Công cụ** → **Nhà cung cấp sửa đơn** để đổi đơn như một nhà cung cấp gian lận,
+**Quay lại giao dịch** rồi bấm **Kiểm tra lại** hoặc duyệt để xem ví phát hiện. Cũng trên trang Công cụ, **Ca nghiệm thu**
+liệt kê từng ca và các bước bấm. Biên nhận và nhật ký chặn ở cột bên phải (trên điện thoại: nút **Lịch sử**).
 
 ### Nhóm phát triển (Supabase)
 

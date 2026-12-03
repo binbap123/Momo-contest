@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { flowView, reachable, remainingLabel, validity, type FlowInput } from "@/components/flow";
 import { OPTIONAL_KEYS, conditionSummary } from "@/components/conditions";
 import type { Conditions } from "@/components/types";
+import { BUDGET_OP, budgetLabel } from "@/components/format";
 
 const base: FlowInput = { hasDraft: false, confirmed: false, dirty: false, hasResults: false, hasOrder: false, paid: false };
 
@@ -50,9 +51,24 @@ const catalog = {
 const values = (c: Conditions) => Object.fromEntries(conditionSummary(c, catalog).map((i) => [i.key, i.value]));
 
 describe("bản tóm tắt điều kiện", () => {
-  it("giữ phân biệt “tối đa” và “dưới”", () => {
-    expect(values({ service: "bus", budget: { op: "lte", amountVnd: 900_000 } }).budget).toBe("Tối đa 900.000đ");
-    expect(values({ service: "bus", budget: { op: "lt", amountVnd: 900_000 } }).budget).toBe("Dưới 900.000đ");
+  it("giữ phân biệt “tối đa” và “dưới”, hiện bằng ký hiệu", () => {
+    expect(values({ service: "bus", budget: { op: "lte", amountVnd: 900_000 } }).budget).toBe("≤ 900.000đ");
+    expect(values({ service: "bus", budget: { op: "lt", amountVnd: 900_000 } }).budget).toBe("< 900.000đ");
+  });
+
+  it("ký hiệu chỉ là cách hiển thị: không đổi lt thành lte, không đổi dữ liệu, chỉ hai phép dữ liệu hỗ trợ", () => {
+    const c = { service: "bus", budget: { op: "lt", amountVnd: 900_000 } } as const;
+    const before = JSON.stringify(c);
+    expect(budgetLabel(c.budget)).toBe("< 900.000đ");
+    expect(budgetLabel({ op: "lte", amountVnd: 1_500_000 })).toBe("≤ 1.500.000đ");
+    expect(JSON.stringify(c)).toBe(before);
+    expect(Object.keys(BUDGET_OP).sort()).toEqual(["lt", "lte"]);
+    expect(BUDGET_OP.lte).toEqual({ symbol: "≤", name: "tối đa" }); // tên đọc cho trình đọc màn hình
+    expect(BUDGET_OP.lt).toEqual({ symbol: "<", name: "dưới" });
+  });
+
+  it("“tầng dưới” không phải phép so sánh tiền: giữ nguyên chữ", () => {
+    expect(values({ service: "bus", deck: "lower" } as unknown as Conditions).deck).toBe("Tầng dưới");
   });
 
   it("vé xe: có tuyến, giờ, điều kiện phải hỏi; bỏ giá trị mặc định “sao cũng được”", () => {
