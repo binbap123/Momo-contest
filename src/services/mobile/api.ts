@@ -2,6 +2,8 @@
 import type { ServiceApi, NewOrder, SearchOption, SearchResult } from "@/core/service-api";
 import type { MandateRow, OrderRow } from "@/db/schema";
 import { formatVnd } from "@/core/normalize";
+import { unmetSummary } from "@/core/fits";
+import { autoPicked } from "@/core/mandate";
 import { findCarrier, findPackage, findSubscriber, maskMsisdn, describeQuota, subscribers, packages, type DataPackage, type Subscriber } from "./data";
 import { searchDataPackage, type DataConditions, type PackageOption } from "./search";
 import type { DataOrderDetails } from "./rules";
@@ -103,14 +105,16 @@ export const mobileApi: ServiceApi = {
     const excluded = r.excluded.map((e) => ({ id: e.option.id, label: optionLabel(e.option), reasons: e.reasons, data: e.option }));
     if (r.options.length === 0) {
       const none: DataSearchResponse = { status: "none", options: [], recommendedId: null, excluded, subscriber: r.subscriber,
-        message: `Không có gói nào của nhà mạng thuê bao ${r.subscriber.msisdnMasked} đáp ứng đủ yêu cầu.` };
+        message: `Không có gói nào của nhà mạng thuê bao ${r.subscriber.msisdnMasked} đáp ứng đủ yêu cầu.${unmetSummary(r.excluded)}` };
       return none;
     }
     const [best, second] = r.options;
     const tie = second !== undefined && second.priceVnd === best.priceVnd;
     const res: DataSearchResponse = {
       status: tie ? "choose" : "found",
-      message: tie
+      message: tie && autoPicked(c, "package")
+        ? `Có nhiều gói cùng giá ${formatVnd(best.priceVnd)} cho thuê bao ${r.subscriber.msisdnMasked}. Hệ thống chọn sẵn ${best.name} (${best.code}); bạn có thể đổi trước khi tạo đơn.`
+        : tie
         ? `Có nhiều gói cùng giá ${formatVnd(best.priceVnd)} cho thuê bao ${r.subscriber.msisdnMasked}, hãy chọn một gói.`
         : `Đề xuất gói rẻ nhất đáp ứng đủ yêu cầu cho thuê bao ${r.subscriber.msisdnMasked}: ${best.name}, ${formatVnd(best.priceVnd)}.`,
       options: r.options.map(toSearchOption),

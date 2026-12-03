@@ -26,7 +26,14 @@ Quy tắc:
   KHÔNG đặt vào contact_alias (contact_alias chỉ dùng cho gói data). Người dùng chọn từng hóa đơn còn nợ trên thẻ,
   số tiền là tổng hóa đơn. Không ghi budget hay period vào missing.
 - Nếu lệnh yêu cầu nhiều dịch vụ cùng lúc (vd "đóng cả điện lẫn nước"), chọn dịch vụ đầu tiên, vẫn điền place_alias, period_text cho dịch vụ đó,
-  và ghi "multiple_services" vào missing.`;
+  và ghi "multiple_services" vào missing.
+- auto_pick: người dùng có để ví chọn thay một mục không. Mỗi mục một phần tử {target, stance, evidence}; evidence chép NGUYÊN đoạn câu.
+  delegate: cho ví chọn thay, nói theo bất kỳ cách nào ("phim nào cũng được", "bạn quyết định phim giúp mình", "không kén nhà xe",
+  "cứ lấy gói rẻ nhất", "kỳ nào cũng được"). suggest: chỉ hỏi gợi ý, chưa giao quyền ("có phim gì hay?"). forbid: cấm chọn hộ ("đừng chọn hộ tôi").
+  Câu hỏi ("nhà xe nào cũng được à?") KHÔNG phải delegate. Không nói gì về mục đó thì không thêm phần tử (KHÔNG mặc định là delegate).
+  Cho chọn thay một mục không có nghĩa cho chọn mục khác: "phim nào cũng được" chỉ là movie, không phải rạp hay ngày.
+  Mục được chọn thay thì để trống trường tên tương ứng (movie_text, operator_text...) và KHÔNG ghi mục đó vào missing.
+- Không bao giờ đoán điểm đi/đến, ngày, số vé, ngân sách, số điện thoại, mã khách hàng.`;
 
 // ---------------------------------------------------------------- Giới hạn lượt gọi
 

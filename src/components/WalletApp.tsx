@@ -5,7 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useEffectEvent, useR
 import { usePathname, useRouter } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
-import type { Catalog, Conditions, Confirmed, MandateDraft, Order, SearchResult, Service, SessionState } from "./types";
+import type { Catalog, Conditions, Confirmed, MandateDraft, Order, ReplyResponse, SearchResult, Service, SessionState } from "./types";
 import { FIELD_LABEL, SERVICE_LABEL, dateTime, vnd } from "./format";
 import { api } from "./api";
 import { MandateCard } from "./MandateCard";
@@ -243,7 +243,7 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
     if (!sessionId || !turn || !next || next.service === null) return;
     setParsing(true);
     const r = await api<MandateDraft>("/api/mandate/manual", { sessionId, service: next.service, text: turn.text,
-      prefill: { placeId: next.placeId, period: next.period ?? null } });
+      prefill: { placeId: next.placeId, period: next.period ?? null, ...(next.pick ? { pick: next.pick } : {}) } });
     setParsing(false);
     if ("error" in r) { setParseError({ message: r.error, manual: true }); return; }
     setParseError(null);
@@ -257,6 +257,25 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
   const pendingNext = turn?.index === 1 && turn.next?.service ? turn.next.service : null;
   const nextPlaceId = turn?.next?.service ? turn.next.placeId : undefined;
   const nextPlace = nextPlaceId ? catalog.places.find((p) => p.id === nextPlaceId)?.label.split(" · ")[0] : undefined;
+
+  /** Câu trả lời bổ sung trên thẻ nháp: máy chủ cập nhật đúng mục câu đó nói tới (hoặc giao quyền tự chọn cho mục ví đang hỏi).
+   *  Không cập nhật gì thì trả lời nhắn để hiện dưới ô trả lời; có cập nhật thì dựng lại thẻ với điều kiện mới. */
+  async function reply(text: string, conditions: Conditions, missing: string[], offered: string[]): Promise<string | null> {
+    if (!sessionId || !draft) return null;
+    const r = await api<ReplyResponse>("/api/mandate/reply", { sessionId, mandateId: draft.mandateId, text, conditions, missing,
+      ...(offered.length ? { offered } : {}) });
+    if ("error" in r) return r.error;
+    if (r.note && !r.corrections.length && !r.autoNote) return r.note;
+    const changed = new Set(r.corrections.map((x) => x.field));
+    setDraft((d) => d && d.mandateId === draft.mandateId ? {
+      ...d, conditions: r.conditions, missing: r.missing, rev: (d.rev ?? 0) + 1,
+      assumptions: d.assumptions.filter((k) => !changed.has(k) && r.conditions[k] !== undefined),
+      clarify: { ...Object.fromEntries(Object.entries(d.clarify ?? {}).filter(([k]) => r.missing.includes(k))), ...r.clarify },
+      corrections: [...(d.corrections ?? []).filter((x) => !changed.has(x.field)), ...r.corrections],
+      autoNote: r.autoNote, replyNote: r.note,
+    } : d);
+    return null;
+  }
 
   async function confirm(conditions: Conditions) {
     if (!sessionId || !draft) return;
@@ -536,7 +555,7 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
               summary={confirmed && <ConfirmedSummary confirmed={confirmed} catalog={catalog} />}>
               {turn && <TurnNotice turn={turn} service={draft.conditions.service as Service | undefined} busy={parsing} onNext={nextTurn}
                 nothingToPay={!!draft.billNotice?.nothingToPay} />}
-              <MandateCard key={`${flow}-${draft.mandateId}`} draft={draft} confirmed={confirmed} catalog={catalog} sessionId={sessionId}
+              <MandateCard key={`${flow}-${draft.mandateId}-${draft.rev ?? 0}`} onReply={reply} draft={draft} confirmed={confirmed} catalog={catalog} sessionId={sessionId}
                 busy={confirming} error={confirmError?.message ?? null} errorKeys={confirmError?.keys} onConfirm={confirm} onDirtyChange={setMandateDirty}
                 next={pendingNext ? { label: `Kiểm tra hóa đơn ${SERVICE_LABEL[pendingNext].toLowerCase()}${nextPlace ? ` ${nextPlace}` : ""}`,
                   service: pendingNext, onClick: nextTurn, busy: parsing } : undefined} />

@@ -1,7 +1,7 @@
 // Tìm gói data theo giấy ủy quyền đã xác nhận. Hàm so khớp gói dùng chung cho tìm gói và bộ kiểm tra (rules.ts),
 // để "gói bị loại khi tìm" và "gói bị chặn ở đơn cuối" luôn cùng một lý do (ca DATA-04, DATA-06).
 import type { z } from "zod";
-import type { DataCond } from "@/core/mandate";
+import { autoPicked, type DataCond } from "@/core/mandate";
 import { formatVnd } from "@/core/normalize";
 import { budgetFit, type Fit } from "@/core/fits";
 import {
@@ -40,19 +40,30 @@ export function eligibilityMismatches(pkg: DataPackage, sub: Subscriber): Mismat
 /** Dung lượng cả kỳ của gói (GB). */
 const totalGb = (p: Pick<DataPackage, "allocation" | "gb" | "days">) => (p.allocation === "daily" ? p.gb * p.days : p.gb);
 
-/** Gói có đáp ứng nhu cầu đã xác nhận không: dung lượng, thời hạn, loại mạng, phạm vi. Không xét giá và gia hạn. */
+/** Nhu cầu đã xác nhận, viết thành câu; null khi người dùng không yêu cầu dung lượng (đã giao ví tự chọn gói). */
+export function needLabel(cond: Pick<DataConditions, "gb" | "days" | "allocation">): string | null {
+  if (cond.gb === null) return cond.days !== null ? `dùng được ${cond.days} ngày` : null;
+  const span = cond.days !== null ? ` trong ${cond.days} ngày` : "";
+  return cond.allocation === "daily" ? `${cond.gb} GB/ngày${span}` : `Tổng ${cond.gb} GB${span}`;
+}
+
+/** Gói có đáp ứng nhu cầu đã xác nhận không: dung lượng, thời hạn, loại mạng, phạm vi. Không xét giá và gia hạn.
+ * Trường null (người dùng không yêu cầu, đã giao ví tự chọn gói) thì không xét; mọi điều kiện người dùng có nói vẫn giữ. */
 export function needMismatches(pkg: DataPackage, cond: DataConditions): Mismatch[] {
   const out: Mismatch[] = [];
-  const need = cond.allocation === "daily" ? `${cond.gb} GB/ngày trong ${cond.days} ngày` : `Tổng ${cond.gb} GB trong ${cond.days} ngày`;
-  // "Mỗi ngày ít nhất X GB": gói theo ngày cần >= X GB/ngày; gói toàn kỳ cần đủ X GB cho từng ngày của thời gian cần dùng.
-  const enough = cond.allocation === "daily"
-    ? (pkg.allocation === "daily" ? pkg.gb >= cond.gb : pkg.gb >= cond.gb * cond.days)
-    : totalGb(pkg) >= cond.gb;
-  if (!enough) {
-    out.push({ rule: "D5", field: "package.quota", expected: need, actual: describeQuota(pkg),
-      reason: `Gói ${pkg.code} chỉ có ${lowerFirst(describeQuota(pkg))}, không đủ ${lowerFirst(need)}.` });
+  const need = needLabel(cond);
+  if (cond.gb !== null && need) {
+    // "Mỗi ngày ít nhất X GB": gói theo ngày cần >= X GB/ngày; gói toàn kỳ cần đủ X GB cho từng ngày của thời gian cần dùng
+    // (không nói số ngày thì tính một ngày). Không nói "mỗi ngày": tổng dung lượng cả kỳ của gói phải đủ X GB.
+    const enough = cond.allocation === "daily"
+      ? (pkg.allocation === "daily" ? pkg.gb >= cond.gb : pkg.gb >= cond.gb * (cond.days ?? 1))
+      : totalGb(pkg) >= cond.gb;
+    if (!enough) {
+      out.push({ rule: "D5", field: "package.quota", expected: need, actual: describeQuota(pkg),
+        reason: `Gói ${pkg.code} chỉ có ${lowerFirst(describeQuota(pkg))}, không đủ ${lowerFirst(need)}.` });
+    }
   }
-  if (pkg.days < cond.days) {
+  if (cond.days !== null && pkg.days < cond.days) {
     out.push({ rule: "D6", field: "package.days", expected: `≥ ${cond.days} ngày`, actual: formatDuration(pkg),
       reason: `Gói ${pkg.code} chỉ dùng được ${formatDuration(pkg)}, cần ${cond.days} ngày.` });
   }
@@ -95,12 +106,16 @@ export type PackageOption = {
 
 /** Các điều kiện đã dặn mà gói đạt, ghi giá trị thực tế. */
 function dataFits(p: DataPackage, cond: DataConditions, sub: Subscriber): Fit[] {
-  const need = cond.allocation === "daily" ? `${cond.gb} GB/ngày` : `tổng ${cond.gb} GB`;
+  const need = cond.gb === null ? null : cond.allocation === "daily" ? `${cond.gb} GB/ngày` : `tổng ${cond.gb} GB`;
+  const auto = autoPicked(cond, "package");
   return [
-    { key: "carrier", label: "Nhà mạng", detail: `${findCarrier(p.carrierId)?.name ?? p.carrierId}, nhận diện từ đầu số ${maskMsisdn(sub.msisdn)}` },
+    { key: "carrier", label: "Nhà mạng", detail: sub.id.startsWith("tel:")
+      ? `${findCarrier(p.carrierId)?.name ?? p.carrierId}, đoán theo đầu số ${maskMsisdn(sub.msisdn)} (số ngoài danh bạ, kiểm tra nếu đã chuyển mạng)`
+      : `${findCarrier(p.carrierId)?.name ?? p.carrierId}, theo danh bạ thuê bao ${maskMsisdn(sub.msisdn)}` },
     { key: "eligible", label: "Thuê bao", detail: `${sub.type === "postpaid" ? "Trả sau" : "Trả trước"}${p.network === "5g" ? ", hỗ trợ 5G" : ""}, đăng ký được gói này` },
-    { key: "quota", label: "Dung lượng", detail: `${describeQuota(p)}, đủ ${need}` },
-    { key: "days", label: "Thời hạn", detail: `${formatDuration(p)} ≥ ${cond.days} ngày cần dùng` },
+    { key: "quota", label: "Dung lượng", detail: need ? `${describeQuota(p)}, đủ ${need}` : `${describeQuota(p)} (bạn không yêu cầu dung lượng)` },
+    { key: "days", label: "Thời hạn", detail: cond.days !== null ? `${formatDuration(p)} ≥ ${cond.days} ngày cần dùng` : `${formatDuration(p)} (bạn không yêu cầu thời hạn)` },
+    ...(auto ? [{ key: "auto", label: "Chọn gói", detail: "Hệ thống tự chọn theo yêu cầu của bạn: rẻ nhất trong các gói đạt điều kiện" }] : []),
     ...(cond.network !== "any" ? [{ key: "network", label: "Mạng", detail: `${NET[p.network]}, đúng yêu cầu` }] : []),
     { key: "renew", label: "Gia hạn", detail: "Mua một lần, hết gói thì dừng" },
     budgetFit(p.priceVnd, cond.budget),

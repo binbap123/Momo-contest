@@ -12,7 +12,7 @@ export type MandateDraft = {
   choices: Record<string, Choice[]>;
   rawText: string;
   /** Lệnh có nhiều dịch vụ: lượt còn lại sau thẻ này (service null = dịch vụ khác loại, giao việc riêng). */
-  followUp?: { service: "electricity" | "water"; placeId?: string; period?: string | null } | { service: null };
+  followUp?: { service: "electricity" | "water"; placeId?: string; period?: string | null; pick?: "one" | "all" } | { service: null };
   /** Điện/nước: kết quả tra khi không chọn sẵn được hóa đơn (kỳ đã trả, kỳ không có, hết hóa đơn). */
   billNotice?: { message: string; nothingToPay: boolean; suggest?: string };
   /** Đối chiếu với câu gốc: trường cần người dùng chốt -> câu hỏi riêng (và gợi ý một chạm nếu có). */
@@ -21,6 +21,20 @@ export type MandateDraft = {
   corrections?: { field: string; message: string }[];
   /** Trường lấy theo mặc định của ví vì người dùng không dặn. */
   defaults?: string[];
+  /** Điện/nước: "one" = người dùng cho ví chọn một kỳ, "all" = trả hết các kỳ còn nợ. */
+  billPick?: "one" | "all";
+  /** Ví đã tự chọn theo quyền người dùng giao (vd kỳ hóa đơn nào): nêu để người dùng xem lại. */
+  autoNote?: string;
+  /** Lời nhắn sau câu trả lời bổ sung gần nhất (chỉ ở giao diện). */
+  replyNote?: string;
+  /** Đổi khi câu trả lời bổ sung cập nhật bản nháp, để dựng lại thẻ (chỉ ở giao diện). */
+  rev?: number;
+};
+
+/** /api/mandate/reply: điều kiện sau câu trả lời bổ sung. note: ví chưa cập nhật gì và nói lý do. */
+export type ReplyResponse = {
+  conditions: Conditions; missing: string[]; corrections: { field: string; message: string }[];
+  clarify: Record<string, { question: string }>; note?: string; autoNote?: string;
 };
 
 export type Confirmed = { mandateId: string; version: number; status: string; expiresAt: string; conditions: Conditions };
@@ -33,7 +47,8 @@ export type SearchResult = {
   status: "found" | "choose" | "none" | "stop";
   message: string;
   options: SearchOption[];
-  recommendedId?: string | null;                                     // gói data
+  recommendedId?: string | null;                                     // gói data; xe/phim khi người dùng cho ví tự chọn
+  recommendNote?: string;                                             // xe/phim: ví chọn theo quy tắc nào
   escalated?: SearchOption[];                                         // vé xe/phim: chuyến, suất phải hỏi (XE-02)
   excluded?: { id?: string; tripId?: string; showId?: string; label: string; reasons: Mismatch[]; data?: Record<string, unknown> }[];
   subscriber?: { id: string; carrierId: string; carrierName: string; msisdnMasked: string }; // gói data: số nhận và nhà mạng

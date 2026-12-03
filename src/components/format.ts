@@ -75,4 +75,5 @@ export const FIELD_LABEL: Record<string, string> = {
   placeId: "Địa điểm", period: "Kỳ hóa đơn", billCodes: "Hóa đơn cần trả",
   contactId: "Người nhận data", subscriberId: "Số thuê bao", days: "Số ngày", allocation: "Cách tính dung lượng", gb: "Dung lượng (GB)",
   network: "Loại mạng", autoRenew: "Gia hạn", scope: "Phạm vi", escalateIf: "Dặn phải hỏi",
+  arriveBy: "Đến nơi trước", prefer: "Ưu tiên khi có nhiều lựa chọn", genres: "Thể loại", excludeGenres: "Trừ thể loại", autoPick: "Hệ thống tự chọn",
 };

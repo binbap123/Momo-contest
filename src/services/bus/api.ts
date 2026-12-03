@@ -4,18 +4,23 @@ import type { Tx } from "@/db";
 import { seatBookings, type MandateRow, type OrderRow } from "@/db/schema";
 import type { NewOrder, SearchOption, SearchResult, ServiceApi } from "@/core/service-api";
 import { formatVnd } from "@/core/normalize";
-import { dateVN } from "@/core/fits";
+import { dateVN, unmetSummary } from "@/core/fits";
 import {
   type Seat, type Trip, DECK_LABEL, isAdjacentGroup, layoutById, operatorById, seatLabel, seatOf,
   showIdOf, tripById, trips,
 } from "./data";
-import { type BusConditions, type BusSearch, type TripOption, checkBusSeatChoice, parseBusOptionId, searchBus, seatGroups } from "./search";
+import {
+  type BusConditions, type BusSearch, type TripOption, checkBusSeatChoice, parseBusOptionId, recommendsTrip, searchBus, seatGroups,
+} from "./search";
 import type { BusOrderDetails } from "./rules";
 
 /** Kết quả tìm chuyến: thêm chuyến phải hỏi và chuyến bị loại kèm lý do để giao diện cho xem. */
 export type BusSearchResponse = SearchResult & {
   escalated: SearchOption[];
   excluded: BusSearch["excluded"];
+  /** Có quyền tự chọn nhà xe hoặc ưu tiên: chuyến đề xuất và lý do ngắn; người dùng vẫn đổi được. */
+  recommendedId?: string | null;
+  recommendNote?: string;
 };
 
 function busCond(m: MandateRow): BusConditions | null {
@@ -62,6 +67,11 @@ function message(c: BusConditions, r: BusSearch): { status: SearchResult["status
       + `giường ${o.seats.join(", ")}, tổng ${formatVnd(o.totalVnd)}.` };
   }
   if (r.options.length > 1) {
+    if (recommendsTrip(c)) {
+      const o = r.options[0];
+      return { status: "choose", message: `Có ${r.options.length} chuyến ${route} đạt đủ điều kiện. Hệ thống chọn sẵn chuyến ${o.departAt} của `
+        + `${o.operatorName} (${PREFER_NOTE[c.prefer ?? "earliest"]}), tổng ${formatVnd(o.totalVnd)}. Bạn có thể đổi trước khi tạo đơn.` };
+    }
     return { status: "choose", message: `Có ${r.options.length} chuyến ${route} đáp ứng đủ điều kiện. Hãy chọn một chuyến.` };
   }
   if (r.escalated.length) {
@@ -71,8 +81,10 @@ function message(c: BusConditions, r: BusSearch): { status: SearchResult["status
     return { status: "stop", message: `Không còn chuyến nào trước ${after} đáp ứng đủ điều kiện. Còn chuyến sau ${after}: ${list}. `
       + `Bạn đã dặn phải hỏi trước. Nếu đồng ý đi chuyến này, hãy sửa điều kiện trên giấy ủy quyền và xác nhận lại.` };
   }
-  return { status: "none", message: `Không có chuyến ${route} nào đáp ứng đủ điều kiện. Xem lý do từng chuyến bên dưới.` };
+  return { status: "none", message: `Không có chuyến ${route} nào đáp ứng đủ điều kiện.${unmetSummary(r.excluded)}` };
 }
+
+const PREFER_NOTE = { cheapest: "rẻ nhất", earliest: "sớm nhất", latest: "muộn nhất" } as const;
 
 /** Kịch bản sửa đơn có sẵn cho bảng nhà cung cấp (đặc tả mục 7.4 và mục 8). */
 const minutes = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
@@ -173,6 +185,8 @@ export const busApi: ServiceApi = {
       options: r.options.map(toSearchOption),
       escalated: r.escalated.map(toSearchOption), // XE-02: hiện để người dùng quyết định, không tạo đơn được
       excluded: r.excluded,
+      ...(recommendsTrip(c) && r.options.length
+        ? { recommendedId: r.options[0].id, recommendNote: `Hệ thống chọn: ${PREFER_NOTE[c.prefer ?? "earliest"]} trong các chuyến đạt điều kiện` } : {}),
     };
     return res;
   },

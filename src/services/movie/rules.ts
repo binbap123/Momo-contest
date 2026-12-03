@@ -86,6 +86,8 @@ export const movieRules: Rule[] = [
   },
   // M2 phim, M3 phạm vi rạp, M5 giờ chiếu, M6 phiên bản ngôn ngữ (PH-01): dùng chung phép so với bước tìm
   showRule("M2"),
+  // M18: phạm vi thể loại khi người dùng giao ví tự chọn phim (nhà cung cấp đổi sang phim ngoài phạm vi -> CHẶN)
+  showRule("M18"),
   showRule("M3"),
   // M17: suất đã bắt đầu chiếu (so với lúc kiểm tra; pay() chạy lại ngay trước khi trừ tiền)
   (ctx) => {

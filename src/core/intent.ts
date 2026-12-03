@@ -442,6 +442,11 @@ export function applyIntent(draft: Draft, text: string): Draft & { intent: Inten
     }
   }
 
+  // Quyền tự chọn (core/autopick.ts, đọc ở normalizeRaw): câu hỏi làm rõ và bằng chứng; mặc định của ví (không phải lời người dùng).
+  for (const [k, cl] of Object.entries(draft.auto?.clarify ?? {})) report.clarify[k] ??= cl;
+  report.checks.push(...(draft.auto?.checks ?? []));
+  for (const k of draft.defaults ?? []) if (!report.defaults.includes(k)) report.defaults.push(k);
+
   return { ...draft, conditions: c, missing: [...missing], assumptions: [...assumptions],
     ...(Object.keys(choices).length ? { choices } : {}), intent: report };
 }

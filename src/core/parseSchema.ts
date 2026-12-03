@@ -12,7 +12,13 @@ export const SERVICE_VALUES = ["bus", "movie", "electricity", "water", "mobile_d
 type FieldSpec =
   | { kind: "enum"; values: readonly string[]; nullable: false; description?: string }
   | { kind: "string" | "integer"; nullable: true; description?: string }
-  | { kind: "string_array"; nullable: false; description?: string };
+  | { kind: "string_array"; nullable: false; description?: string }
+  /** Mảng object phẳng, mọi thuộc tính bắt buộc (strict của Groq đòi vậy); trường thiếu trong đầu ra cũ = mảng rỗng. */
+  | { kind: "object_array"; nullable: false; optional: true; description?: string;
+      props: Record<string, { kind: "enum"; values: readonly string[]; description?: string } | { kind: "string"; nullable: true; description?: string }> };
+
+export const AUTO_PICK_TARGETS = ["operator", "movie", "cinema", "package", "period", "any"] as const;
+export const AUTO_PICK_STANCES = ["delegate", "suggest", "forbid"] as const;
 
 const text = (description?: string): FieldSpec => ({ kind: "string", nullable: true, ...(description ? { description } : {}) });
 
@@ -35,6 +41,16 @@ export const PARSE_FIELDS: Record<keyof ParsedRaw, FieldSpec> = {
   contact_alias: text(), data_text: text(), renew_text: text(),
   escalate_text: text("Điều người dùng dặn phải hỏi lại trước khi chọn, chép nguyên: \"Sau 21 giờ thì hỏi tôi\", \"quá 22h thì báo mình\"."),
   missing: { kind: "string_array", nullable: false },
+  auto_pick: { kind: "object_array", nullable: false, optional: true,
+    description: "Thái độ của người dùng với việc để ví chọn thay từng mục. Chỉ ghi khi câu có nói; không có thì mảng rỗng.",
+    props: {
+      target: { kind: "enum", values: AUTO_PICK_TARGETS, description: "operator=nhà xe, movie=phim, cinema=rạp, package=gói data, period=kỳ hóa đơn, any=nói chung không rõ mục" },
+      stance: { kind: "enum", values: AUTO_PICK_STANCES, description: "delegate=cho ví chọn thay; suggest=chỉ hỏi gợi ý, chưa giao quyền; forbid=cấm ví chọn hộ" },
+      evidence: { kind: "string", nullable: true, description: "Chép NGUYÊN đoạn câu người dùng thể hiện thái độ đó" },
+    } },
+  genre_text: text("Vé phim: thể loại người dùng muốn hoặc loại trừ, chép nguyên: \"phim hoạt hình\", \"trừ phim kinh dị\"."),
+  prefer_text: text("Ưu tiên khi chọn (không phải điều kiện bắt buộc), chép nguyên: \"rẻ nhất\", \"suất sớm nhất\", \"ưu tiên rẻ\"."),
+  arrive_text: text("Vé xe: giờ phải đến nơi, chép nguyên: \"đến trước 8 giờ\". Không phải giờ khởi hành."),
 };
 
 export const PARSE_REQUIRED = ["service", "missing"] as const;
@@ -48,6 +64,9 @@ function geminiField(f: FieldSpec): Schema {
     case "string": return { type: Type.STRING, nullable: true, ...d };
     case "integer": return { type: Type.INTEGER, nullable: true, ...d };
     case "string_array": return { type: Type.ARRAY, items: { type: Type.STRING }, ...d };
+    case "object_array": return { type: Type.ARRAY, ...d, items: { type: Type.OBJECT,
+      properties: Object.fromEntries(Object.entries(f.props).map(([k, p]) => [k, geminiField({ ...p, nullable: p.kind === "string" } as FieldSpec)])),
+      required: Object.keys(f.props) } };
   }
 }
 
@@ -69,6 +88,9 @@ function jsonField(f: FieldSpec): JsonSchema {
     case "string": return { type: ["string", "null"], ...d };
     case "integer": return { type: ["integer", "null"], ...d };
     case "string_array": return { type: "array", items: { type: "string" }, ...d };
+    case "object_array": return { type: "array", ...d, items: { type: "object",
+      properties: Object.fromEntries(Object.entries(f.props).map(([k, p]) => [k, jsonField({ ...p, nullable: p.kind === "string" } as FieldSpec)])),
+      required: Object.keys(f.props), additionalProperties: false } };
   }
 }
 
@@ -88,12 +110,16 @@ export function parseJsonSchema({ strict }: { strict: boolean }): JsonSchema {
 
 // ---------------------------------------------------------------- Kiểm tra lúc chạy
 
-function zodField(f: FieldSpec) {
+function zodField(f: FieldSpec): z.ZodType {
   switch (f.kind) {
     case "enum": return z.enum(f.values as [string, ...string[]]);
     case "string": return z.string().nullable().optional();
     case "integer": return z.number().int().nullable().optional();
     case "string_array": return z.array(z.string());
+    // Mục lạ (target/stance ngoài danh sách) làm hỏng cả mảng thì bỏ cả mảng thay vì báo lỗi hợp đồng:
+    // thiếu thông tin tự chọn chỉ làm ví hỏi lại, không nguy hiểm; còn các trường chính vẫn kiểm chặt.
+    case "object_array": return z.array(z.object(Object.fromEntries(Object.entries(f.props).map(([k, p]) => [k,
+      p.kind === "enum" ? z.enum(p.values as [string, ...string[]]) : z.string().nullable().optional()])))).nullable().optional().catch(undefined);
   }
 }
 
