@@ -3,6 +3,8 @@
 // Các bước đã xong thu gọn thành bản tóm tắt nhưng vẫn mount (giữ form, lựa chọn, đơn và polling MoMo).
 import { createContext, useCallback, useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import Image from "next/image";
+import Link from "next/link";
 import type { Catalog, Conditions, Confirmed, MandateDraft, Order, SearchResult, Service, SessionState } from "./types";
 import { FIELD_LABEL, SERVICE_LABEL, dateTime, vnd } from "./format";
 import { api } from "./api";
@@ -447,7 +449,11 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
     <div className="flex flex-1 flex-col">
       <header className="sticky top-0 z-30 border-b border-stroke bg-surface/95 backdrop-blur supports-[backdrop-filter]:bg-surface/80">
         <div className="mx-auto flex h-16 max-w-6xl items-center gap-2.5 px-4 sm:gap-3">
-          <div aria-hidden className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-brand-600 text-sm font-bold text-white shadow-e2 sm:size-10 sm:text-base">Ví</div>
+          {/* Logo: về trang giao dịch bằng điều hướng nội bộ (giữ mã luồng, không tải lại trang, không mất đơn hay theo dõi MoMo) */}
+          <Link href={returnHref} aria-label="Về trang giao dịch"
+            className="shrink-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600">
+            <Image src="/vi-uy-quyen.svg" alt="" width={40} height={40} unoptimized priority className="size-9 sm:size-10" />
+          </Link>
           <div className="min-w-0 flex-1">
             {/* Tiêu đề trang chính là h1 ở màn giao dịch; trang con có h1 riêng nên ở đây chỉ là tên ứng dụng */}
             {/* Màn nhỏ: chỉ còn logo "Ví" và nhãn Thử nghiệm (tên vẫn có cho trình đọc màn hình) để header không chồng chữ */}
@@ -501,7 +507,7 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
             open={open[1] || !draft} onToggle={draft ? () => toggle(1) : undefined} toggleLabels={["Thu gọn", "Sửa yêu cầu"]}
             summary={draft && <p className="text-[15px] leading-relaxed text-ink">“{draft.rawText || "(nhập tay)"}”</p>}>
             <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
-              <TaskComposer ref={composer} samples={catalog.samples} busy={parsing} ready={!!sessionId} onSubmit={() => void submit()} />
+              <TaskComposer ref={composer} busy={parsing} ready={!!sessionId} onSubmit={() => void submit()} />
 
               {parseError && (
                 <Notice tone={parseError.manual ? "amber" : "red"} live="assertive"
