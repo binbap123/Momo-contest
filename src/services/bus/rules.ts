@@ -5,6 +5,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { seatBookings, type OrderRow } from "@/db/schema";
 import type { LiveHooks, Rule, Violation } from "@/core/verify";
 import { formatVnd } from "@/core/normalize";
+import { consentWaives } from "@/core/seat-consent";
 import {
   type Layout, type Seat, type Trip, layoutById, salesClosed, operatorById, operators, seatLabel, seatOf, showIdOf, tripById,
 } from "./data";
@@ -57,6 +58,8 @@ const tripRule = (code: string): Rule => (ctx) => {
 const seatRule = (code: string): Rule => (ctx) => {
   const s = scope(ctx);
   const m = s && seatMismatches(s.c, s.layout, s.seats).find((x) => x.rule === code);
+  // Người dùng đã đồng ý đổi đúng các giường đang có trên đơn (đúng phiên bản giấy ủy quyền): quy tắc vị trí này được miễn.
+  if (m && consentWaives(ctx.mandate, ctx.order, code, showIdOf(s.trip.id, s.d.date!), s.d.seats!)) return null;
   return m ? block(m) : null;
 };
 

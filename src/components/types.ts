@@ -71,7 +71,7 @@ export type PayResponse = PayBase & MomoMeta;
 
 /** /api/pay/momo: mở trang MoMo, hoặc trả status như /api/pay khi đơn không qua kiểm tra. */
 export type MomoStartResponse =
-  | { status: "REDIRECT"; payUrl: string; momoOrderId: string }
+  | { status: "REDIRECT"; payUrl: string; momoOrderId: string; resumed?: boolean }
   | { status: "MOMO_UNAVAILABLE"; message: string }
   | Exclude<PayResponse, { status: "PAID" } | { status: "INSUFFICIENT_FUNDS" }>;
 /** /api/pay/momo/status: đang chờ, thất bại, hoặc kết quả ghi biên nhận (kèm hoàn tiền nếu ví chặn). */
@@ -101,4 +101,32 @@ export type Catalog = {
   movies: Choice[];                          // vé phim: mã phim -> tên phim
   cinemas: Choice[];                         // vé phim: mã rạp -> tên rạp
   presets: Partial<Record<Service, Record<string, string>>>;
+};
+
+// ------------------------------------------------------------------ Giao dịch đang làm (lưu theo phiên, core/session-flow.ts)
+
+/** Sửa chưa xác nhận trên thẻ ủy quyền (giữ khi tải lại trang / mở lại trình duyệt). */
+export type CardEdits = { mandateId: string; c: Conditions; touched: string[]; phone: string };
+/** Người dùng đã bấm "Có, đổi ghế" cho đúng lựa chọn này (gửi kèm khi tạo đơn; máy chủ kiểm lại). */
+export type SeatConsentUi = { optionId: string; seats: string[]; rules: string[]; note: string };
+/** Lượt của lệnh "đóng cả điện lẫn nước" (đặc tả 4.3). */
+export type TurnState = { index: 1 | 2; next?: MandateDraft["followUp"]; text: string };
+/** Bản nháp giao diện của giao dịch đang làm. Phân biệt với dữ liệu đã xác nhận (đọc lại từ máy chủ mỗi lần mở). */
+export type FlowUi = {
+  v: 1;
+  text: string;                       // câu đang gõ ở ô giao việc
+  draft?: MandateDraft | null;        // phản hồi tách lệnh (ô AI tự hiểu, thông báo hóa đơn, lượt điện + nước)
+  edits?: CardEdits | null;           // sửa chưa xác nhận trên thẻ
+  selected?: string | null;           // lựa chọn ở bước 3 (chuyến/suất + ghế, gói, hóa đơn)
+  consent?: SeatConsentUi | null;     // đồng ý đổi ghế, chưa tạo đơn
+  turn?: TurnState | null;
+  open?: Record<1 | 2 | 3 | 4, boolean>;
+  reselect?: boolean;                 // đã quay lại bước 3 từ bước 4 để chọn lại
+};
+export type MandateView = Confirmed & { rawText: string; missing: string[]; clarify?: MandateDraft["clarify"] };
+export type PendingMomo = { momoOrderId: string; payUrl: string; orderId: string; orderVersion: number; amountVnd: number; createdAt: string };
+export type FlowSnapshot = {
+  epoch: number; revision: number; tabId: string | null; updatedAt: string; ui: FlowUi | null;
+  mandate: MandateView | null; order: (Order & { seatConsent?: unknown }) | null; paid: boolean;
+  momo: PendingMomo | null; momoPending: boolean;
 };

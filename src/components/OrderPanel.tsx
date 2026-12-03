@@ -1,7 +1,13 @@
 "use client";
 // Đơn cuối, kiểm tra trước duyệt, duyệt chi (đặc tả mục 7.4, 7.5) và bảng nhà cung cấp mô phỏng để giám khảo sửa đơn.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import type { Catalog, MomoStartResponse, MomoStatusResponse, Order, PayResponse, Service, Verdict, VerifyResponse, Violation } from "./types";
+import type { Catalog, MomoStartResponse, MomoStatusResponse, Order, PayResponse, PendingMomo, Receipt, Service, Verdict, VerifyResponse, Violation } from "./types";
+
+/** Biên nhận trả qua MoMo: mã giao dịch MoMo ghi trong details.payment của đơn. */
+function receiptMomo(r: Receipt): { transId: string; momoOrderId: string } | null {
+  const p = r.details?.payment as { method?: string; transId?: string; momoOrderId?: string } | undefined;
+  return p?.method === "momo" && p.momoOrderId ? { transId: String(p.transId ?? ""), momoOrderId: p.momoOrderId } : null;
+}
 import { DETAIL_LABEL, SERVICE_LABEL, detailValue, vnd } from "./format";
 import { api } from "./api";
 import { Badge, Button, ButtonLink, Notice, SectionTitle, Spinner, VerdictBanner, ViolationList } from "./ui";
@@ -12,10 +18,10 @@ type Compare = { before: Order; after: Order; note: string };
 /** Như core/verify decide(): CHẶN thắng CẦN LÀM RÕ (dùng khi máy chủ cũ chưa trả verdict). */
 const decide = (vs: Violation[]): Verdict => vs.some((v) => v.level === "BLOCK") ? "BLOCK" : vs.some((v) => v.level === "CLARIFY") ? "CLARIFY" : "MATCH";
 /** Kết quả gần nhất của bảng nhà cung cấp (trước/sau, thông báo). Giữ ở WalletApp để không mất khi rời trang Công cụ. */
-export type SupplierView = { compare: Compare | null; msg: { tone: "red" | "green" | "blue"; text: string } | null };
+export type SupplierView = { compare: Compare | null; msg: { tone: "red" | "green" | "blue"; text: string; reload?: boolean } | null };
 
 export function OrderPanel({ sessionId, initial, service, catalog, onWalletChange, mandateDirty = false, mandateExpired = false,
-  supplierSent = null, onSupplierSeen, onMomoWait }: {
+  supplierSent = null, onSupplierSeen, onMomoWait, initialMomo = null, receipt = null, selectionChanged = false }: {
   sessionId: string; initial: Order; service: Service; catalog: Catalog; onWalletChange: () => void;
   /** Người dùng đang sửa giấy ủy quyền (chưa xác nhận lại): kết quả kiểm tra hiện tại theo điều kiện cũ, chưa cho duyệt. */
   mandateDirty?: boolean;
@@ -26,16 +32,27 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
   onSupplierSeen?: () => void;
   /** Báo nơi gọi khi bắt đầu / thôi chờ MoMo (để không đổi phiên lúc đang chờ). */
   onMomoWait?: (waiting: boolean) => void;
+  /** Giao dịch MoMo đã tạo cho đơn này mà chưa có kết quả (mở lại trang / trình duyệt): tra tiếp đúng giao dịch đó. */
+  initialMomo?: PendingMomo | null;
+  /** Biên nhận đã có của đơn (mở lại sau khi đã trả, kể cả MoMo báo về lúc tab đóng). */
+  receipt?: Receipt | null;
+  /** Đã quay lại bước 3 và chọn khác đơn này: phải tạo lại đơn cuối trước khi duyệt. */
+  selectionChanged?: boolean;
 }) {
   const [order, setOrder] = useState<Order>(initial);          // bản ví đang nhìn thấy
   const [check, setCheck] = useState<VerifyResponse | null>(null);
   const [checking, setChecking] = useState(false);
   const [paying, setPaying] = useState(false);
-  const [pay, setPay] = useState<PayResponse | null>(null);
+  const [pay, setPay] = useState<PayResponse | null>(() => receipt ? { status: "ALREADY_PAID", transaction: receipt,
+    ...(receiptMomo(receipt) ? { momo: receiptMomo(receipt)! } : {}) } : null);
   const [walletCompare, setWalletCompare] = useState<Compare | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Thanh toán MoMo sandbox: đang chờ trên trang MoMo (tab riêng), hoặc thông báo MoMo không dùng được / thất bại.
-  const [momoWait, setMomoWait] = useState<{ momoOrderId: string; payUrl: string; message: string } | null>(null);
+  const [momoWait, setMomoWait] = useState<{ momoOrderId: string; payUrl: string; message: string } | null>(() => initialMomo
+    ? { momoOrderId: initialMomo.momoOrderId, payUrl: initialMomo.payUrl, message: "Giao dịch MoMo tạo trước đó vẫn đang chờ kết quả. Ví đang tra tiếp đúng giao dịch này." }
+    : null);
+  // Đóng màn chờ không phải hủy: giao dịch vẫn còn, có thể tra lại; chưa có kết quả thì chưa cho trả bằng cách khác.
+  const [momoParked, setMomoParked] = useState<{ momoOrderId: string; payUrl: string } | null>(null);
   const [momoNote, setMomoNote] = useState<{ tone: "amber" | "red"; text: string } | null>(null);
   const momoTab = useRef<Window | null>(null);
   const paid = pay?.status === "PAID" || pay?.status === "ALREADY_PAID";
@@ -52,10 +69,10 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
 
   const started = useRef(false);
   useEffect(() => {
-    if (started.current) return;
+    if (started.current || receipt) return; // đã trả: hiện biên nhận, không kiểm tra lại
     started.current = true;
     void verify(initial);
-  }, [initial, verify]);
+  }, [initial, verify, receipt]);
 
   /** Đọc lại đơn trên máy chủ; đơn đã đổi thì hiện trước/sau rồi kiểm tra phiên bản mới. */
   async function reload(note: string) {
@@ -122,18 +139,34 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
     if (r.status === "MOMO_UNAVAILABLE") { setMomoNote({ tone: "amber", text: r.message }); return; }
     if (r.status !== "REDIRECT") { await settle(r, check.orderVersion); return; }
     if (tab) tab.location.href = r.payUrl;
+    setMomoParked(null);
     setMomoWait({ momoOrderId: r.momoOrderId, payUrl: r.payUrl,
-      message: tab ? "Đã mở MoMo ở tab mới." : "Trình duyệt chặn tab mới. Bấm “Mở lại trang MoMo”." });
+      message: `${r.resumed ? "Giao dịch MoMo tạo trước đó vẫn đang chờ, mở lại đúng giao dịch đó. " : ""}${tab ? "Đã mở MoMo ở tab mới." : "Trình duyệt chặn tab mới. Bấm “Mở lại trang MoMo”."}` });
+  }
+
+  /** Tra lại giao dịch MoMo đang chờ (sau khi đóng màn chờ). */
+  async function recheckMomo() {
+    if (!momoParked) return;
+    setPaying(true);
+    const r = await api<MomoStatusResponse>("/api/pay/momo/status", { sessionId, momoOrderId: momoParked.momoOrderId });
+    setPaying(false);
+    if ("error" in r) { setError(r.error); return; }
+    if (r.status === "PENDING") { setMomoNote({ tone: "amber", text: "MoMo chưa có kết quả. Giao dịch vẫn đang chờ, chưa hủy." }); return; }
+    setMomoParked(null);
+    if (r.status === "FAILED") setMomoNote({ tone: "red", text: `MoMo: giao dịch không thành công. ${r.message} Chưa ghi nợ.` });
+    else { setMomoNote(null); await settle(r, checkedVersionRef.current); }
   }
 
   useEffect(() => {
-    onMomoWait?.(momoWait !== null);
+    onMomoWait?.(momoWait !== null || momoParked !== null);
     return () => onMomoWait?.(false);
-  }, [momoWait, onMomoWait]);
+  }, [momoWait, momoParked, onMomoWait]);
 
   // Hỏi trạng thái MoMo mỗi 3 giây trong lúc chờ (tối đa 15 phút).
   const momoOrderId = momoWait?.momoOrderId;
   const checkedVersion = check?.orderVersion ?? order.version;
+  const checkedVersionRef = useRef(checkedVersion);
+  useEffect(() => { checkedVersionRef.current = checkedVersion; }, [checkedVersion]);
   const settleRef = useRef(settle);
   useEffect(() => { settleRef.current = settle; });
   useEffect(() => {
@@ -151,8 +184,8 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
         return;
       }
       if (Date.now() - started > 15 * 60_000) {
-        setMomoWait(null);
-        setMomoNote({ tone: "amber", text: "Hết 15 phút chờ MoMo. Chưa trừ tiền." });
+        setMomoWait((w) => { if (w) setMomoParked({ momoOrderId: w.momoOrderId, payUrl: w.payUrl }); return null; });
+        setMomoNote({ tone: "amber", text: "Đã chờ MoMo 15 phút mà chưa có kết quả. Giao dịch chưa bị hủy; bấm Kiểm tra MoMo để tra lại." });
         return;
       }
       setTimeout(poll, 3000);
@@ -163,8 +196,10 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
 
   const verdict = check?.verdict;
   const stale = check !== null && check.orderVersion !== order.version;
-  const canApprove = verdict === "MATCH" && !stale && !checking && !mandateDirty && !mandateExpired;
-  const payBlockedReason = mandateDirty ? "Đang sửa giấy ủy quyền: xác nhận lại trước khi duyệt."
+  const canApprove = verdict === "MATCH" && !stale && !checking && !mandateDirty && !mandateExpired && !selectionChanged && !momoParked;
+  const payBlockedReason = selectionChanged ? "Bạn vừa đổi lựa chọn ở bước 3: bấm Tạo lại đơn cuối trước khi duyệt."
+    : momoParked ? "Còn giao dịch MoMo chưa có kết quả: bấm Kiểm tra MoMo."
+    : mandateDirty ? "Đang sửa giấy ủy quyền: xác nhận lại trước khi duyệt."
     : mandateExpired ? "Giấy ủy quyền hết hạn: xác nhận lại ở bước 2."
     : checking || stale ? "Đang kiểm tra đơn…"
     : verdict !== "MATCH" ? "Chỉ duyệt được đơn KHỚP." : null;
@@ -230,14 +265,27 @@ export function OrderPanel({ sessionId, initial, service, catalog, onWalletChang
               className="inline-flex min-h-10 items-center gap-2 rounded-ctl border border-info-stroke bg-surface px-4 text-sm font-medium text-info hover:bg-info-bg">
               <Icon name="open" className="size-[18px]" />Mở lại trang MoMo
             </a>
-            <Button variant="secondary" onClick={() => { setMomoWait(null); momoTab.current?.close(); }}>Thôi chờ</Button>
+            <Button variant="secondary" onClick={() => { setMomoParked({ momoOrderId: momoWait.momoOrderId, payUrl: momoWait.payUrl }); setMomoWait(null); }}>Đóng màn chờ</Button>
           </>}>
           <p>{momoWait.message}</p>
+          <p className="mt-1 text-ink-3">Đóng màn chờ không hủy giao dịch: MoMo báo kết quả về thì ví vẫn ghi đúng đơn này.</p>
+        </Notice>
+      )}
+      {momoParked && !paid && (
+        <Notice tone="amber" icon="clock" title="Giao dịch MoMo chưa có kết quả"
+          action={<>
+            <Button size="sm" variant="secondary" icon="refresh" busy={paying} onClick={() => void recheckMomo()}>Kiểm tra MoMo</Button>
+            <a href={momoParked.payUrl} target="_blank" rel="opener"
+              className="inline-flex min-h-9 items-center gap-2 rounded-ctl border border-stroke bg-surface px-3 text-sm font-medium text-ink-2 hover:bg-surface-2">
+              <Icon name="open" className="size-4" />Mở lại trang MoMo
+            </a>
+          </>}>
+          Chưa hủy. Có kết quả rồi mới trả bằng cách khác, quay lại từ đầu hoặc đặt lại phiên được.
         </Notice>
       )}
 
       {/* 4. Duyệt thanh toán */}
-      {!paid && !momoWait && (
+      {!paid && !momoWait && !momoParked && (
         <section aria-label="Duyệt thanh toán" className="border-t border-stroke pt-4">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="flex-1 text-sm font-semibold text-ink">Duyệt {vnd(order.totalVnd)}</h3>
@@ -311,8 +359,14 @@ function PayOutcome({ pay }: { pay: PayResponse | null }) {
 }
 
 /** Bảng nhà cung cấp: sửa bản đơn cuối gửi đến ví (mỗi lần sửa tăng phiên bản). Ví không được báo, phải tự phát hiện. */
-export function SupplierPanel({ sessionId, orderId, service, catalog, locked, onSent, returnHref, view, onView }: {
-  sessionId: string; orderId: string; service: Service; catalog: Catalog; locked: boolean; onSent: (version: number) => void;
+export function SupplierPanel({ sessionId, orderId, service, catalog, locked, onSent, returnHref, view, onView, baseVersion, onReload }: {
+  sessionId: string; orderId: string; service: Service; catalog: Catalog; locked: boolean;
+  /** Máy chủ đã lưu phiên bản mới (after: đơn mới nhất trên máy chủ). */
+  onSent: (version: number, after?: Order) => void;
+  /** Phiên bản bảng đang nhìn: máy chủ từ chối nếu đơn đã đổi sau đó (tab khác sửa), không ghi đè. */
+  baseVersion?: number;
+  /** Đọc lại đơn mới nhất trên máy chủ (sau khi bị từ chối vì đơn đã đổi). */
+  onReload?: () => void;
   /** Đường quay lại màn giao dịch (để bấm Kiểm tra lại hoặc duyệt). */
   returnHref?: string;
   /** Kết quả gần nhất do nơi gọi giữ (không truyền thì bảng tự giữ). */
@@ -328,11 +382,11 @@ export function SupplierPanel({ sessionId, orderId, service, catalog, locked, on
 
   async function patch(key: string, body: Record<string, unknown>, label: string) {
     setBusy(key);
-    const r = await api<{ before: Order; after: Order }>("/api/order", { sessionId, orderId, ...body }, "PATCH");
+    const r = await api<{ before: Order; after: Order }>("/api/order", { sessionId, orderId, ...body, ...(baseVersion ? { baseVersion } : {}) }, "PATCH");
     setBusy(null);
-    if ("error" in r) { save({ compare, msg: { tone: "red", text: r.error } }); return; }
-    onSent(r.after.version);
-    save({ compare: { ...r, note: label }, msg: { tone: "blue", text: `Đã gửi đơn phiên bản ${r.after.version}. Ví chưa được báo.` } });
+    if ("error" in r) { save({ compare, msg: { tone: "red", text: r.error, reload: r.code === "ORDER_CONFLICT" } }); return; }
+    onSent(r.after.version, r.after);
+    save({ compare: { ...r, note: label }, msg: { tone: "blue", text: `Máy chủ đã lưu đơn phiên bản ${r.after.version}. Ví chưa được báo: duyệt hay Kiểm tra lại đều đọc phiên bản mới.` } });
   }
 
   async function markPaid() {
@@ -357,7 +411,7 @@ export function SupplierPanel({ sessionId, orderId, service, catalog, locked, on
           ))}
           {(service === "electricity" || service === "water") && (
             <Button variant="danger" busy={busy === "mark"} disabled={locked || busy !== null} className="justify-start text-left" onClick={markPaid}>
-              <span className="w-full py-1.5">Hóa đơn đã trả ở kênh khác (NU-02)</span>
+              <span className="w-full py-1.5">Hóa đơn đã trả ở kênh khác</span>
             </Button>
           )}
         </div>
@@ -387,7 +441,8 @@ export function SupplierPanel({ sessionId, orderId, service, catalog, locked, on
 
       {msg && (
         <Notice tone={msg.tone} live={msg.tone === "red" ? "assertive" : "polite"}
-          action={msg.tone === "blue" && returnHref ? <ButtonLink href={returnHref} size="sm" icon="chevronLeft">Quay lại giao dịch</ButtonLink> : undefined}>
+          action={msg.reload && onReload ? <Button size="sm" variant="secondary" icon="refresh" onClick={() => { save({ compare: null, msg: null }); onReload(); }}>Tải lại đơn</Button>
+            : msg.tone === "blue" && returnHref ? <ButtonLink href={returnHref} size="sm" icon="chevronLeft">Quay lại giao dịch</ButtonLink> : undefined}>
           {msg.text}
         </Notice>
       )}

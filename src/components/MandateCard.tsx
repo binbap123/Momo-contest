@@ -2,7 +2,7 @@
 // Thẻ ủy quyền (đặc tả mục 7.2): điều kiện đã hiểu, trường thiếu (đỏ), trường code tự hiểu (vàng), câu hỏi làm rõ, nút xác nhận.
 // Chia "Thông tin chính" và "Tùy chọn bổ sung"; nhóm có trường thiếu/lỗi tự mở và focus tới trường lỗi.
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import type { Catalog, Choice, Conditions, Confirmed, MandateDraft, Service } from "./types";
+import type { Catalog, Choice, Conditions, Confirmed, MandateDraft, Service, CardEdits } from "./types";
 import { FIELD_LABEL, SERVICE_LABEL, budgetLabel, dateTime, dayLabel, escalateLabel, vnd } from "./format";
 import { PriceInput } from "./PriceInput";
 import { PriceCond, type PriceDraft } from "@/core/price";
@@ -62,18 +62,23 @@ type Tone = "ok" | "missing" | "assumed";
 /** Quyền tự chọn trên giấy ủy quyền: mục, nguồn (câu lệnh / chọn trên thẻ; "reply" chỉ có ở dữ liệu cũ), đoạn câu làm bằng chứng. */
 type AutoPickItem = { field: string; source: "text" | "reply" | "card"; evidence?: string };
 const AUTO = "__auto"; // giá trị của lựa chọn "Hệ thống tự chọn" trong ô chọn
-export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error, errorKeys, onConfirm, onDirtyChange, next }: {
+export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error, errorKeys, onConfirm, onDirtyChange, next, initialEdits, onEdit }: {
   draft: MandateDraft; confirmed: Confirmed | null; catalog: Catalog; sessionId: string | null; busy: boolean; error: string | null;
   /** Khóa các trường máy chủ báo thiếu/sai ở lần xác nhận gần nhất. */
   errorKeys?: string[];
   onConfirm: (conditions: Conditions) => void; onDirtyChange?: (dirty: boolean) => void; next?: NextAction;
+  /** Sửa chưa xác nhận đã lưu (mở lại trang / trình duyệt): dựng lại đúng ô người dùng đang sửa. */
+  initialEdits?: CardEdits | null;
+  /** Báo sửa chưa xác nhận để lưu tự động; null = không còn gì khác bản đang có. */
+  onEdit?: (e: CardEdits | null) => void;
 }) {
   const uid = useId();
   const fid = (k: string) => `${uid}-${k}`;
   const rootRef = useRef<HTMLDivElement>(null);
-  const [c, setC] = useState<Conditions>(() => ({ ...draft.conditions }));
-  const [touched, setTouched] = useState<Set<string>>(() => new Set());
-  const [phone, setPhone] = useState(""); // gói data: số nhập tay
+  const saved = initialEdits?.mandateId === draft.mandateId ? initialEdits : null;
+  const [c, setC] = useState<Conditions>(() => ({ ...(saved?.c ?? draft.conditions) }));
+  const [touched, setTouched] = useState<Set<string>>(() => new Set(saved?.touched ?? []));
+  const [phone, setPhone] = useState(saved?.phone ?? ""); // gói data: số nhập tay
   // Điện/nước: khoá "dịch vụ|địa điểm" mà danh sách hóa đơn vừa báo là không còn hóa đơn nào cần trả.
   const [noBills, setNoBills] = useState<string | null>(null);
   const onEmpty = useCallback((key: string | null) => setNoBills(key), []);
@@ -131,6 +136,15 @@ export function MandateCard({ draft, confirmed, catalog, sessionId, busy, error,
     && noBills === `${service}|${c.placeId}`;
 
   useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
+  // Sửa chưa xác nhận: bản nháp thì mọi ô đã chạm; đã xác nhận thì chỉ khi khác điều kiện đã xác nhận.
+  const pendingEdit = confirmed ? dirty : touched.size > 0 || phone !== "";
+  const editKey = pendingEdit ? stable(c) + "|" + [...touched].sort().join() + "|" + phone : "";
+  const editRef = useRef({ c, touched, phone });
+  editRef.current = { c, touched, phone };
+  useEffect(() => {
+    const e = editRef.current;
+    onEdit?.(editKey ? { mandateId: draft.mandateId, c: e.c, touched: [...e.touched], phone: e.phone } : null);
+  }, [editKey, draft.mandateId, onEdit]);
 
   // Xác nhận bị từ chối: cuộn và focus tới trường lỗi đầu tiên (nhóm chứa nó đã tự mở ở lần render này).
   useEffect(() => {

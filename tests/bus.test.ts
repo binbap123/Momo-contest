@@ -296,7 +296,13 @@ describe("kịch bản sửa đơn của bảng nhà cung cấp", () => {
   it("có đủ các kịch bản đã khai báo", () => {
     expect(Object.keys(BUS_PRESETS)).toEqual(
       ["upper_deck", "other_pair", "across_aisle", "later_trip", "add_fee", "foreign_payee", "drop_seats", "other_operator", "back_of_bus",
-        "price_up", "price_down"]);
+        "price_up", "price_down", "uneven_price"]);
+  });
+
+  it("uneven_price: vé đầu +50.000đ, vé sau -40.000đ (tổng 850.000đ, một vé 470.000đ)", async () => {
+    const o = await edited("uneven_price");
+    expect(o.lines.filter((l) => l.kind === "ticket").map((l) => l.amountVnd)).toEqual([470_000, 380_000]);
+    expect(o.totalVnd).toBe(850_000);
   });
 
   it("upper_deck (XE-01): CHẶN, tổng giữ nguyên", async () => {

@@ -11,6 +11,7 @@ import { placeById } from "@/services/utility/data";
 import { preselectForDraft } from "@/services/utility/lookup";
 import { withSessionData } from "@/core/session-data";
 import { retireMandate } from "@/core/replace";
+import { setActive } from "@/core/session-flow";
 
 // pick: cách chọn kỳ của lượt đầu ("one" = người dùng cho ví chọn một kỳ, "all" = trả hết); không có thì nhiều kỳ phải hỏi.
 const Prefill = z.object({ placeId: z.string().optional(), period: z.string().regex(/^\d{4}-\d{2}$/).nullable().optional(),
@@ -47,6 +48,7 @@ export async function POST(req: Request) {
     const missing = check.success ? [] : [...new Set(check.error.issues.map((i) => i.path.join(".")))];
     const [row] = await db.insert(mandates).values({ sessionId, service, rawText: text || "(nhập tay)",
       conditions: (check.success ? check.data : conditions) as Conditions, status: "draft" }).returning({ id: mandates.id });
+    await setActive(db, sessionId, { mandateId: row.id, orderId: null });
     return Response.json({ mandateId: row.id, conditions: check.success ? check.data : conditions, missing, assumptions, choices: {}, rawText: text,
       ...(billNotice ? { billNotice } : {}), ...(clarify ? { clarify } : {}), ...(autoNote ? { autoNote } : {}),
       ...(prefill?.pick ? { billPick: prefill.pick } : {}) });

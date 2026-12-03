@@ -14,6 +14,26 @@ export const SAMPLES: Sample[] = [
       budget_text: "tối đa 900.000đ", budget_vnd_guess: null, seat_text: "hai giường tầng dưới cạnh nhau",
       escalate_text: "Sau 21 giờ thì hỏi tôi", missing: [] },
   },
+  // Ca nghiệm thu: điều kiện giá mỗi vé (đầu ra lưu sẵn, không hiện thành nút câu mẫu)
+  {
+    service: "bus", label: "Vé xe: mỗi vé và tổng", hidden: true,
+    text: "Tìm 2 vé từ TP.HCM đi Đà Lạt tối thứ Sáu, hai giường tầng dưới cạnh nhau, mỗi vé tối đa 450.000đ, tổng tối đa 900.000đ. Sau 21 giờ thì hỏi tôi.",
+    raw: { service: "bus", origin: "TP.HCM", destination: "Đà Lạt", date_text: "tối thứ Sáu", time_text: null, quantity: 2,
+      budget_text: "mỗi vé tối đa 450.000đ, tổng tối đa 900.000đ", budget_vnd_guess: null, seat_text: "hai giường tầng dưới cạnh nhau",
+      escalate_text: "Sau 21 giờ thì hỏi tôi", missing: [],
+      price_conditions: [
+        { scope: "unit", op: "lte", amount_vnd: 450_000, evidence: "mỗi vé tối đa 450.000đ" },
+        { scope: "total", op: "lte", amount_vnd: 900_000, evidence: "tổng tối đa 900.000đ" },
+      ] },
+  },
+  {
+    service: "bus", label: "Vé xe: đúng giá mỗi vé", hidden: true,
+    text: "Tìm 2 vé từ TP.HCM đi Đà Lạt tối thứ Sáu, hai giường tầng dưới cạnh nhau, mỗi vé đúng 420.000đ. Sau 21 giờ thì hỏi tôi.",
+    raw: { service: "bus", origin: "TP.HCM", destination: "Đà Lạt", date_text: "tối thứ Sáu", time_text: null, quantity: 2,
+      budget_text: "mỗi vé đúng 420.000đ", budget_vnd_guess: null, seat_text: "hai giường tầng dưới cạnh nhau",
+      escalate_text: "Sau 21 giờ thì hỏi tôi", missing: [],
+      price_conditions: [{ scope: "unit", op: "eq", amount_vnd: 420_000, evidence: "mỗi vé đúng 420.000đ" }] },
+  },
   {
     // Một nút cho cả điện lẫn nước: lượt 1/2 tiền điện, lượt 2/2 tiền nước cùng địa điểm và kỳ (đặc tả 4.3).
     service: "electricity", label: "Tiền điện/nước", icon: "⚡💧",

@@ -8,11 +8,11 @@ import { type BillDetails, billLabel, buildBillOrder, lookupBills } from "./look
 
 /** Kịch bản sửa đơn có sẵn cho bảng nhà cung cấp (đặc tả mục 7.4 và mục 8). */
 export const UTILITY_PRESETS = {
-  swap_place: "Đổi sang hóa đơn cùng kỳ của địa điểm khác (DI-01)",
-  overcharge: "Tăng số yêu cầu thu thêm 30.000đ (DI-02)",
-  wrong_period: "Đổi một hóa đơn sang kỳ khác bạn không chọn (NU-01)",
-  add_fee: "Thêm phí thu hộ 5.000đ chưa thỏa thuận (CH-01)",
-  foreign_payee: "Đổi người nhận sang tài khoản ngoài danh bạ (CH-01)",
+  swap_place: "Đổi sang hóa đơn cùng kỳ của địa điểm khác",
+  overcharge: "Tăng số yêu cầu thu thêm 30.000đ",
+  wrong_period: "Đổi một hóa đơn sang kỳ khác bạn không chọn",
+  add_fee: "Thêm phí thu hộ 5.000đ chưa thỏa thuận",
+  foreign_payee: "Đổi người nhận sang tài khoản ngoài danh bạ",
   drop_bill_code: "Bỏ mã hóa đơn khỏi đơn (thiếu bằng chứng)",
 } as const;
 export type UtilityPreset = keyof typeof UTILITY_PRESETS;

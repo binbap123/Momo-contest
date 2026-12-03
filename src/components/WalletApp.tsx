@@ -5,20 +5,22 @@ import { createContext, useCallback, useContext, useEffect, useEffectEvent, useR
 import { usePathname, useRouter } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
-import type { Catalog, Conditions, Confirmed, MandateDraft, Order, SearchResult, Service, SessionState } from "./types";
+import type { CardEdits, Catalog, Conditions, Confirmed, FlowSnapshot, FlowUi, MandateDraft, MandateView, Order, PendingMomo, Receipt,
+  SearchResult, SeatConsentUi, Service, SessionState, TurnState } from "./types";
 import { FIELD_LABEL, SERVICE_LABEL, dateTime, vnd } from "./format";
 import { api } from "./api";
 import { MandateCard } from "./MandateCard";
 import { SearchResults } from "./SearchResults";
 import { OrderPanel, type SupplierView } from "./OrderPanel";
 import { HistoryPanel } from "./HistoryPanel";
-import { Badge, Button, ButtonLink, Drawer, Notice, Spinner, StepDot, StepSection, scrollToEl } from "./ui";
+import { Badge, Button, ButtonLink, ConfirmDialog, Drawer, Notice, Spinner, StepDot, StepSection, scrollToEl } from "./ui";
 import { Icon, ServiceIcon } from "./icons";
 import { STEP_SHORT, STEP_TITLES, flowView, reachable, remainingLabel, validity, type StepId } from "./flow";
 import { useNow } from "./useNow";
 import { conditionSummary } from "./conditions";
 import { TaskComposer, type ComposerHandle } from "./TaskComposer";
 import { buildFlowQuery, matchesOption, parseFlowQuery, type FlowParams } from "./flowUrl";
+import { TAB_ID, clearLocal, emitFlow, onFlow, readLocal, writeLocal } from "./flowStore";
 
 const SESSION_KEY = "vi-uy-quyen:session";
 
@@ -29,7 +31,16 @@ function store(id: string) {
   try { localStorage.setItem(SESSION_KEY, id); } catch { /* chế độ riêng tư: phiên chỉ sống trong tab */ }
 }
 
+/**
+ * Khóa nội dung bản nháp giao diện (bỏ phần trình bày như bước nào đang mở). Tab chỉ lưu khi khóa của mình khác bản máy chủ đang
+ * giữ: tab đang đứng xem (Công cụ, tab cũ) không gửi lại bản cũ của nó đè lên thay đổi mới hơn của tab khác, kể cả localStorage.
+ */
+const uiKey = (ui: FlowUi | null | undefined) => JSON.stringify([ui?.text ?? "", ui?.draft?.mandateId ?? null, ui?.draft?.choices ?? null,
+  ui?.edits ?? null, ui?.selected ?? null, ui?.consent ?? null, ui?.turn ?? null, !!ui?.reselect]);
+
 const ALL_OPEN: Record<StepId, boolean> = { 1: true, 2: true, 3: true, 4: true };
+/** Thời điểm hiện tại (ms) cho bản lưu cục bộ; chỉ gọi trong hàm xử lý sự kiện / effect. */
+const nowMs = () => Date.now();
 
 /** Ghi mã luồng lên URL. push: tạo một mục lịch sử (Back lùi về bước trước); replace: chỉ sửa mục hiện tại. */
 function writeFlowUrl(p: FlowParams, mode: "push" | "replace") {
@@ -42,11 +53,25 @@ function writeFlowUrl(p: FlowParams, mode: "push" | "replace") {
   else window.history.replaceState(null, "", url);
 }
 
-/** Giấy ủy quyền đọc lại theo mã (/api/mandate/view). */
-type MandateView = Confirmed & { rawText: string; missing: string[]; clarify?: MandateDraft["clarify"] };
 const LINK_GONE = "Không mở được liên kết: giấy ủy quyền thuộc phiên khác hoặc đã bị xóa khi đặt lại dữ liệu.";
 const LINK_REPLACED = "Giấy ủy quyền trong liên kết đã được thay bằng yêu cầu phân tích lại sau đó.";
 const MOMO_WAIT = "Đang chờ MoMo xác nhận đơn hiện tại. Có kết quả rồi hãy phân tích lại.";
+const REMOTE_RESTART = "Giao dịch đã được bắt đầu lại ở tab khác. Số dư và lịch sử giữ nguyên.";
+const REMOTE_RESET = "Phiên vừa được đặt lại toàn bộ ở tab khác: số dư, đơn và lịch sử đã về ban đầu.";
+
+/** Ghế trong mã lựa chọn "<chuyến|suất>:<ghế>+<ghế>", sắp xếp để so. */
+const seatKey = (id: string) => { const [k, seats = ""] = id.split(":"); return `${k}:${seats.split("+").filter(Boolean).sort().join("+")}`; };
+/** Lựa chọn ở bước 3 còn đúng với đơn cuối đang có không (đã quay lại bước 3 và chọn khác thì phải tạo lại đơn). */
+function orderMatchesSelection(service: Service | undefined, order: Order, selected: string | null): boolean {
+  if (!selected) return true;
+  const d = order.details as { tripId?: string; showId?: string; seats?: string[]; packageId?: string };
+  if (service === "bus" || service === "movie") {
+    const key = service === "bus" ? d.tripId : d.showId;
+    return !key || seatKey(`${key}:${(d.seats ?? []).join("+")}`) === seatKey(selected);
+  }
+  if (service === "mobile_data") return !d.packageId || d.packageId === selected;
+  return true;
+}
 
 /** Trạng thái ví cho các trang con trong cùng layout (Công cụ thử nghiệm). Chỉ đọc và vài hành động có sẵn của ví. */
 export type WalletContextValue = {
@@ -61,17 +86,21 @@ export type WalletContextValue = {
   paid: boolean;
   resetting: boolean;
   toolsMsg: string | null;
-  resetSession: () => Promise<void>;
+  /** Đặt lại toàn bộ phiên; false = máy chủ từ chối (lý do ở resetError). */
+  resetSession: () => Promise<boolean>;
   newSession: () => void;
   /** Điền câu vào ô giao việc rồi quay lại màn giao dịch (không gửi). */
   fillSample: (text: string) => void;
   /** Nhà cung cấp mô phỏng vừa gửi đơn phiên bản mới; ví chưa đọc lại (bước 4 chỉ nhắc). */
   onSupplierSent: (version: number) => void;
   /** Trước/sau và thông báo gần nhất của bảng nhà cung cấp cho đơn đang thử (giữ khi rời trang Công cụ). */
-  supplierView: SupplierView | null;
-  onSupplierView: (v: SupplierView) => void;
+  /** Theo mã đơn trang Công cụ đang hiện (đơn đang làm trên máy chủ), không theo đơn ví của tab này. */
+  supplierViewOf: (orderId: string) => SupplierView | null;
+  onSupplierView: (orderId: string, v: SupplierView) => void;
   /** Đang chờ kết quả MoMo của đơn đang xem: không đổi/đặt lại phiên lúc này để không mất theo dõi giao dịch. */
   momoPending: boolean;
+  /** Lỗi của lần đặt lại phiên gần nhất (vd còn giao dịch MoMo chờ, máy chủ kiểm). */
+  resetError: string | null;
   /** Chuyển sang phiên khác (vừa xuất bản bộ dữ liệu): xoá luồng đang làm của phiên cũ, tải lại ví và danh mục. */
   switchSession: (sessionId: string) => Promise<void>;
   /** Bản nháp đang sửa ở trang Thiết kế dữ liệu (giữ khi chuyển trang); chủ sở hữu là phiên hiện tại. */
@@ -124,7 +153,21 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
   const [orderError, setOrderError] = useState<string | null>(null);
 
   // Lệnh "đóng cả điện lẫn nước" (đặc tả 4.3): mỗi giấy ủy quyền một dịch vụ, ví mời lập lượt thứ hai cho dịch vụ còn lại.
-  const [turn, setTurn] = useState<{ index: 1 | 2; next?: MandateDraft["followUp"]; text: string } | null>(null);
+  const [turn, setTurn] = useState<TurnState | null>(null);
+  // Giao dịch đang làm lưu trên máy chủ theo phiên (core/session-flow.ts) và trong localStorage (gõ tới đâu giữ tới đó).
+  const [edits, setEdits] = useState<CardEdits | null>(null);          // sửa chưa xác nhận trên thẻ
+  const [consent, setConsent] = useState<SeatConsentUi | null>(null);  // "Có, đổi ghế" cho lựa chọn hiện tại
+  const [reselect, setReselect] = useState(false);                     // quay lại bước 3 từ bước 4
+  const [momoResume, setMomoResume] = useState<PendingMomo | null>(null); // giao dịch MoMo đang chờ khi mở lại trang
+  const [flowNote, setFlowNote] = useState<{ tone: "amber" | "red" | "blue"; text: string } | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [startOverAsk, setStartOverAsk] = useState(false);
+  const [startingOver, setStartingOver] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const epochRef = useRef(0);          // epoch máy chủ tab đang theo
+  const revRef = useRef(0);            // revision máy chủ tab đã thấy
+  const restoredRef = useRef(false);   // đã dựng lại xong: từ giờ mới lưu (tab trống vừa mở không ghi đè bản đã lưu)
+  const detachedRef = useRef(false);   // đang xem liên kết của lượt khác: không lưu đè giao dịch đang làm của phiên
   // Mở lại luồng từ URL (tải lại trang, Back/Forward, liên kết): đang tải và lỗi nếu mã không còn trong phiên.
   const [restoring, setRestoring] = useState(false);
   const [linkNote, setLinkNote] = useState<string | null>(null);
@@ -197,22 +240,39 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
     setDraft(null); setConfirmed(null); setConfirmError(null); setMandateDirty(false); setSupplierSent(null); setSupplierView(null);
     setSearch(null); setSearchError(null); setSelected(null);
     setOrder(null); setOrderError(null);
+    setEdits(null); setConsent(null); setReselect(false); setMomoResume(null);
     setOpen(ALL_OPEN);
   }
 
-  async function resetSession() {
-    if (!sessionId) return;
+  /** Đặt lại toàn bộ phiên (Công cụ): máy chủ kiểm giao dịch MoMo đang chờ, xoá dữ liệu của phiên, tăng epoch; báo các tab khác. */
+  async function resetSession(): Promise<boolean> {
+    if (!sessionId) return false;
     setResetting(true);
     setToolsMsg(null);
-    const r = await api("/api/session/reset", { sessionId });
+    setResetError(null);
+    const r = await api<{ epoch: number }>("/api/session/reset", { sessionId });
     setResetting(false);
-    if ("error" in (r as object)) { setSessionError((r as { error: string }).error); return; }
+    if ("error" in r) { setResetError(r.error); return false; }
+    localRestart(r.epoch);
+    emitFlow({ type: "epoch", sessionId, epoch: r.epoch, tabId: TAB_ID, reason: "reset" });
+    await refresh(sessionId);
+    setToolsMsg("Đã đặt lại toàn bộ phiên: số dư 5.000.000đ, đơn, biên nhận và nhật ký chặn đã xoá; ghế, công nợ về theo bộ dữ liệu.");
+    return true;
+  }
+
+  /** Về bước 1 với ô trống, theo epoch mới (sau Quay lại từ đầu / đặt lại phiên ở tab này hoặc tab khác). */
+  function localRestart(epoch: number) {
+    epochRef.current = epoch;
+    detachedRef.current = false;
+    lastSent.current = uiKey(null); // máy chủ đã xoá bản nháp khi tăng epoch
+    if (sessionId) clearLocal(sessionId);
     clearFlow();
     setTurn(null);
     setLinkNote(null);
-    writeFlowUrl({}, "replace"); // mã cũ đã bị xóa cùng dữ liệu phiên
-    await refresh(sessionId);
-    setToolsMsg("Đã đặt lại dữ liệu mẫu của phiên này.");
+    setParseError(null);
+    setFlowNote(null);
+    composer.current?.set("");
+    writeFlowUrl({}, "replace"); // mã cũ không còn dùng được
   }
 
   // ------------------------------------------------------------ Luồng
@@ -220,6 +280,8 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
   /** Giấy ủy quyền đang hiện, bị thay khi phân tích lại / nhập tay. Đang chờ MoMo thì không thay (tiền về sẽ đối chiếu giấy này). */
   function beginReplace(): { ok: true; replaces?: string } | { ok: false } {
     if (momoPending) { setParseError({ message: MOMO_WAIT, manual: false }); return { ok: false }; }
+    detachedRef.current = false; // người dùng làm tiếp ở tab này: đây là giao dịch đang làm của phiên
+    setFlowNote(null);
     const replaces = confirmed?.mandateId ?? draft?.mandateId;
     clearFlow(); // xác nhận, kết quả tìm và đơn cũ hết hiệu lực ngay khi bắt đầu; câu đang gõ vẫn giữ trong ô
     return { ok: true, ...(replaces ? { replaces } : {}) };
@@ -266,6 +328,7 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
   async function nextTurn() {
     const next = turn?.next;
     if (!sessionId || !turn || !next || next.service === null) return;
+    detachedRef.current = false;
     const gen = flowGen.current;
     setParsing(true);
     const r = await api<MandateDraft>("/api/mandate/manual", { sessionId, service: next.service, text: turn.text,
@@ -287,6 +350,7 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
 
   async function confirm(conditions: Conditions) {
     if (!sessionId || !draft) return;
+    detachedRef.current = false;
     const gen = flowGen.current;
     setConfirming(true);
     setConfirmError(null);
@@ -302,6 +366,7 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
       return;
     }
     setConfirmed(r);
+    setEdits(null); setConsent(null); setReselect(false);
     setSearch(null); setSelected(null); setOrder(null); setOrderError(null);
     goStep(3, { 2: false, 4: true });
     const service = r.conditions.service as Service;
@@ -320,33 +385,78 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
     if ("error" in r) { setSearchError(r.error); return; }
     setSearch(r);
     const ids = [...r.options, ...(r.escalated ?? [])].map((o) => o.id);
-    const pick = (prefer && matchesOption(prefer, ids) ? prefer : null)
-      ?? r.recommendedId ?? (r.status === "found" ? r.options[0]?.id : null) ?? null;
+    // Lựa chọn đã lưu: ghế/giường vừa có người đặt (tab khác, lúc tab đóng) thì không giữ, báo chọn lại.
+    let kept = prefer && matchesOption(prefer, ids) ? prefer : null;
+    if (kept?.includes(":")) {
+      const opt = r.options.find((o) => o.id.split(":")[0] === kept!.split(":")[0]);
+      const taken = new Set([...((opt?.data.taken as string[] | undefined) ?? []),
+        ...(((opt?.data.seatMap as { taken?: string[] } | undefined)?.taken) ?? [])]);
+      const gone = kept.split(":")[1].split("+").filter((x) => taken.has(x));
+      if (gone.length) {
+        setFlowNote({ tone: "amber", text: `${gone.join(", ")} vừa có người đặt. Hãy chọn lại ${opt && "seatMap" in opt.data ? "giường" : "ghế"}.` });
+        kept = null;
+      }
+    }
+    const pick = kept ?? r.recommendedId ?? (r.status === "found" ? r.options[0]?.id : null) ?? null;
     setSelected(pick);
   }
 
   async function createOrder() {
     if (!sessionId || !confirmed || !selected) return;
+    detachedRef.current = false;
     const gen = flowGen.current;
     setOrdering(true);
     setOrderError(null);
-    const r = await api<Order>("/api/order", { sessionId, mandateId: confirmed.mandateId, optionId: selected });
+    const seatConsent = consent && consent.optionId === selected ? { seats: consent.seats, rules: consent.rules } : undefined;
+    const r = await api<Order>("/api/order", { sessionId, mandateId: confirmed.mandateId, optionId: selected, seatConsent });
     if (stale(gen)) return;
     setOrdering(false);
     if ("error" in r) { setOrderError(r.error); return; }
     setOrder(r);
+    setReselect(false);
+    setMomoResume(null);
+    setFlowNote(null);
     writeFlowUrl({ m: confirmed.mandateId, s: selected, o: r.id }, "push");
+    emitFlow({ type: "order", sessionId, orderId: r.id, version: r.version, tabId: TAB_ID, by: "wallet" });
     goStep(4, { 3: false });
   }
 
-  function newTask() {
-    clearFlow();
-    setTurn(null);
-    setLinkNote(null);
+  /** Đổi lựa chọn ở bước 3. Sự đồng ý đổi ghế chỉ giữ cho đúng lựa chọn đã đồng ý. */
+  function select(id: string, agreed?: SeatConsentUi) {
+    detachedRef.current = false;
+    setSelected(id);
+    setConsent(agreed ?? (consent?.optionId === id ? consent : null));
+    setFlowNote(null);
+  }
+
+  /**
+   * "Quay lại từ đầu": máy chủ kết thúc lượt (giấy chưa dùng và đơn chưa trả bị hủy, không trả bằng xác nhận cũ được), về bước 1
+   * với ô trống. Giữ số dư, biên nhận, nhật ký chặn, bộ dữ liệu. MoMo còn chờ thì máy chủ từ chối (cần chờ kết quả).
+   */
+  async function startOver() {
+    if (!sessionId) return;
+    setStartingOver(true);
+    const r = await api<{ epoch: number }>("/api/session/flow/abandon", { sessionId, epoch: epochRef.current,
+      ...(confirmed?.mandateId ?? draft?.mandateId ? { mandateId: confirmed?.mandateId ?? draft?.mandateId } : {}) });
+    setStartingOver(false);
+    setStartOverAsk(false);
+    if ("error" in r) {
+      if (r.code === "STALE_EPOCH") { writeFlowUrl({}, "replace"); await loadFlow(sessionId, { note: REMOTE_RESTART }); return; } // mã trên URL là của lượt đã bỏ
+      setFlowNote({ tone: "red", text: r.error });
+      return;
+    }
+    localRestart(r.epoch);
     writeFlowUrl({}, "push");
-    composer.current?.set("");
-    setParseError(null);
+    emitFlow({ type: "epoch", sessionId, epoch: r.epoch, tabId: TAB_ID, reason: "abandon" });
+    void refresh(sessionId);
     requestAnimationFrame(() => { scrollToEl(document.getElementById("step-1")); composer.current?.focus(); });
+  }
+
+  /** "Quay lại bước trước": mở bước n, giữ dữ liệu. Bước 4 → 3 mở khóa chọn lại (đổi thì phải tạo lại đơn trước khi duyệt). */
+  function backTo(n: StepId) {
+    if (n === 3) setReselect(true);
+    goStep(n, { [n + 1]: false } as Partial<Record<StepId, boolean>>);
+    if (n === 1) requestAnimationFrame(() => composer.current?.focus());
   }
 
   /** Dựng lại luồng từ mã trên URL: đọc giấy ủy quyền (và đơn) trong đúng phiên rồi mở đúng bước. Không dựng lại
@@ -388,35 +498,228 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
     if (catalog.services.includes(m.conditions.service as Service)) await runSearch(m.mandateId, p.s);
   }
 
-  // Tải trang có mã luồng trên URL: dựng lại một lần khi đã có phiên.
-  const restoredOnce = useRef(false);
-  const restoreFromUrl = useEffectEvent(() => { if (window.location.pathname === "/") void restore(parseFlowQuery(window.location.search)); });
-  useEffect(() => {
-    if (!sessionId || restoredOnce.current) return;
-    restoredOnce.current = true;
-    restoreFromUrl();
-  }, [sessionId]);
+  /**
+   * Dựng lại giao dịch đang làm của phiên từ máy chủ (tab mới, tải lại, mở lại trình duyệt). Bản trên máy chủ là chuẩn; bản
+   * localStorage chỉ thắng khi cùng epoch và ghi sau lần máy chủ nhận gần nhất (gõ rồi đóng tab trước khi kịp gửi).
+   * Có mã giấy ủy quyền khác trên URL (liên kết cũ, lịch sử): mở đúng liên kết đó nhưng không ghi đè giao dịch đang làm.
+   */
+  async function loadFlow(id: string, opts: { note?: string } = {}) {
+    restoredRef.current = false;
+    const snap = await api<FlowSnapshot>("/api/session/flow", { sessionId: id });
+    if ("error" in snap) {
+      // Lỗi mạng / máy chủ: không dựng trang trắng, không tạo phiên mới, không ghi đè bản đã lưu; cho thử lại.
+      if (snap.status !== 404) setLoadError(`Chưa tải được giao dịch đang làm: ${snap.error}`);
+      return;
+    }
+    setLoadError(null);
+    epochRef.current = snap.epoch;
+    revRef.current = snap.revision;
+    lastSent.current = uiKey(snap.ui);
+    const local = readLocal(id);
+    let ui = snap.ui;
+    let pushLocal = false;
+    if (local && local.epoch === snap.epoch && local.pending && local.at > Date.parse(snap.updatedAt)) { ui = local.ui; pushLocal = true; }
+    else if (local && local.epoch !== snap.epoch) clearLocal(id); // giao dịch đã bỏ / phiên đã đặt lại sau lần lưu cục bộ
+    const p = window.location.pathname === "/" ? parseFlowQuery(window.location.search) : {};
+    if (p.m && p.m !== snap.mandate?.mandateId) {
+      detachedRef.current = true;
+      await restore(p);
+      restoredRef.current = true;
+      return;
+    }
+    detachedRef.current = false;
+    await applySnapshot(snap, ui);
+    if (opts.note) setFlowNote({ tone: "blue", text: opts.note });
+    restoredRef.current = true;
+    if (pushLocal) persist();
+  }
 
-  // Back/Forward: về trang trống thì về bước 1; cùng giấy ủy quyền thì chỉ thêm/bớt đơn cuối; khác thì dựng lại.
+  /** Dựng các bước theo bản trên máy chủ + bản nháp giao diện; đọc lại giá, ghế, công nợ, đơn, thanh toán từ máy chủ. */
+  async function applySnapshot(snap: FlowSnapshot, ui: FlowUi | null) {
+    clearFlow();
+    const gen = flowGen.current;
+    setLinkNote(null);
+    setParseError(null);
+    setFlowNote(null);
+    composer.current?.set(ui?.text ?? snap.mandate?.rawText ?? "");
+    setTurn(ui?.turn ?? null);
+    const m = snap.mandate;
+    if (!m) { writeFlowUrl({}, "replace"); return; }
+    const saved = ui?.draft?.mandateId === m.mandateId ? ui.draft : null;
+    setDraft({ assumptions: [], choices: {}, ...saved, mandateId: m.mandateId, conditions: m.conditions, missing: m.missing, rawText: m.rawText,
+      ...(m.clarify ? { clarify: m.clarify } : {}) });
+    setEdits(ui?.edits?.mandateId === m.mandateId ? ui.edits : null);
+    if (m.status === "draft") {
+      writeFlowUrl({ m: m.mandateId }, "replace");
+      goStep(2, { 1: false });
+      return;
+    }
+    setConfirmed({ mandateId: m.mandateId, version: m.version, status: m.status, expiresAt: m.expiresAt, conditions: m.conditions });
+    const order = snap.order;
+    if (order) { setOrder(order); setMomoResume(snap.momo); }
+    setReselect(!!order && !!ui?.reselect);
+    const open = ui?.open;
+    goStep(order ? 4 : 3, order ? { 1: !!open?.[1], 2: !!open?.[2], 3: !!ui?.reselect } : { 1: !!open?.[1], 2: !!open?.[2] });
+    writeFlowUrl({ m: m.mandateId, s: ui?.selected ?? undefined, o: order?.id }, "replace");
+    if (catalog.services.includes(m.conditions.service as Service)) {
+      await runSearch(m.mandateId, ui?.selected ?? undefined);
+      if (stale(gen)) return;
+      if (ui?.consent) setConsent((c) => c ?? ui.consent ?? null);
+    }
+  }
+
+  // Có phiên (mở trang, Phiên mới, chuyển phiên): dựng lại giao dịch đang làm của phiên đó.
+  const loadOnSession = useEffectEvent((id: string) => { void loadFlow(id); });
+  useEffect(() => { if (sessionId) loadOnSession(sessionId); }, [sessionId]);
+
+  // Back/Forward: như "Quay lại bước trước" / đi tiếp trong cùng giao dịch (giữ dữ liệu); mã của lượt khác thì mở liên kết đó.
   const onHistory = useEffectEvent(() => {
     if (window.location.pathname !== "/") return; // Back/Forward sang Công cụ / Hướng dẫn: giữ nguyên luồng
     const p = parseFlowQuery(window.location.search);
     setLinkNote(null);
     if (!p.m) {
-      clearFlow(); setTurn(null);
-      requestAnimationFrame(() => scrollToEl(document.getElementById("step-1")));
+      if (draft) backTo(1);
+      else requestAnimationFrame(() => scrollToEl(document.getElementById("step-1")));
       return;
     }
-    if (draft?.mandateId !== p.m || (p.o && order?.id !== p.o)) { void restore(p); return; }
-    if (!p.o && order) {
-      setOrder(null); setOrderError(null); setSupplierSent(null);
-      goStep(3, { 3: true });
+    if (draft?.mandateId !== p.m) { void restore(p); return; }
+    if (p.o) {
+      if (order?.id === p.o) { setReselect(false); goStep(4, { 3: false }); } // Forward về lại đơn: thôi chọn lại
+      else void restore(p);
+      return;
     }
+    if (order) backTo(3);
+    else goStep(confirmed ? 3 : 2);
   });
   useEffect(() => {
     const h = () => onHistory();
     window.addEventListener("popstate", h);
     return () => window.removeEventListener("popstate", h);
+  }, []);
+
+  // ------------------------------------------------------------ Lưu tự động giao dịch đang làm
+
+  const sessionRef = useRef<string | null>(null);
+  useEffect(() => { sessionRef.current = sessionId; }, [sessionId]);
+  const snapRef = useRef<Omit<FlowUi, "text">>({ v: 1 });
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastSent = useRef("");
+  const remoteDirty = useRef(false);
+
+  const currentUi = (): FlowUi => ({ ...snapRef.current, text: composer.current?.get() ?? "" });
+
+  /** Ghi ngay vào localStorage (đồng bộ: đóng tab ngay sau đó vẫn còn), gửi máy chủ sau 400 ms không đổi gì thêm. */
+  function persist() {
+    const id = sessionRef.current;
+    if (!id || !restoredRef.current || detachedRef.current) return;
+    const ui = currentUi();
+    if (uiKey(ui) === lastSent.current) return; // không có gì mới của tab này
+    writeLocal(id, { epoch: epochRef.current, ui, at: nowMs(), pending: true });
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => void flush(), 400);
+  }
+
+  async function flush() {
+    saveTimer.current = null;
+    const id = sessionRef.current;
+    if (!id || !restoredRef.current || detachedRef.current) return;
+    const ui = currentUi();
+    const body = uiKey(ui);
+    const at = nowMs();
+    if (body === lastSent.current) { const l = readLocal(id); if (l) writeLocal(id, { ...l, pending: false }); return; }
+    const r = await api<{ revision: number; epoch: number }>("/api/session/flow/save", { sessionId: id, epoch: epochRef.current, tabId: TAB_ID, ui });
+    if (sessionRef.current !== id) return;
+    if ("error" in r) {
+      // Giao dịch đã bị bỏ / phiên đã đặt lại ở nơi khác: không hồi sinh, dựng theo bản trên máy chủ.
+      if (r.code === "STALE_EPOCH") { writeFlowUrl({}, "replace"); await loadFlow(id, { note: REMOTE_RESTART }); return; } // mã trên URL là của lượt đã bỏ
+      if (r.status !== 404 && !saveTimer.current) saveTimer.current = setTimeout(() => void flush(), 3000); // lỗi mạng: thử lại, bản cục bộ còn
+      return;
+    }
+    lastSent.current = body;
+    revRef.current = r.revision;
+    const l = readLocal(id);
+    if (l && l.at <= at) writeLocal(id, { ...l, pending: false });
+    emitFlow({ type: "saved", sessionId: id, revision: r.revision, tabId: TAB_ID });
+  }
+
+  useEffect(() => {
+    snapRef.current = { v: 1, draft, edits, selected, consent, turn, open, reselect };
+    persist();
+  });
+
+  // Đóng tab / ẩn tab / chuyển trang khi bản cục bộ chưa gửi: gửi bằng sendBeacon (không chờ trả lời). visibilitychange → hidden
+  // chạy cả khi đóng cửa sổ, tắt trình duyệt trên di động (pagehide có lúc không chạy).
+  useEffect(() => {
+    const onHide = () => {
+      const id = sessionRef.current;
+      const l = id ? readLocal(id) : null;
+      if (!id || !l?.pending || detachedRef.current || !restoredRef.current) return;
+      navigator.sendBeacon?.("/api/session/flow/save", new Blob([JSON.stringify({ sessionId: id, epoch: l.epoch, tabId: TAB_ID, ui: l.ui })],
+        { type: "application/json" }));
+    };
+    const onVis = () => { if (document.visibilityState === "hidden") onHide(); };
+    window.addEventListener("pagehide", onHide);
+    document.addEventListener("visibilitychange", onVis);
+    return () => { window.removeEventListener("pagehide", onHide); document.removeEventListener("visibilitychange", onVis); };
+  }, []);
+
+  /** Khóa cấu trúc của giao dịch (không tính chữ đang gõ): đổi thì mới dựng lại theo tab khác. */
+  const structKey = (m: { mandateId: string; status: string; version: number } | null, o: { id: string; version: number } | null, ui: FlowUi | null) =>
+    JSON.stringify([m?.mandateId, m?.status, m?.version, o?.id, o?.version, ui?.selected ?? null, ui?.edits ?? null, ui?.consent ?? null,
+      ui?.turn ?? null, !!ui?.reselect]);
+
+  /** Tab khác vừa lưu / đổi: đọc bản trên máy chủ; epoch đổi thì về bước 1; giao dịch đổi thì dựng lại; chỉ khác chữ thì cập nhật ô. */
+  async function syncFromServer() {
+    const id = sessionRef.current;
+    if (!id || !restoredRef.current) return;
+    remoteDirty.current = false;
+    const snap = await api<FlowSnapshot>("/api/session/flow", { sessionId: id });
+    if ("error" in snap || sessionRef.current !== id) return;
+    if (snap.epoch < epochRef.current) return; // phản hồi gửi trước khi tab này bắt đầu lại / đặt lại: đã cũ
+    if (snap.epoch > epochRef.current) {
+      localRestart(snap.epoch);
+      setFlowNote({ tone: "blue", text: REMOTE_RESTART });
+      void refresh(id);
+      return;
+    }
+    if (detachedRef.current || snap.revision <= revRef.current || snap.tabId === TAB_ID) return;
+    revRef.current = snap.revision;
+    const mine = structKey(confirmed ?? (draft ? { mandateId: draft.mandateId, status: "draft", version: 0 } : null), order, currentUi());
+    const theirs = structKey(snap.mandate ? { ...snap.mandate, version: snap.mandate.status === "draft" ? 0 : snap.mandate.version } : null,
+      snap.order, snap.ui);
+    lastSent.current = uiKey(snap.ui);
+    if (mine !== theirs) { await applySnapshot(snap, snap.ui); return; }
+    if (snap.ui && snap.ui.text !== composer.current?.get()) composer.current?.set(snap.ui.text);
+  }
+
+  // Tin từ tab khác cùng phiên (BroadcastChannel): bỏ lượt / đặt lại phiên áp ngay; bản lưu mới áp khi tab này không được focus.
+  const onRemote = useEffectEvent((m: Parameters<Parameters<typeof onFlow>[0]>[0]) => {
+    const id = sessionRef.current;
+    if (!id || m.sessionId !== id || m.tabId === TAB_ID) return;
+    if (m.type === "epoch") {
+      if (m.epoch <= epochRef.current) return;
+      localRestart(m.epoch);
+      setFlowNote({ tone: "blue", text: m.reason === "reset" ? REMOTE_RESET : REMOTE_RESTART });
+      if (m.reason === "reset") setToolsMsg(null);
+      void refresh(id);
+      return;
+    }
+    if (m.type === "order" && m.by === "supplier" && m.orderId && m.orderId === order?.id && m.version) setSupplierSent(m.version);
+    if (m.type === "order") void refresh(id); // nhà cung cấp sửa đơn / tab khác vừa trả: số dư, biên nhận
+    // Đang nhìn màn giao dịch của tab này thì không thay dưới tay người dùng (đồng bộ khi quay lại tab); ở trang khác thì đồng bộ ngay.
+    if (window.location.pathname === "/" && document.hasFocus() && document.visibilityState === "visible") { remoteDirty.current = true; return; }
+    void syncFromServer();
+  });
+  useEffect(() => onFlow((m) => onRemote(m)), []);
+  const onVisible = useEffectEvent(() => {
+    if (document.visibilityState !== "visible") return;
+    if (sessionRef.current && restoredRef.current) void syncFromServer();
+  });
+  useEffect(() => {
+    const h = () => onVisible();
+    document.addEventListener("visibilitychange", h);
+    window.addEventListener("focus", h);
+    return () => { document.removeEventListener("visibilitychange", h); window.removeEventListener("focus", h); };
   }, []);
 
   // Lựa chọn ở bước 3 ghi vào mục lịch sử hiện tại (không tạo mục mới mỗi lần bấm).
@@ -428,11 +731,25 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
   }, [confirmed, selected]);
 
   const service = (confirmed?.conditions.service ?? draft?.conditions.service) as Service | undefined;
-  const walletChange = useCallback(() => { if (sessionId) void refresh(sessionId); }, [sessionId, refresh]);
+  // Số dư / biên nhận / nhật ký chặn vừa đổi (trả, chặn): đọc lại, báo các tab khác (trang Công cụ hiện "Đã thanh toán").
+  const walletChange = useCallback(() => {
+    if (!sessionId) return;
+    void refresh(sessionId);
+    emitFlow({ type: "order", sessionId, orderId: null, tabId: TAB_ID, by: "wallet" });
+  }, [sessionId, refresh]);
+  // Bắt đầu / hết chờ MoMo: báo các tab khác (trang Công cụ hiện "còn giao dịch MoMo chưa có kết quả").
+  const momoWaitChange = useCallback((v: boolean) => {
+    setMomoPending(v);
+    if (sessionId) emitFlow({ type: "order", sessionId, orderId: null, tabId: TAB_ID, by: "wallet" });
+  }, [sessionId]);
 
   // ------------------------------------------------------------ Trình bày
 
-  const paid = !!order && !!state?.receipts.some((r) => r.orderId === order.id);
+  const receipt: Receipt | null = (order && state?.receipts.find((r) => r.orderId === order.id)) ?? null;
+  const paid = !!receipt;
+  const selectionChanged = !!order && !paid && !orderMatchesSelection(confirmed?.conditions.service as Service | undefined, order, selected);
+  const inProgress = !!draft && !paid;
+  const onEdit = useCallback((e: CardEdits | null) => setEdits(e), []);
   const now = useNow();
   const mandateExpired = !!confirmed && now !== null && validity(confirmed.expiresAt, now).expired;
   const view = flowView({ hasDraft: !!draft, confirmed: !!confirmed, dirty: mandateDirty, hasResults: !!confirmed, hasOrder: !!order, paid });
@@ -459,13 +776,15 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
     requestAnimationFrame(() => { scrollToEl(document.getElementById("step-1")); composer.current?.focus(); });
   }, [onWallet]);
   async function switchSession(id: string) {
+    restoredRef.current = false;
     store(id);
     setToolsMsg(null); clearFlow(); setTurn(null); setLinkNote(null); writeFlowUrl({}, "replace");
     setSessionId(id);
     await refresh(id);
   }
   function newSession() {
-    setToolsMsg(null); clearFlow(); setTurn(null); setLinkNote(null); writeFlowUrl({}, "replace");
+    restoredRef.current = false;
+    setToolsMsg(null); clearFlow(); setTurn(null); setLinkNote(null); writeFlowUrl({}, "replace"); composer.current?.set("");
     void createSession().then(() => setToolsMsg("Đã tạo phiên mới."));
   }
   const tools: WalletContextValue = {
@@ -478,9 +797,9 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
       router.push(returnHref);
     },
     onSupplierSent: setSupplierSent,
-    supplierView: order && supplierView?.orderId === order.id ? supplierView.view : null,
-    onSupplierView: (v) => { if (order) setSupplierView({ orderId: order.id, view: v }); },
-    momoPending, switchSession, designer, setDesigner,
+    supplierViewOf: (orderId) => (supplierView?.orderId === orderId ? supplierView.view : null),
+    onSupplierView: (orderId, v) => setSupplierView({ orderId, view: v }),
+    momoPending: momoPending || !!momoResume, resetError, switchSession, designer, setDesigner,
   };
 
   return (
@@ -539,6 +858,12 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
 
           {restoring && <div role="status" className="text-sm text-ink-2"><Spinner label="Đang mở lại giấy ủy quyền trong liên kết…" /></div>}
           {linkNote && <Notice tone="amber" live="polite">{linkNote}</Notice>}
+          {loadError && sessionId && (
+            <Notice tone="red" live="assertive" action={<Button size="sm" variant="secondary" icon="refresh" onClick={() => void loadFlow(sessionId)}>Thử lại</Button>}>
+              {loadError}
+            </Notice>
+          )}
+          {flowNote && <Notice tone={flowNote.tone} live={flowNote.tone === "red" ? "assertive" : "polite"}>{flowNote.text}</Notice>}
 
           <Stepper view={view} onGo={(n) => goStep(n)} />
 
@@ -546,7 +871,8 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
             open={open[1] || !draft} onToggle={draft ? () => toggle(1) : undefined} toggleLabels={["Thu gọn", "Sửa yêu cầu"]}
             summary={draft && <p className="text-[15px] leading-relaxed text-ink">“{draft.rawText || "(nhập tay)"}”</p>}>
             <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
-              <TaskComposer ref={composer} busy={parsing} ready={!!sessionId} again={!!draft} onSubmit={() => void submit()} />
+              <TaskComposer ref={composer} busy={parsing} ready={!!sessionId} again={!!draft} onSubmit={() => void submit()}
+                onChange={() => { detachedRef.current = false; persist(); }} />
 
               {parseError && (
                 <Notice tone={parseError.manual ? "amber" : "red"} live="assertive"
@@ -577,8 +903,10 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
                 nothingToPay={!!draft.billNotice?.nothingToPay} />}
               <MandateCard key={`${flow}-${draft.mandateId}`} draft={draft} confirmed={confirmed} catalog={catalog} sessionId={sessionId}
                 busy={confirming} error={confirmError?.message ?? null} errorKeys={confirmError?.keys} onConfirm={confirm} onDirtyChange={setMandateDirty}
+                initialEdits={edits} onEdit={onEdit}
                 next={pendingNext ? { label: `Kiểm tra hóa đơn ${SERVICE_LABEL[pendingNext].toLowerCase()}${nextPlace ? ` ${nextPlace}` : ""}`,
                   service: pendingNext, onClick: nextTurn, busy: parsing } : undefined} />
+              <StepNav onBack={() => backTo(1)} onRestart={() => setStartOverAsk(true)} />
             </StepSection>
           )}
 
@@ -602,10 +930,12 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
               )}
               {searchError && <Notice tone="red" live="assertive">{searchError}</Notice>}
               {search && (
-                <SearchResults service={service} result={search} selected={selected} onSelect={setSelected}
-                  onCreate={createOrder} busy={ordering} ordered={order !== null} locked={staleNote} />
+                <SearchResults service={service} result={search} selected={selected} onSelect={select}
+                  onCreate={createOrder} busy={ordering} ordered={order !== null && !reselect} locked={staleNote}
+                  recreate={order !== null} consent={consent} />
               )}
               {orderError && <div className="mt-3"><Notice tone="red" live="assertive">{orderError}</Notice></div>}
+              {!paid && <StepNav onBack={() => backTo(2)} onRestart={() => setStartOverAsk(true)} />}
             </StepSection>
           )}
 
@@ -613,9 +943,17 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
             <StepSection step={4} title={STEP_TITLES[4]} state={view.states[4]} open={open[4]}>
               <OrderPanel key={order.id} sessionId={sessionId} initial={order} service={service} catalog={catalog}
                 onWalletChange={walletChange} mandateDirty={mandateDirty} mandateExpired={mandateExpired}
-                supplierSent={supplierSent} onSupplierSeen={clearSupplierSent} onMomoWait={setMomoPending} />
+                supplierSent={supplierSent} onSupplierSeen={clearSupplierSent} onMomoWait={momoWaitChange}
+                initialMomo={momoResume} receipt={receipt} selectionChanged={selectionChanged} />
               <div className="mt-5 flex flex-col-reverse gap-2.5 border-t border-stroke pt-4 sm:flex-row sm:justify-end">
-                <Button variant="secondary" icon="add" onClick={newTask}>Giao việc mới</Button>
+                {paid ? (
+                  <Button variant="secondary" icon="add" busy={startingOver} onClick={() => void startOver()}>Giao việc mới</Button>
+                ) : (
+                  <>
+                    <Button variant="subtle" icon="reset" onClick={() => setStartOverAsk(true)}>Quay lại từ đầu</Button>
+                    <Button variant="secondary" icon="chevronLeft" onClick={() => backTo(3)}>Quay lại bước trước</Button>
+                  </>
+                )}
                 {pendingNext && (
                   <Button busy={parsing} onClick={nextTurn} icon={pendingNext}>Lập lượt 2/2: {SERVICE_LABEL[pendingNext]}</Button>
                 )}
@@ -623,6 +961,13 @@ export function WalletApp({ catalog: initialCatalog, children }: { catalog: Cata
             </StepSection>
           )}
         </div>
+
+        <ConfirmDialog open={startOverAsk} title="Quay lại từ đầu?" danger busy={startingOver}
+          confirmLabel="Quay lại từ đầu" cancelLabel="Ở lại" onCancel={() => setStartOverAsk(false)} onConfirm={() => void startOver()}>
+          <p>Lượt giao dịch này kết thúc: giấy ủy quyền và đơn chưa trả {inProgress ? "bị hủy, không trả được nữa" : "không dùng tiếp"}.
+            Ô giao việc được xoá trống.</p>
+          <p>Số dư, biên nhận và nhật ký chặn giữ nguyên.</p>
+        </ConfirmDialog>
 
         {/* Cột ví và lịch sử: cạnh bên trên desktop, ngăn kéo trên mobile (cùng một bản, không mount lại) */}
         <aside className="lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:self-start lg:overflow-y-auto lg:pb-2">
@@ -724,5 +1069,15 @@ function TurnNotice({ turn, service, busy, onNext, nothingToPay }: {
       action={<Button size="sm" variant="secondary" busy={busy} onClick={onNext} icon={next.service}>Bỏ qua, sang lượt 2/2: {SERVICE_LABEL[next.service]}</Button>}>
       Lượt 2/2: <b>{other}</b>, duyệt và ghi nợ riêng.
     </Notice>,
+  );
+}
+
+/** Điều hướng trong giao dịch: lùi một bước (giữ dữ liệu) hoặc bỏ lượt, về bước 1 với ô trống. */
+function StepNav({ onBack, onRestart }: { onBack: () => void; onRestart: () => void }) {
+  return (
+    <div className="mt-5 flex flex-col-reverse gap-2.5 border-t border-stroke pt-4 sm:flex-row sm:justify-end">
+      <Button variant="subtle" icon="reset" onClick={onRestart}>Quay lại từ đầu</Button>
+      <Button variant="secondary" icon="chevronLeft" onClick={onBack}>Quay lại bước trước</Button>
+    </div>
   );
 }

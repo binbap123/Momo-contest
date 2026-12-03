@@ -36,6 +36,6 @@ export function order(over: Partial<OrderRow> = {}): OrderRow {
     id: "00000000-0000-4000-8000-000000000002", sessionId: "00000000-0000-4000-8000-0000000000aa",
     mandateId: "00000000-0000-4000-8000-000000000001", version: 1, payeeId: "payee_bus_gio_cao_nguyen",
     lines: busLines,
-    totalVnd: 840_000, details: busDetails, status: "open", createdAt: NOW, ...over,
+    totalVnd: 840_000, details: busDetails, status: "open", seatConsent: null, createdAt: NOW, ...over,
   };
 }

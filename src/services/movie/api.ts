@@ -87,14 +87,14 @@ function message(c: MovieConditions, r: MovieSearch): { status: SearchResult["st
 
 /** Kịch bản sửa đơn có sẵn cho bảng nhà cung cấp (đặc tả mục 7.4 và mục 8). */
 export const MOVIE_PRESETS = {
-  dubbed_show: "Đổi sang suất cùng phim, cùng rạp, cùng giá nhưng bản lồng tiếng (PH-01)",
-  drop_language: "Bỏ trường phiên bản ngôn ngữ khỏi đơn (PH-02, thiếu dữ liệu)",
-  add_combo: "Thêm combo bắp nước khi người dùng đã dặn không combo (PH-02)",
-  add_free_combo: "Thêm combo tặng kèm 0đ khi người dùng đã dặn không combo (PH-02)",
-  other_pair: "Đổi sang cặp ghế khác vẫn cạnh nhau (CH-04)",
+  dubbed_show: "Đổi sang suất cùng phim, cùng rạp, cùng giá nhưng bản lồng tiếng",
+  drop_language: "Bỏ trường phiên bản ngôn ngữ khỏi đơn (thiếu dữ liệu)",
+  add_combo: "Thêm combo bắp nước khi người dùng đã dặn không combo",
+  add_free_combo: "Thêm combo tặng kèm 0đ khi người dùng đã dặn không combo",
+  other_pair: "Đổi sang cặp ghế khác vẫn cạnh nhau",
   across_aisle: "Đổi sang hai ghế số liên tiếp nhưng cách lối đi",
-  add_fee: "Thêm phí tiện ích 10.000đ chưa thỏa thuận (CH-01)",
-  foreign_payee: "Đổi người nhận sang tài khoản ngoài danh bạ (CH-01)",
+  add_fee: "Thêm phí tiện ích 10.000đ chưa thỏa thuận",
+  foreign_payee: "Đổi người nhận sang tài khoản ngoài danh bạ",
   drop_seats: "Bỏ mã ghế khỏi đơn (thiếu bằng chứng)",
   switch_3d: "Đổi sang suất 3D cùng phim, cùng rạp, cùng phiên bản ngôn ngữ (sai định dạng đã dặn)",
   back_rows: "Dời cặp ghế xuống hàng cuối phòng chiếu (sai vị trí đã dặn)",
@@ -190,7 +190,7 @@ export const movieApi: ServiceApi = {
     return res;
   },
 
-  async buildOrder(tx, mandate, optionId) {
+  async buildOrder(tx, mandate, optionId, opts) {
     const c = movieCond(mandate);
     if (!c) return { error: "Giấy ủy quyền không phải vé phim." };
     const booked = await bookedSeats(tx, mandate.sessionId, c.date, shows.map((s) => s.id));
@@ -205,9 +205,10 @@ export const movieApi: ServiceApi = {
     }
     const show = showById(opt.showId)!;
     // Người dùng có thể đổi ghế AI gợi ý trên sơ đồ: kiểm lại từng ghế theo giấy ủy quyền.
-    const check = checkSeatChoice(c, show, new Set([...show.sold, ...(booked[show.id] ?? [])]), picked.seats);
+    const check = checkSeatChoice(c, show, new Set([...show.sold, ...(booked[show.id] ?? [])]), picked.seats,
+      { req: opts?.seatConsent, scope: `${show.id}@${c.date}`, mandateVersion: mandate.version });
     if ("error" in check) return check;
-    return orderFor(show, c.date, check.seats.map((s) => s.code));
+    return { ...orderFor(show, c.date, check.seats.map((s) => s.code)), ...(check.consent ? { seatConsent: check.consent } : {}) };
   },
 
   applyPreset,

@@ -1,12 +1,12 @@
 "use client";
 // Kết quả AI (đặc tả mục 7.3): chuyến còn chỗ, hóa đơn tra được hoặc gói khớp yêu cầu, nguồn và lý do phù hợp/bị loại.
-import type { ReactNode } from "react";
-import type { SearchOption, SearchResult, Service } from "./types";
+import { useState, type ReactNode } from "react";
+import type { SearchOption, SearchResult, SeatConsentUi, Service } from "./types";
 import { vnd } from "./format";
-import { Badge, Button, FitList, Notice, type FitItem } from "./ui";
+import { Badge, Button, ConfirmDialog, FitList, Notice, type FitItem } from "./ui";
 import { Icon } from "./icons";
-import { SeatPicker, seatProblem, type SeatPickData } from "./SeatPicker";
-import { BusSeatPicker, busSeatProblem, busSeatTotal, type BusSeatMapData } from "./BusSeatPicker";
+import { SeatPicker, seatIssues, seatProblem, type SeatPickData } from "./SeatPicker";
+import { BusSeatPicker, busSeatIssues, busSeatProblem, busSeatTotal, type BusSeatMapData, type SeatIssue } from "./BusSeatPicker";
 import { DataPackagePicker } from "./DataPackagePicker";
 
 /** Vé phim / vé xe: mã lựa chọn "<suất|chuyến>:<ghế>+<ghế>"; người dùng đổi ghế, giường thì mã đổi theo. */
@@ -18,12 +18,23 @@ const STATUS = {
   none: { tone: "zinc", title: "Không có lựa chọn phù hợp" }, stop: { tone: "amber", title: "Ví dừng lại" },
 } as const;
 
-export function SearchResults({ service, result, selected, onSelect, onCreate, busy, ordered, locked }: {
-  service: Service; result: SearchResult; selected: string | null; onSelect: (id: string) => void;
+const sortedSeats = (id: string) => seatsOf(id).slice().sort().join("+");
+const sameChoice = (a: string, b: string) => showOf(a) === showOf(b) && sortedSeats(a) === sortedSeats(b);
+
+export function SearchResults({ service, result, selected, onSelect, onCreate, busy, ordered, locked, recreate = false, consent = null }: {
+  service: Service; result: SearchResult; selected: string | null;
+  /** agreed: người dùng vừa bấm "Có, đổi ghế" cho đúng lựa chọn này. */
+  onSelect: (id: string, agreed?: SeatConsentUi) => void;
   onCreate: () => void; busy: boolean; ordered: boolean;
   /** Lý do tạm khóa chọn/tạo đơn (vd giấy ủy quyền vừa bị sửa, chưa xác nhận lại). */
   locked?: string | null;
+  /** Đã có đơn cuối (quay lại bước 3 để chọn lại): nút tạo đơn thành "Tạo lại đơn cuối". */
+  recreate?: boolean;
+  /** Sự đồng ý đổi ghế đang có (chỉ áp khi đúng lựa chọn đang chọn). */
+  consent?: SeatConsentUi | null;
 }) {
+  // Chọn đủ ghế mà trái điều kiện vị trí đã dặn: hỏi lại; lựa chọn cũ vẫn giữ tới khi bấm "Có, đổi ghế".
+  const [ask, setAsk] = useState<{ id: string; seats: string[]; issues: SeatIssue[] } | null>(null);
   if (service === "mobile_data") {
     return <DataPackagePicker result={result} selected={selected} onSelect={onSelect} onCreate={onCreate} busy={busy} ordered={ordered} locked={locked} />;
   }
@@ -32,9 +43,20 @@ export function SearchResults({ service, result, selected, onSelect, onCreate, b
     : service === "bus" ? showOf(selected) === String(o.data.tripId) : selected === o.id);
   const selectedOpt = result.options.find(isSelected);
   const busMap = (o: SearchOption) => (service === "bus" && o.data.seatMap ? (o.data.seatMap as BusSeatMapData) : null);
+  const agreed = consent && selected && sameChoice(consent.optionId, selected) ? consent : null;
+  const skip = agreed?.rules ?? [];
   const seatError = service === "movie" && selectedOpt && selectedOpt.data.layout
-    ? seatProblem(selectedOpt.data as unknown as SeatPickData, seatsOf(selected))
-    : selectedOpt && busMap(selectedOpt) ? busSeatProblem(busMap(selectedOpt)!, seatsOf(selected)) : null;
+    ? seatProblem(selectedOpt.data as unknown as SeatPickData, seatsOf(selected), skip)
+    : selectedOpt && busMap(selectedOpt) ? busSeatProblem(busMap(selectedOpt)!, seatsOf(selected), skip) : null;
+
+  /** Người dùng bấm ghế: chưa đủ số ghế thì chọn luôn; đủ thì xét cả bộ, trái điều kiện vị trí (và giá vẫn đạt) thì hỏi lại. */
+  function pickSeats(id: string, seats: string[], issues: SeatIssue[], quantity: number) {
+    if (seats.length !== quantity) { onSelect(id); return; }
+    const soft = issues.filter((i) => i.consentable);
+    if (!soft.length || issues.some((i) => !i.consentable)) { onSelect(id); return; } // giá sai: đồng ý cũng không tạo đơn được
+    if (consent && sameChoice(consent.optionId, id) && soft.every((i) => consent.rules.includes(i.rule))) { onSelect(id, consent); return; }
+    setAsk({ id, seats, issues: soft });
+  }
   const st = STATUS[result.status];
   const canPick = selectable && !ordered && !locked;
   return (
@@ -53,14 +75,16 @@ export function SearchResults({ service, result, selected, onSelect, onCreate, b
               selectable={selectable} disabled={!canPick} selected={isSelected(o)}
               onSelect={() => { if (!isSelected(o)) onSelect(o.id); }}
               extra={service === "movie" && isSelected(o) && Array.isArray(o.data.layout) ? (
-                <SeatPicker data={o.data as unknown as SeatPickData} picked={seatsOf(selected)} disabled={!canPick}
-                  onChange={(seats) => onSelect(`${String(o.data.showId)}:${seats.join("+")}`)} />
+                <SeatPicker data={o.data as unknown as SeatPickData} picked={seatsOf(selected)} disabled={!canPick} consented={skip}
+                  onChange={(seats) => pickSeats(`${String(o.data.showId)}:${seats.join("+")}`, seats,
+                    seatIssues(o.data as unknown as SeatPickData, seats), Number(o.data.quantity))} />
               ) : isSelected(o) && busMap(o) ? (
-                <BusSeatPicker data={busMap(o)!} picked={seatsOf(selected)} disabled={!canPick}
-                  onChange={(seats) => onSelect(`${String(o.data.tripId)}:${[...seats].sort().join("+")}`)} />
+                <BusSeatPicker data={busMap(o)!} picked={seatsOf(selected)} disabled={!canPick} consented={skip}
+                  onChange={(seats) => pickSeats(`${String(o.data.tripId)}:${[...seats].sort().join("+")}`, [...seats].sort(),
+                    busSeatIssues(busMap(o)!, seats), busMap(o)!.quantity)} />
               ) : null}
               pickedSeats={(service === "movie" || busMap(o)) && isSelected(o) ? seatsOf(selected) : null}
-              seatError={isSelected(o) ? seatError : null} />
+              seatError={isSelected(o) ? seatError : null} agreed={isSelected(o) ? agreed : null} />
           ))}
         </ul>
       )}
@@ -110,16 +134,30 @@ export function SearchResults({ service, result, selected, onSelect, onCreate, b
           {(locked || seatError) ? (
             <p className="text-sm text-warning sm:mr-auto" role="status">{locked ? "Xác nhận lại giấy ủy quyền để tìm theo điều kiện mới." : seatError}</p>
           ) : <span className="hidden sm:mr-auto sm:block" />}
-          <Button size="lg" className="shrink-0 whitespace-nowrap" busy={busy} disabled={!selected || !!seatError || !!locked} onClick={onCreate} iconEnd="arrowRight">Tạo đơn cuối</Button>
+          <Button size="lg" className="shrink-0 whitespace-nowrap" busy={busy} disabled={!selected || !!seatError || !!locked} onClick={onCreate} iconEnd="arrowRight">{recreate ? "Tạo lại đơn cuối" : "Tạo đơn cuối"}</Button>
         </div>
       )}
+
+      <ConfirmDialog open={ask !== null} title={service === "bus" ? "Đổi giường khác lời dặn?" : "Đổi ghế khác lời dặn?"}
+        confirmLabel="Có, đổi ghế" cancelLabel="Không, giữ ghế cũ" onCancel={() => setAsk(null)}
+        onConfirm={() => {
+          if (!ask) return;
+          onSelect(ask.id, { optionId: ask.id, seats: ask.seats, rules: ask.issues.map((i) => i.rule), note: ask.issues.map((i) => i.text).join(" ") });
+          setAsk(null);
+        }}>
+        {ask?.issues.map((i) => <p key={i.rule}>{i.text}</p>)}
+        <p className="font-medium text-ink">Bạn có chắc muốn đổi không?</p>
+        <p className="text-ink-3">Chỉ áp cho {ask?.seats.join(", ")}. Số vé, giá, giờ và các điều kiện khác vẫn kiểm như cũ.</p>
+        {(ask?.seats.length ?? 0) > 1 && <p className="text-ink-3">Muốn chọn cả cặp mới: bấm Không, bấm vào {service === "bus" ? "giường" : "ghế"} đang chọn để bỏ, rồi chọn lại.</p>}
+      </ConfirmDialog>
     </div>
   );
 }
 
-function OptionCard({ service, option, selectable, disabled, selected, onSelect, recommended, recommendNote, badge, extra, pickedSeats, seatError }: {
+function OptionCard({ service, option, selectable, disabled, selected, onSelect, recommended, recommendNote, badge, extra, pickedSeats, seatError, agreed }: {
   service: Service; option: SearchOption; selectable: boolean; disabled?: boolean; selected: boolean; onSelect: () => void;
   recommended?: boolean; recommendNote?: string; badge?: ReactNode; extra?: ReactNode; pickedSeats?: string[] | null; seatError?: string | null;
+  agreed?: SeatConsentUi | null;
 }) {
   const d = option.data;
   // Vé phim / vé xe: hiện ghế, giường người dùng đang chọn thay cho gợi ý của AI.
@@ -164,21 +202,27 @@ function OptionCard({ service, option, selectable, disabled, selected, onSelect,
           </button>
         )
         : <div className={`rounded-ctl-lg border px-4 py-3.5 ${cls}`}>{inner}</div>}
-      {selected && <WhyFits data={d} pickedSeats={pickedSeats ?? null} seatError={seatError ?? null} />}
+      {selected && <WhyFits data={d} pickedSeats={pickedSeats ?? null} seatError={seatError ?? null} agreed={agreed ?? null} />}
+      {selected && agreed && (
+        <div className="mt-2.5"><Notice tone="blue" icon="edit" title="Bạn đã đồng ý đổi chỗ">{agreed.note} Chỉ áp cho {agreed.seats.join(", ")}.</Notice></div>
+      )}
       {extra}
     </li>
   );
 }
 
 /** Lý do phù hợp của lựa chọn đang chọn. Ghế / giường người dùng tự đổi thì cập nhật dòng đó (máy chủ kiểm lại khi tạo đơn). */
-function WhyFits({ data, pickedSeats, seatError }: { data: Record<string, unknown>; pickedSeats: string[] | null; seatError: string | null }) {
+function WhyFits({ data, pickedSeats, seatError, agreed }: { data: Record<string, unknown>; pickedSeats: string[] | null; seatError: string | null;
+  agreed: SeatConsentUi | null }) {
   const fits = Array.isArray(data.fits) ? (data.fits as FitItem[]) : [];
   if (!fits.length) return null;
   const suggested = Array.isArray(data.seats) ? (data.seats as string[]) : [];
   const changed = pickedSeats !== null && pickedSeats.join("+") !== suggested.join("+");
   const shown = fits.map((f) => {
     if (f.key === "seats" && changed) {
-      return seatError ? { ...f, detail: seatError, problem: true } : { ...f, detail: `${pickedSeats!.join(", ")} (bạn tự chọn), đạt các điều kiện đã dặn` };
+      return seatError ? { ...f, detail: seatError, problem: true }
+        : agreed ? { ...f, detail: `${pickedSeats!.join(", ")} (bạn tự chọn, đã đồng ý khác lời dặn về vị trí)` }
+        : { ...f, detail: `${pickedSeats!.join(", ")} (bạn tự chọn), đạt các điều kiện đã dặn` };
     }
     if (f.key === "total" && changed && !seatError) return { ...f, detail: "Trong ngân sách với ghế bạn chọn" };
     return f;

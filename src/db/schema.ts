@@ -51,7 +51,8 @@ export const mandates = pgTable("mandates", {
   service: text("service").notNull(),              // bus | movie | electricity | water | mobile_data
   rawText: text("raw_text").notNull(),             // lời dặn gốc
   conditions: jsonb("conditions").$type<Conditions>().notNull(),      // điều kiện đã chuẩn hoá
-  status: text("status").notNull().default("draft"), // draft | confirmed | used | expired | replaced (đã phân tích lại)
+  // draft | confirmed | used | expired | replaced (đã phân tích lại) | cancelled (người dùng bấm "Quay lại từ đầu" bỏ lượt này)
+  status: text("status").notNull().default("draft"),
   expiresAt: timestamp("expires_at", { withTimezone: true }),
   createdAt: now(),
 });
@@ -65,9 +66,15 @@ export const orders = pgTable("orders", {
   lines: jsonb("lines").$type<OrderLine[]>().notNull(), // từng dòng tiền
   totalVnd: vnd("total_vnd").notNull(),
   details: jsonb("details").$type<Record<string, unknown>>().notNull(), // ghế, suất, hóa đơn, gói...
-  status: text("status").notNull().default("open"), // open | paid | blocked
+  status: text("status").notNull().default("open"), // open | paid | blocked | cancelled (lượt bị bỏ hoặc đơn bị thay)
+  /** Người dùng tự đổi ghế/giường trái điều kiện vị trí và đã bấm "Có, đổi ghế" (chỉ đúng các ghế đó, đúng phiên bản giấy ủy quyền).
+   *  Nhà cung cấp không sửa được cột này (PATCH chỉ sửa người nhận, dòng tiền, tổng, chi tiết). */
+  seatConsent: jsonb("seat_consent").$type<SeatConsent>(),
   createdAt: now(),
 });
+
+/** Sự đồng ý đổi ghế: phạm vi "<chuyến|suất>@<ngày>", đúng tập ghế, các quy tắc vị trí được miễn, phiên bản giấy ủy quyền. */
+export type SeatConsent = { scope: string; seats: string[]; rules: string[]; mandateVersion: number; at: string };
 
 export const transactions = pgTable("transactions", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -126,6 +133,37 @@ export const blockLog = pgTable("block_log", {
   verdict: text("verdict").notNull(),              // MATCH | CLARIFY | BLOCK
   violations: jsonb("violations").notNull(),
   createdAt: now(),
+});
+
+/**
+ * Giao dịch đang làm của phiên: một dòng mỗi phiên, không có dòng = chưa có giao dịch (phiên cũ vẫn chạy).
+ * mandateId / orderId do máy chủ ghi khi tách lệnh, xác nhận, tạo đơn (tab nào cũng đọc được, không phụ thuộc tab khác).
+ * ui: bản nháp phía giao diện (câu đang gõ, sửa chưa xác nhận, lựa chọn, ghế, lượt điện + nước) do tab lưu tự động.
+ * epoch tăng khi "Quay lại từ đầu" hoặc đặt lại phiên: bản lưu mang epoch cũ (tab cũ, lưu muộn) bị từ chối.
+ */
+export const sessionFlows = pgTable("session_flows", {
+  sessionId: uuid("session_id").primaryKey().references(() => sessions.id),
+  epoch: integer("epoch").notNull().default(0),
+  revision: integer("revision").notNull().default(0),
+  mandateId: uuid("mandate_id"),
+  orderId: uuid("order_id"),
+  ui: jsonb("ui").$type<Record<string, unknown>>(),
+  tabId: text("tab_id"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+/** Mỗi lần tạo giao dịch trên cổng MoMo: để mở lại tab vẫn tra đúng giao dịch đó, không tạo yêu cầu thanh toán mới. */
+export const momoAttempts = pgTable("momo_attempts", {
+  momoOrderId: text("momo_order_id").primaryKey(),
+  sessionId: uuid("session_id").notNull(),
+  orderId: uuid("order_id").notNull(),
+  orderVersion: integer("order_version").notNull(),
+  amountVnd: vnd("amount_vnd").notNull(),
+  payUrl: text("pay_url").notNull(),
+  status: text("status").notNull().default("pending"), // pending | paid | failed | blocked (ví chặn, đã hoàn MoMo)
+  message: text("message"),
+  createdAt: now(),
+  settledAt: timestamp("settled_at", { withTimezone: true }),
 });
 
 export type MandateRow = typeof mandates.$inferSelect;
