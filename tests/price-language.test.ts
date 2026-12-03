@@ -152,3 +152,35 @@ describe("gán vào giấy ủy quyền (AI giả lập trả sai, câu gốc th
     expect(water.conditions.budget).toEqual({ op: "lte", amountVnd: 500_000 });
   });
 });
+
+describe("vế từ chối: điều kiện là chiều ngược lại, tô vàng và ghi rõ cách hiểu", () => {
+  const inv = (op: string, amountVnd: number, scope: "unit" | "total" | null = null) => [{ cond: { op, amountVnd }, scope, stated: true, approx: false }];
+  it.each([
+    ["đừng lấy vé dưới 400k mỗi vé", inv("gte", 400_000, "unit")],
+    ["không mua gói rẻ hơn 50k", inv("gte", 50_000, "total")],
+    ["dung chon ve tren 500k", inv("lte", 500_000)],
+    ["nếu hóa đơn trên 600 nghìn thì đừng trả", inv("lte", 600_000)],
+    ["tổng quá 900k thì thôi", null], // "quá" đứng một mình không phải từ so sánh của ví: số trơn
+    ["trên 1 triệu thì hỏi tôi", inv("lte", 1_000_000)],
+    ["dưới 300k thì trả", inv("lt", 300_000)], // vế đồng ý: giữ nguyên chiều
+  ])("%s", (text, want) => {
+    const r = readPrices(text);
+    if (want === null) { expect(r.kind === "read" && r.items[0].stated).toBe(false); return; }
+    expect(one(text)).toEqual(want);
+    expect(r.kind === "read" && !!r.items[0].inverted).toBe(text !== "dưới 300k thì trả");
+  });
+  it("không đảo nhầm: phủ định nằm ở vế khác hoặc là một phần của từ so sánh", () => {
+    expect(one("không quá 500k, đừng chọn ghế cuối")).toEqual(S("lte", 500_000));
+    expect(one("không dưới 400k")).toEqual(S("gte", 400_000));
+    expect(one("đừng lấy giường tầng dưới, tối đa 900k")).toEqual(S("lte", 900_000));
+    const r = readPrices("không lấy vé đúng 400k"); // "≠" không biểu diễn được: để thiếu cách so cho người dùng chọn
+    expect(r.kind === "read" && r.items[0]).toMatchObject({ cond: { amountVnd: 400_000 }, approx: true });
+  });
+  it("trên giấy ủy quyền: điều kiện đảo chiều được tô vàng, ghi “hiểu là …”, vẫn xác nhận được", () => {
+    const d = normalizeParsed({ service: "electricity", place_alias: "nhà mẹ", missing: [] },
+      { now: INTENT_NOW, text: "Trả tiền điện nhà mẹ kỳ này, nếu hóa đơn trên 600 nghìn thì đừng trả" });
+    expect(d.conditions.budget).toEqual({ op: "lte", amountVnd: 600_000 });
+    expect(d.assumptions).toContain("budget");
+    expect(d.intent!.corrections.map((c) => c.message).join(" ")).toMatch(/hiểu là ≤ 600\.000đ|≤ 600\.000đ/);
+  });
+});

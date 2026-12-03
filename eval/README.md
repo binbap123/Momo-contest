@@ -37,6 +37,26 @@ Báo cáo ghi ra `eval/results/parse-<ngày>.md` và `eval/results/verify-<ngày
 - `tests/eval-autopick.test.ts` chỉ kiểm tra bộ câu viết đúng và hàm chấm, **không gọi model**. Tới nay **chưa chạy** với model thật
   nên chưa có số liệu; logic trong code được test bằng đầu ra AI giả lập (`tests/autopick.test.ts`).
 
+## Điều kiện giá (model thật, chưa chạy)
+
+- Bộ câu `eval/price-cases.ts` (31 câu, cả 5 dịch vụ): cách nói **chưa dùng** trong `tests/price-language.test.ts`. Gồm:
+  - đủ <, ≤, >, ≥, = và khoảng gồm / không gồm biên;
+  - "tầm / chừng", câu chưa rõ mỗi vé hay tổng, hai mức tiền;
+  - bẫy "tầng trên", "ít nhất 3GB";
+  - vế từ chối ("đừng lấy vé dưới 400k", "trên 600 nghìn thì đừng trả");
+  - câu gõ không dấu.
+- Chấm ba trường giá của giấy ủy quyền (`budget`, `unitPrice`, `pendingPrice`) và tập trường giá phải hỏi lại (hỏi thiếu hay hỏi thừa
+  đều sai). Mỗi câu chấm hai lần:
+  - **AI một mình**: bỏ bước đối chiếu câu gốc;
+  - **sau đối chiếu**: đúng như giấy ủy quyền app tạo.
+
+  Báo cáo đếm thêm câu AI sai mà đối chiếu sửa đúng, và câu AI đúng mà đối chiếu làm sai (hồi quy).
+- Chạy: `pnpm eval:price` (Gemini), `pnpm eval:price -- --provider=groq`, thêm `--runs=3` hoặc `--service=bus`. Báo cáo ghi ra
+  `eval/results/price-<ngày>.md`. Lệnh này tốn lượt gọi.
+- `tests/eval-price.test.ts` chỉ kiểm tra bộ câu viết đúng và hàm chấm, **không gọi model**. Tới nay **chưa chạy** với model thật nên
+  chưa có số liệu.
+- Kiểm tra riêng phần code, với đầu ra AI giả lập không có giá: bộ đọc câu đúng 31/31. Con số này không thay cho số liệu model thật.
+
 ## Phần B
 
 - Ca gian lận dựng bằng đúng các kịch bản của bảng nhà cung cấp trên giao diện (`BUS_PRESETS`, `MOVIE_PRESETS`, `UTILITY_PRESETS`,

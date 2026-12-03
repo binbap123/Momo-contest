@@ -13,7 +13,7 @@
 | 1 | Bỏ trả lời bổ sung; phân tích lại; sửa từng trường | Xong |
 | 2 | Schema và bộ so sánh giá; dữ liệu cũ vẫn đọc được | Xong |
 | 3 | Hiểu câu, tìm kiếm, kiểm tra, thanh toán dùng chung bộ so sánh | Xong |
-| 4 | Test hồi quy, tài liệu, bộ đánh giá model thật (chưa chạy) | Chưa |
+| 4 | Test hồi quy, tài liệu, bộ đánh giá model thật (chưa chạy) | Xong |
 
 ## Chặng 1: đã làm
 
@@ -59,6 +59,26 @@
 - **Thẻ ủy quyền** (`PriceInput.tsx`, `MandateCard.tsx`): ô Tổng tiền / Mỗi vé / Giá gói / Hạn mức chọn <, ≤, >, ≥, =, Khoảng; khoảng
   ngược báo ngay dưới ô; "≥ / >" nhắc "không có mức trần"; ô "Giá này áp cho" với hai nút Mỗi vé / Tổng tiền khi chưa rõ phạm vi.
 
+## Chặng 4: đã làm
+
+- **Bộ đánh giá model thật (chưa chạy)**:
+  - `eval/price-cases.ts`: 31 câu mới, cả 5 dịch vụ.
+  - `eval/run-price.ts`: lệnh `pnpm eval:price`. Chấm "AI một mình" và "sau đối chiếu", đếm hồi quy.
+  - `tests/eval-price.test.ts`: chỉ kiểm tra bộ câu và hàm chấm, không gọi model.
+- **Lỗi bộ câu tìm ra**: trước khi sửa, bộ đọc câu trong code chỉ đúng 28/31 câu (đầu ra AI giả lập không có giá).
+  - **Vế từ chối bị hiểu ngược chiều**:
+    - "đừng lấy vé dưới 400k mỗi vé" thành < 400k;
+    - "trên 600 nghìn thì đừng trả" thành > 600k.
+    - Đã sửa: `REFUSE_BEFORE` / `REFUSE_AFTER` trong `intent.ts` đảo chiều điều kiện, tô vàng và ghi "hiểu là …".
+    - Với "đúng X thì đừng lấy" (không biểu diễn được ≠), ví để thiếu cách so và hỏi.
+  - **"vé nào cũng từ 400k"** chưa được hiểu là giá mỗi vé. Đã sửa; trước đây ví hỏi phạm vi, không sai chiều.
+  - Sau khi sửa: 31/31. Thêm test cho vế từ chối, gồm các câu không được đảo nhầm: "không quá 500k, đừng chọn ghế cuối",
+    "đừng lấy giường tầng dưới".
+- **Tài liệu**:
+  - `GuidePage` (Hướng dẫn trong app): toán tử, khoảng, Mỗi vé / Tổng tiền, tầm, vế từ chối, không trần.
+  - `README.md`: mục "Sửa yêu cầu và điều kiện giá".
+  - `eval/README.md`: mục bộ đánh giá giá.
+
 ## Kiểm tra đã chạy (chặng 2–3)
 
 - `tsc`, `eslint` sạch; `vitest` toàn bộ 695/695 (database Docker cổng 5434, AI và MoMo giả lập), chạy 3 lần. Một lần trước đó
@@ -86,6 +106,31 @@
   - Kịch bản trình duyệt `reparse-ui` (20 kiểm tra, vá `fetch` trong trang để giả lập MoMo và lỗi AI): không còn ô trả lời; tắt/bật
     cạnh nhau vẫn giữ tầng dưới và ngân sách; đang chờ MoMo thì không gửi phân tích, đơn còn nguyên; "Phân tích lại" gửi `replaces`
     và xóa bước 3–4 cũ; phản hồi chậm của câu trước không ghi đè; lỗi giữ câu; liên kết giấy cũ; 390px.
+
+## Kiểm tra đã chạy (chặng 4, lần cuối)
+
+- `tsc`, `eslint` sạch; `vitest` toàn bộ 707/707 (33 file, database Docker cổng 5434, AI và MoMo giả lập); `next build` thành công.
+- `pnpm eval:intent` (không gọi AI): sau đối chiếu không còn trường sai, không hỏi thừa, không bỏ sót câu cần hỏi.
+- **16 kịch bản trình duyệt đều qua**: ap-ui, nav, scenarios, urlstate, busmap, expiry, whyfits, guide, datareceipt, intent-ui,
+  paylatest, designer, hdr, kbd, reparse-ui, price-ui.
+  - `ap-ui` thay bước "trả lời ngắn" bằng sửa ô rạp trên thẻ.
+  - `scenarios` / `whyfits` bấm "Phân tích lại" khi đã có giấy ủy quyền.
+  - `designer` chọn "≤" trước khi gõ ngân sách, vì ô số khóa tới khi chọn cách so.
+- **Sự cố khi chạy thử**: dev server đầu tiên đọc khóa AI trong `.env.local`, nên câu tự gõ của `scenarios` đã gọi Gemini thật đúng
+  **một lần** (`gemini-3.5-flash-lite`). Đã dừng ngay. Dev server chạy lại với `GEMINI_API_KEY=`, `GEMINI_API_KEY_BACKUP=`,
+  `GROQ_API_KEY=` để trống, và vòng chạy tự dừng nếu thấy dòng `[llm]`: 0 lượt gọi.
+
+## Chưa xác minh / giới hạn
+
+- **Chưa chạy với model thật**: `pnpm eval:price`, `pnpm eval:autopick`. Chưa có số liệu Gemini/Groq cho điều kiện giá. Số 31/31 chỉ là
+  phần code với đầu ra AI giả lập.
+- **Mặc định của ví**:
+  - số trơn mặc định ≤ (tô vàng);
+  - "giữa A và B" hiểu là gồm hai đầu;
+  - vế từ chối được đảo chiều theo mẫu từ ("đừng/không + lấy/mua/chọn/trả…", "… thì đừng/thôi/hỏi").
+- **Cách nói chưa nhận ra**: các cách nói từ chối khác chưa có trong mẫu thì đọc như câu thường; bộ đánh giá model thật là nơi đo điều này.
+- **Test chập chờn**: `utility.db` DI-01 hỏng một lần trong một lượt toàn bộ (chặng 2–3), không lặp lại ở các lượt sau.
+- **Chưa thử thật**: MoMo sandbox thật và Supabase không được chạy trong đợt này. Không deploy.
 
 ---
 

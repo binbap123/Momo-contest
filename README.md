@@ -158,6 +158,29 @@ Người dùng có thể để ví chọn thay một số mục: "phim nào cũn
   phạm vi thể loại bị chặn bằng luật M18, xe tới muộn hơn giờ dặn bị chặn bằng luật B17).
 - Bộ đánh giá với model thật: `pnpm eval:autopick` (xem `eval/README.md`).
 
+## Sửa yêu cầu và điều kiện giá
+
+- **Sửa yêu cầu**: không còn ô trả lời bổ sung. Có hai cách sửa:
+  - sửa nguyên câu rồi bấm **Phân tích lại**: giấy ủy quyền cũ chuyển trạng thái `replaced` và không xác nhận, tìm hay trả tiền được
+    nữa (C1); câu mới không mang giá trị nào của câu cũ; giao dịch đã có giữ nguyên;
+  - sửa từng ô trên thẻ: không gọi AI.
+- **Điều kiện giá** (`src/core/price.ts`): một mức (`lt`, `lte`, `gt`, `gte`, `eq`, số nguyên đồng) hoặc khoảng có hai đầu, mỗi đầu
+  gồm hoặc không gồm biên. Khoảng ngược hoặc rỗng bị từ chối tại ô, không tự đảo biên. `priceOk` là bộ so sánh duy nhất, dùng cho
+  tìm kiếm, chọn ghế, kiểm tra đơn cuối (C2 tổng tiền, C6 từng vé) và lúc trả tiền.
+- **Phạm vi**:
+  - vé xe và vé phim: `budget` là tổng đơn, `unitPrice` là giá mỗi vé, có ít nhất một;
+  - nói giá mà không rõ áp cho mỗi vé hay tổng thì lưu tạm `pendingPrice` và hỏi, chưa xác nhận được;
+  - gói data: giá gói;
+  - điện, nước: hạn mức tổng tùy chọn, số tiền hóa đơn không bao giờ bị đổi.
+- **Hiểu câu**: đọc trên câu gốc và thắng đầu ra AI.
+  - "đúng" → =; "không dưới / ít nhất" → ≥; "trên A nhưng dưới B", "từ A đến B" → khoảng.
+  - "tầm / khoảng X" → hỏi cách so.
+  - Số trơn → ≤ và tô vàng.
+  - Vế từ chối ("đừng lấy vé dưới 400k", "trên 600k thì đừng trả") được hiểu ngược chiều và tô vàng.
+  - AI trả `price_conditions` theo schema chặt.
+- **Tương thích**: giấy ủy quyền cũ chỉ có `lte` / `lt` đọc và chạy y như trước. Không cần migration.
+- Bộ đánh giá với model thật: `pnpm eval:price` (xem `eval/README.md`, **chưa chạy**).
+
 ## Thanh toán qua MoMo sandbox
 
 Ở bước duyệt chi, đơn KHỚP có thể trả qua cổng thanh toán MoMo môi trường thử nghiệm (`test-payment.momo.vn`, không dùng tiền thật):
