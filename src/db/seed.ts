@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { db, type Tx } from "./index";
-import { sessions, wallets, bills, billPayments, seatBookings, mandates, orders, transactions, blockLog, dataActivations } from "./schema";
+import { sessions, wallets, bills, billPayments, seatBookings, mandates, orders, transactions, blockLog, dataActivations, momoAttempts } from "./schema";
+import { bumpEpochTx } from "../core/session-flow";
 import type { Dataset } from "../core/dataset-context";
 import { DEFAULT_DATASET } from "../core/dataset";
 import { datasetOfSession } from "../core/session-data";
@@ -31,10 +32,11 @@ export async function createSession(): Promise<string> {
 
 /** Đặt lại dữ liệu mẫu của một phiên theo bộ dữ liệu phiên đang dùng (kể cả bộ tùy chỉnh): số dư về ban đầu,
  * công nợ về trạng thái gốc. Giường đã đặt, gói đã kích hoạt, đơn, giấy ủy quyền, biên nhận và nhật ký chặn của phiên
- * cũng được xoá để giao diện sạch. Không đổi bộ dữ liệu của phiên. */
-export async function resetSession(sessionId: string): Promise<void> {
+ * cũng được xoá để giao diện sạch. Không đổi bộ dữ liệu của phiên. Giao dịch đang làm bị xoá, epoch tăng: tab cũ và bản lưu muộn
+ * không ghi được vào phiên đã đặt lại. Người gọi phải chốt giao dịch MoMo đang chờ trước (route /api/session/reset). Trả epoch mới. */
+export async function resetSession(sessionId: string): Promise<number> {
   const { data } = await datasetOfSession(sessionId);
-  await db.transaction(async (tx) => {
+  return db.transaction(async (tx) => {
     await tx.update(wallets).set({ balanceVnd: INITIAL_BALANCE_VND }).where(eq(wallets.sessionId, sessionId));
     await tx.delete(bills).where(eq(bills.sessionId, sessionId));
     await tx.delete(billPayments).where(eq(billPayments.sessionId, sessionId)); // nếu không, hóa đơn mới nạp vẫn bị coi là đã trả
@@ -45,8 +47,10 @@ export async function resetSession(sessionId: string): Promise<void> {
     await tx.delete(transactions).where(eq(transactions.sessionId, sessionId));
     await tx.delete(orders).where(eq(orders.sessionId, sessionId));
     await tx.delete(mandates).where(eq(mandates.sessionId, sessionId));
+    await tx.delete(momoAttempts).where(eq(momoAttempts.sessionId, sessionId));
     const seed = seedBills(data);
     if (seed.length) await tx.insert(bills).values(seed.map((b) => ({ ...b, sessionId })));
+    return bumpEpochTx(tx, sessionId);
   });
 }
 

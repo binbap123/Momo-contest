@@ -1,6 +1,8 @@
 // Tìm suất và đề xuất ghế theo giấy ủy quyền đã xác nhận. Hàm thuần: ghế đã đặt trong phiên truyền vào từ api.ts.
 // Dùng chung các phép so điều kiện với rules.ts để "tìm" và "kiểm tra đơn cuối" không lệch nhau.
 import type { z } from "zod";
+import { applyConsent, type ConsentRequest } from "@/core/seat-consent";
+import type { SeatConsent } from "@/db/schema";
 import type { MovieCond } from "@/core/mandate";
 import { formatVnd } from "@/core/normalize";
 import { budgetFit, dateVN, escalateFits, timeFit, unitFit, type Fit } from "@/core/fits";
@@ -173,6 +175,7 @@ export type ShowOption = {
   // Sơ đồ phòng để người dùng tự chọn ghế (AI chỉ gợi ý `seats`).
   quantity: number;
   seatsAdjacent: boolean;
+  zone: "front" | "middle" | "back" | "any"; // khu vực hàng ghế đã dặn (giao diện hỏi lại khi người dùng tự chọn khác)
   budget: MovieConditions["budget"];
   unitPrice: MovieConditions["unitPrice"];
   layout: { code: string; row: string; number: number; block: number }[];
@@ -198,7 +201,8 @@ export function parseOptionId(id: string): { showId: string; seats: string[] } |
  * Kiểm tra ghế người dùng tự chọn trên sơ đồ: đủ số vé, ghế có trong phòng, còn trống, không trùng,
  * cạnh nhau nếu đã dặn (M9) và tổng không vượt ngân sách (C2). Trả lỗi tiếng Việt hoặc danh sách ghế.
  */
-export function checkSeatChoice(c: MovieConditions, show: Show, taken: Set<string>, codes: string[]): { error: string } | { seats: Seat[] } {
+export function checkSeatChoice(c: MovieConditions, show: Show, taken: Set<string>, codes: string[],
+  consent?: { req?: ConsentRequest; scope: string; mandateVersion: number }): { error: string } | { seats: Seat[]; consent?: SeatConsent | null } {
   const room = roomById(show.roomId)!;
   if (codes.length !== c.quantity) return { error: `Giấy ủy quyền là ${c.quantity} vé, bạn đang chọn ${codes.length} ghế.` };
   if (new Set(codes).size !== codes.length) return { error: "Một ghế bị chọn hai lần." };
@@ -209,11 +213,13 @@ export function checkSeatChoice(c: MovieConditions, show: Show, taken: Set<strin
     if (taken.has(s.code)) return { error: `Ghế ${s.code} đã có người đặt. Hãy chọn ghế khác.` };
     seats.push(s);
   }
-  const bad = seatMismatches(c, room, seats);
+  // Người dùng đã bấm "Có, đổi ghế" cho đúng các ghế này: miễn đúng các quy tắc vị trí đã đồng ý (core/seat-consent.ts).
+  const waive = applyConsent("movie", seatMismatches(c, room, seats), codes, consent?.req, consent?.scope ?? "", consent?.mandateVersion ?? 0);
+  const bad = waive.rest;
   if (bad.length) return { error: `${bad[0].reason}${bad[0].rule === "M9" ? " Bạn đã dặn ghế phải cạnh nhau." : ""}` };
-  const price = moviePriceIssues(c, show, seats);
+  const price = moviePriceIssues(c, show, seats); // giá không miễn được
   if (price.length) return { error: price[0].reason };
-  return { seats };
+  return { seats, consent: waive.consent };
 }
 
 /** Điều kiện giá (mỗi vé, tổng) mà nhóm ghế không đạt; rỗng = đạt. Một suất một giá vé; cùng phép so với C2/C6 ở đơn cuối. */
@@ -268,7 +274,7 @@ export function searchMovie(c: MovieConditions, booked: Record<string, string[]>
       roomName: roomById(show.roomId)!.name, startAt: show.startAt, language: show.language,
       languageLabel: LANGUAGE_LABEL[show.language], format: show.format, seats, seatLabels: best.map(seatLabel),
       priceVnd: show.priceVnd, totalVnd: total, escalate: escalateHits(c, show), fits,
-      quantity: c.quantity, seatsAdjacent: c.seatsAdjacent, budget: c.budget, unitPrice: c.unitPrice,
+      quantity: c.quantity, seatsAdjacent: c.seatsAdjacent, zone: c.zone ?? "any", budget: c.budget, unitPrice: c.unitPrice,
       layout: roomById(show.roomId)!.seats.map(({ code, row, number, block }) => ({ code, row, number, block })),
       taken: [...taken].sort(),
     };

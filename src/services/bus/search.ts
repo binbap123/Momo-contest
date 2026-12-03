@@ -1,6 +1,8 @@
 // Tìm chuyến và đề xuất giường theo giấy ủy quyền đã xác nhận. Hàm thuần: giường đã đặt trong phiên truyền vào từ api.ts.
 // Dùng chung các phép so điều kiện với rules.ts để "tìm" và "kiểm tra đơn cuối" không lệch nhau.
 import type { z } from "zod";
+import { applyConsent, type ConsentRequest } from "@/core/seat-consent";
+import type { SeatConsent } from "@/db/schema";
 import { autoPicked, type BusCond } from "@/core/mandate";
 import { formatVnd } from "@/core/normalize";
 import { budgetFit, dateVN, escalateFits, timeFit, unitFit, type Fit } from "@/core/fits";
@@ -262,7 +264,8 @@ export function parseBusOptionId(id: string): { tripId: string; seats: string[] 
  * cạnh nhau nếu đã dặn (B8), đúng khu vực (B13), cửa sổ / lối đi (B14) và tổng trong ngân sách (C2).
  * Cùng bộ quy tắc với lúc AI chọn và lúc ví kiểm tra đơn cuối. Trả lỗi tiếng Việt hoặc danh sách giường.
  */
-export function checkBusSeatChoice(c: BusConditions, trip: Trip, taken: Set<string>, codes: string[]): { error: string } | { seats: Seat[] } {
+export function checkBusSeatChoice(c: BusConditions, trip: Trip, taken: Set<string>, codes: string[],
+  consent?: { req?: ConsentRequest; scope: string; mandateVersion: number }): { error: string } | { seats: Seat[]; consent?: SeatConsent | null } {
   const layout = layoutById(trip.layoutId)!;
   if (codes.length !== c.quantity) return { error: `Giấy ủy quyền là ${c.quantity} vé, bạn đang chọn ${codes.length} giường.` };
   if (new Set(codes).size !== codes.length) return { error: "Một giường bị chọn hai lần." };
@@ -273,11 +276,12 @@ export function checkBusSeatChoice(c: BusConditions, trip: Trip, taken: Set<stri
     if (taken.has(s.code)) return { error: `Giường ${s.code} đã có người đặt. Hãy chọn giường khác.` };
     seats.push(s);
   }
-  const bad = seatMismatches(c, layout, seats);
-  if (bad.length) return { error: bad[0].reason };
-  const price = busPriceIssues(c, trip, seats);
+  // Người dùng đã bấm "Có, đổi ghế" cho đúng các giường này: miễn đúng các quy tắc vị trí đã đồng ý (core/seat-consent.ts).
+  const waive = applyConsent("bus", seatMismatches(c, layout, seats), codes, consent?.req, consent?.scope ?? "", consent?.mandateVersion ?? 0);
+  if (waive.rest.length) return { error: waive.rest[0].reason };
+  const price = busPriceIssues(c, trip, seats); // giá không miễn được: đồng ý đổi giường không phải nới ngân sách
   if (price.length) return { error: price[0].reason };
-  return { seats };
+  return { seats, consent: waive.consent };
 }
 
 /**

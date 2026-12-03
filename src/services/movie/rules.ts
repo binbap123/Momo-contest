@@ -6,6 +6,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { seatBookings, type OrderRow } from "@/db/schema";
 import type { LiveHooks, Rule, Violation } from "@/core/verify";
 import { formatVnd } from "@/core/normalize";
+import { consentWaives } from "@/core/seat-consent";
 import {
   type Room, type Seat, type Show, LANGUAGE_LABEL, salesClosed, bookingShowId, cinemaById, cinemas, comboById, roomById, seatLabel,
   seatOf, showById,
@@ -58,6 +59,14 @@ const showRule = (code: string): Rule => (ctx) => {
   return m ? block(m) : null;
 };
 
+/** Quy tắc vị trí ghế (M9 cạnh nhau, M15 khu vực); miễn khi người dùng đã đồng ý đổi đúng các ghế đang có trên đơn (core/seat-consent.ts). */
+const seatRule = (code: string): Rule => (ctx) => {
+  const s = scope(ctx);
+  const m = s && seatMismatches(s.c, s.room, s.seats).find((x) => x.rule === code);
+  if (m && consentWaives(ctx.mandate, ctx.order, code, `${s.show.id}@${s.d.date}`, s.d.seats!)) return null;
+  return m ? block(m) : null;
+};
+
 export const movieRules: Rule[] = [
   // M0: đơn thiếu dữ liệu để đối chiếu -> CẦN LÀM RÕ (đặc tả mục 6)
   (ctx) => {
@@ -107,11 +116,7 @@ export const movieRules: Rule[] = [
   // M14: định dạng 2D/3D đã dặn
   showRule("M14"),
   // M15: khu vực hàng ghế đã dặn (hàng đầu / giữa / cuối)
-  (ctx) => {
-    const s = scope(ctx);
-    const m = s && seatMismatches(s.c, s.room, s.seats).find((x) => x.rule === "M15");
-    return m ? block(m) : null;
-  },
+  seatRule("M15"),
   // M16: yêu cầu vị trí máy không tự kiểm được (vd "ghế đôi", "gần lối thoát") -> CẦN LÀM RÕ, không bỏ qua âm thầm
   (ctx) => {
     const c = cond(ctx);
@@ -141,11 +146,7 @@ export const movieRules: Rule[] = [
       reason: `Đơn có ${s.seats.length} ghế, giấy ủy quyền là ${s.c.quantity} vé.` });
   },
   // M9: ghế cạnh nhau theo danh mục cặp kề nhau (không theo số liên tiếp)
-  (ctx) => {
-    const s = scope(ctx);
-    const m = s && seatMismatches(s.c, s.room, s.seats).find((x) => x.rule === "M9");
-    return m ? block(m) : null;
-  },
+  seatRule("M9"),
   // M10: combo. Người dùng dặn "không combo" thì chặn mọi combo, kể cả combo 0đ (PH-02). Combo phải có trong danh mục.
   (ctx) => {
     const c = cond(ctx);

@@ -199,7 +199,7 @@ export const busApi: ServiceApi = {
     return res;
   },
 
-  async buildOrder(tx, mandate, optionId) {
+  async buildOrder(tx, mandate, optionId, opts) {
     const c = busCond(mandate);
     if (!c) return { error: "Giấy ủy quyền không phải vé xe." };
     const r = searchBus(c, await bookedSeats(tx, mandate.sessionId, c.date, trips.map((t) => t.id)), new Date());
@@ -213,9 +213,10 @@ export const busApi: ServiceApi = {
     }
     // Người dùng có thể đổi giường AI gợi ý trên sơ đồ: kiểm lại từng giường theo giấy ủy quyền.
     const trip = tripById(opt.tripId)!;
-    const check = checkBusSeatChoice(c, trip, new Set(opt.seatMap.taken), picked.seats);
+    const check = checkBusSeatChoice(c, trip, new Set(opt.seatMap.taken), picked.seats,
+      { req: opts?.seatConsent, scope: showIdOf(trip.id, c.date), mandateVersion: mandate.version });
     if ("error" in check) return check;
-    return orderFor(trip, c.date, check.seats.map((s) => s.code).sort());
+    return { ...orderFor(trip, c.date, check.seats.map((s) => s.code).sort()), ...(check.consent ? { seatConsent: check.consent } : {}) };
   },
 
   applyPreset,

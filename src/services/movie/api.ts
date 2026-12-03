@@ -190,7 +190,7 @@ export const movieApi: ServiceApi = {
     return res;
   },
 
-  async buildOrder(tx, mandate, optionId) {
+  async buildOrder(tx, mandate, optionId, opts) {
     const c = movieCond(mandate);
     if (!c) return { error: "Giấy ủy quyền không phải vé phim." };
     const booked = await bookedSeats(tx, mandate.sessionId, c.date, shows.map((s) => s.id));
@@ -205,9 +205,10 @@ export const movieApi: ServiceApi = {
     }
     const show = showById(opt.showId)!;
     // Người dùng có thể đổi ghế AI gợi ý trên sơ đồ: kiểm lại từng ghế theo giấy ủy quyền.
-    const check = checkSeatChoice(c, show, new Set([...show.sold, ...(booked[show.id] ?? [])]), picked.seats);
+    const check = checkSeatChoice(c, show, new Set([...show.sold, ...(booked[show.id] ?? [])]), picked.seats,
+      { req: opts?.seatConsent, scope: `${show.id}@${c.date}`, mandateVersion: mandate.version });
     if ("error" in check) return check;
-    return orderFor(show, c.date, check.seats.map((s) => s.code));
+    return { ...orderFor(show, c.date, check.seats.map((s) => s.code)), ...(check.consent ? { seatConsent: check.consent } : {}) };
   },
 
   applyPreset,

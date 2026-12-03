@@ -1,3 +1,41 @@
+# Tiến độ: luồng cho giám khảo, 7 yêu cầu (nhánh `khoi/judge-flow`, tách từ `khoi/price-bounds` ced9d71)
+
+Mục tiêu: hai tab cùng phiên thấy đúng giao dịch; giữ tiến độ khi đóng tab/trình duyệt; Quay lại bước trước / Quay lại từ đầu;
+Đặt lại toàn bộ phiên; Ca nghiệm thu thu gọn; mô phỏng nhà cung cấp gắn với thanh toán; hỏi lại khi tự đổi ghế trái lời dặn.
+
+## Thiết kế (đã chốt)
+
+- Migration `drizzle/0003_judge_flow.sql` (chỉ thêm, phiên cũ vẫn chạy): bảng `session_flows` (một dòng mỗi phiên: epoch, revision,
+  mandate_id, order_id do máy chủ ghi, ui = bản nháp giao diện, tab_id), bảng `momo_attempts` (mỗi lần tạo giao dịch MoMo),
+  cột `orders.seat_consent`. Trạng thái mới (cột text sẵn có): mandates/orders `cancelled`.
+- `core/session-flow.ts`: parse / manual / confirm / tạo đơn ghi giao dịch đang làm; `/api/session/flow` (đọc), `/flow/save`
+  (lưu ui, epoch lệch → 409), `/flow/abandon` (Quay lại từ đầu: hủy giấy chưa dùng + đơn chưa trả của lượt, epoch+1).
+  Tạo đơn mới cho cùng giấy → đơn cũ chưa trả bị hủy. Xác nhận điều kiện mới (phiên bản mới) → đơn cũ chưa trả bị hủy.
+- Đặt lại phiên: tra các giao dịch MoMo đang chờ trước (409 nếu còn chờ), xoá thêm momo_attempts, epoch+1.
+- MoMo: `startMomo` ghi `momo_attempts`; giao dịch chờ của đúng đơn + phiên bản thì mở lại (resumed), không tạo mới.
+  `settleMomo` ghi kết quả vào lượt (paid / failed / blocked).
+- Nhà cung cấp: PATCH nhận `baseVersion`; lệch → 409 `ORDER_CONFLICT` kèm đơn mới nhất.
+- Đồng ý đổi ghế (`core/seat-consent.ts`): tạo đơn kèm `seatConsent {seats, rules}`; máy chủ chỉ miễn quy tắc vị trí
+  (B7, B8, B13, B14; M9, M15) đang thật sự vi phạm, cho đúng tập ghế, ghi vào đơn kèm phạm vi chuyến/suất@ngày và phiên bản giấy.
+  verify miễn khi ghế trên đơn đúng tập đó, đúng phiên bản giấy; nhà cung cấp đổi ghế → không miễn. Giá luôn kiểm.
+
+## Chặng
+
+1. [x] Máy chủ: migration, session-flow, routes, reset, MoMo attempts, PATCH baseVersion, seat consent. Test
+   `tests/judge-flow.db.test.ts` (8 ca). Toàn bộ test cũ vẫn qua (835).
+2. [ ] Giao diện: lưu tự động + khôi phục, Quay lại bước trước / từ đầu, trang Công cụ đọc máy chủ, đồng bộ tab, MoMo mở lại.
+3. [ ] Đặt lại toàn bộ phiên (hộp xác nhận), xung đột nhà cung cấp trên giao diện.
+4. [ ] Popup đổi ghế (xe, phim).
+5. [ ] Ca nghiệm thu: nút thu gọn, bỏ mã, thêm ca, test chạy từng ca bằng luật thật.
+6. [ ] Kiểm thử trình duyệt A–E, build.
+
+## Migration cần áp
+
+Đã áp lên Postgres Docker trên máy (`vi_test`, `vi_uy_quyen`). Supabase CHƯA áp: trước khi deploy chạy `pnpm db:migrate` với
+DIRECT_URL của Supabase.
+
+---
+
 # Tiến độ: bốn lỗi hiểu điều kiện giá (nhánh `khoi/price-bounds`, tách từ `khoi/price-digits` 1291247)
 
 ## Chặng 1: tái hiện (hóa đơn điện mẫu 420.000đ, AI giả lập đọc đúng ý người dùng)

@@ -10,6 +10,7 @@ import { preselectForDraft } from "@/services/utility/lookup";
 import { withSessionData } from "@/core/session-data";
 import { retireMandate } from "@/core/replace";
 import { PRICE_REVIEW_KEY, reviewOf } from "@/core/price-review";
+import { setActive } from "@/core/session-flow";
 
 // Chuỗi AI (Gemini rồi Groq) có hạn chót 30 giây (LLM_DEADLINE_MS); chừa thêm cho bước tra database và lưu bản nháp.
 export const maxDuration = 60;
@@ -50,6 +51,7 @@ export async function POST(req: Request) {
     sessionId, service: draft.service ?? "unknown", rawText: text,
     conditions: (check.success ? check.data : { ...draft.conditions, ...(review ? { [PRICE_REVIEW_KEY]: review } : {}) }) as Conditions, status: "draft",
   }).returning({ id: mandates.id });
+  await setActive(db, sessionId, { mandateId: row.id, orderId: null }); // giao dịch đang làm của phiên (tab khác đọc được)
 
   return Response.json({ mandateId: row.id, conditions: check.success ? check.data : draft.conditions,
     missing, assumptions: draft.assumptions, choices: draft.choices ?? {}, rawText: text,
