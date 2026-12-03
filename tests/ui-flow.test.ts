@@ -5,7 +5,8 @@ import { describe, expect, it } from "vitest";
 import { flowView, reachable, remainingLabel, validity, type FlowInput } from "@/components/flow";
 import { OPTIONAL_KEYS, conditionSummary } from "@/components/conditions";
 import type { Conditions } from "@/components/types";
-import { BUDGET_OP, budgetLabel } from "@/components/format";
+import { budgetLabel } from "@/components/format";
+import { OP_NAME, OP_SYMBOL } from "@/core/price";
 
 const base: FlowInput = { hasDraft: false, confirmed: false, dirty: false, hasResults: false, hasOrder: false, paid: false };
 
@@ -56,15 +57,17 @@ describe("bản tóm tắt điều kiện", () => {
     expect(values({ service: "bus", budget: { op: "lt", amountVnd: 900_000 } }).budget).toBe("< 900.000đ");
   });
 
-  it("ký hiệu chỉ là cách hiển thị: không đổi lt thành lte, không đổi dữ liệu, chỉ hai phép dữ liệu hỗ trợ", () => {
+  it("ký hiệu chỉ là cách hiển thị: không đổi lt thành lte, không đổi dữ liệu; đủ năm phép so và khoảng", () => {
     const c = { service: "bus", budget: { op: "lt", amountVnd: 900_000 } } as const;
     const before = JSON.stringify(c);
     expect(budgetLabel(c.budget)).toBe("< 900.000đ");
     expect(budgetLabel({ op: "lte", amountVnd: 1_500_000 })).toBe("≤ 1.500.000đ");
     expect(JSON.stringify(c)).toBe(before);
-    expect(Object.keys(BUDGET_OP).sort()).toEqual(["lt", "lte"]);
-    expect(BUDGET_OP.lte).toEqual({ symbol: "≤", name: "tối đa" }); // tên đọc cho trình đọc màn hình
-    expect(BUDGET_OP.lt).toEqual({ symbol: "<", name: "dưới" });
+    expect(OP_SYMBOL).toEqual({ lt: "<", lte: "≤", gt: ">", gte: "≥", eq: "=" });
+    expect(OP_NAME).toEqual({ lt: "dưới", lte: "tối đa", gt: "trên", gte: "tối thiểu", eq: "đúng" }); // tên đọc cho trình đọc màn hình
+    expect(budgetLabel({ op: "range", min: { amountVnd: 100_000, inclusive: true }, max: { amountVnd: 150_000, inclusive: false } }))
+      .toBe("≥ 100.000đ và < 150.000đ");
+    expect(budgetLabel({ amountVnd: 150_000 })).toBeUndefined(); // "tầm 150k" chưa chọn cách so: không hiện như đã chốt
   });
 
   it("“tầng dưới” không phải phép so sánh tiền: giữ nguyên chữ", () => {

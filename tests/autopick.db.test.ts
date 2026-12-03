@@ -3,7 +3,6 @@
 // hàm báo lỗi, nên câu nào cần AI thì test hỏng ngay thay vì âm thầm gọi model thật.
 // Bị bỏ qua khi chưa có TEST_DATABASE_URL (xem tests/README.md).
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { eq } from "drizzle-orm";
 import type { Conditions } from "@/core/mandate";
 import { addDays, todayVN } from "@/core/normalize";
 

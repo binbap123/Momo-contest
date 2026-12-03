@@ -21,7 +21,7 @@ type Item = { pkg: Pkg; eligible: boolean; reasons: Mismatch[] };
 /** Nhãn ngắn trên thẻ gói bị loại; lý do đầy đủ hiện ở khung chi tiết. */
 const SHORT: Record<string, string> = {
   D4: "Số này không đăng ký được", D5: "Thiếu dung lượng", D6: "Hạn quá ngắn", D7: "Sai loại mạng",
-  D8: "Không dùng chung được", D9: "Tự gia hạn", C2: "Vượt ngân sách",
+  D8: "Không dùng chung được", D9: "Tự gia hạn", C2: "Giá gói không đạt điều kiện",
 };
 const shortReason = (r: Mismatch) => (r.field === "package.region" ? "Chỉ dùng ở nước ngoài" : SHORT[r.rule] ?? r.rule);
 

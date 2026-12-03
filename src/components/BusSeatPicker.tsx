@@ -2,6 +2,7 @@
 // Sơ đồ giường xe khách (hai tầng): AI gợi ý giường, người dùng bấm để đổi. Máy chủ kiểm lại khi tạo đơn cuối
 // (checkBusSeatChoice: đúng tầng, cạnh nhau, khu vực, cửa sổ / lối đi, ngân sách, giường còn trống).
 import { vnd } from "./format";
+import { ticketPriceIssues, type PriceCond } from "@/core/price";
 import { Icon } from "./icons";
 
 type Deck = "lower" | "upper";
@@ -10,7 +11,7 @@ type Seat = { code: string; deck: Deck; row: number; side: "left" | "right"; col
 export type BusSeatMapData = {
   seats: Seat[]; taken: string[]; priceVnd: Record<Deck, number>; quantity: number; seatsAdjacent: boolean;
   deck: Deck | "any"; zone: "front" | "middle" | "back" | "any"; position: "window" | "aisle" | "any";
-  budget: { op: "lte" | "lt"; amountVnd: number };
+  budget?: PriceCond; unitPrice?: PriceCond; // cùng bộ so sánh với máy chủ (core/price.ts)
 };
 
 const DECK_NAME: Record<Deck, string> = { lower: "Tầng dưới", upper: "Tầng trên" };
@@ -46,9 +47,8 @@ export function busSeatProblem(d: BusSeatMapData, picked: string[]): string | nu
   if (d.position !== "any" && !seats.some((s) => positionsOf(d, s).includes(d.position as "window" | "aisle"))) {
     return `Bạn đã dặn ${seats.length > 1 ? "ít nhất một giường " : "giường "}${d.position === "window" ? "cạnh cửa sổ" : "cạnh lối đi"}.`;
   }
-  const total = seats.reduce((a, s) => a + d.priceVnd[s.deck], 0);
-  if (!(d.budget.op === "lte" ? total <= d.budget.amountVnd : total < d.budget.amountVnd)) return `Tổng ${vnd(total)} vượt ngân sách ${vnd(d.budget.amountVnd)}.`;
-  return null;
+  const price = ticketPriceIssues(d, seats.map((s) => ({ code: s.code, amountVnd: d.priceVnd[s.deck] })));
+  return price[0]?.reason ?? null;
 }
 
 /** Tổng tiền của các giường đang chọn (giá theo tầng). */

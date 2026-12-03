@@ -3,7 +3,8 @@
 import type { z } from "zod";
 import type { MovieCond } from "@/core/mandate";
 import { formatVnd } from "@/core/normalize";
-import { budgetFit, dateVN, escalateFits, timeFit, type Fit } from "@/core/fits";
+import { budgetFit, dateVN, escalateFits, timeFit, unitFit, type Fit } from "@/core/fits";
+import { ticketPriceIssues } from "@/core/price";
 import {
   type Room, type Seat, type Show, LANGUAGE_LABEL, cinemaById, isAdjacentGroup, movieById, resolveCinema, resolveMovie,
   roomById, seatLabel, seatOf, showLabel, shows, genresOf,
@@ -172,7 +173,8 @@ export type ShowOption = {
   // Sơ đồ phòng để người dùng tự chọn ghế (AI chỉ gợi ý `seats`).
   quantity: number;
   seatsAdjacent: boolean;
-  budget: { op: "lte" | "lt"; amountVnd: number };
+  budget: MovieConditions["budget"];
+  unitPrice: MovieConditions["unitPrice"];
   layout: { code: string; row: string; number: number; block: number }[];
   taken: string[];       // ghế đã bán hoặc đã đặt trong phiên
 };
@@ -209,12 +211,14 @@ export function checkSeatChoice(c: MovieConditions, show: Show, taken: Set<strin
   }
   const bad = seatMismatches(c, room, seats);
   if (bad.length) return { error: `${bad[0].reason}${bad[0].rule === "M9" ? " Bạn đã dặn ghế phải cạnh nhau." : ""}` };
-  const total = seats.length * show.priceVnd;
-  const b = c.budget;
-  if (!(b.op === "lte" ? total <= b.amountVnd : total < b.amountVnd)) {
-    return { error: `${seats.length} ghế hết ${formatVnd(total)}, vượt ngân sách ${b.op === "lte" ? "≤" : "<"} ${formatVnd(b.amountVnd)}.` };
-  }
+  const price = moviePriceIssues(c, show, seats);
+  if (price.length) return { error: price[0].reason };
   return { seats };
+}
+
+/** Điều kiện giá (mỗi vé, tổng) mà nhóm ghế không đạt; rỗng = đạt. Một suất một giá vé; cùng phép so với C2/C6 ở đơn cuối. */
+export function moviePriceIssues(c: MovieConditions, show: Show, seats: Seat[]): Mismatch[] {
+  return ticketPriceIssues(c, seats.map((s) => ({ code: s.code, amountVnd: show.priceVnd })));
 }
 
 /**
@@ -238,11 +242,7 @@ export function searchMovie(c: MovieConditions, booked: Record<string, string[]>
         actual: "không còn", reason: `Suất ${show.startAt} không còn đủ ghế trống theo yêu cầu.` });
     }
     const total = best ? best.length * show.priceVnd : 0;
-    const b = c.budget;
-    if (best && !(b.op === "lte" ? total <= b.amountVnd : total < b.amountVnd)) {
-      reasons.push({ rule: "C2", field: "total", expected: `${b.op === "lte" ? "≤" : "<"} ${formatVnd(b.amountVnd)}`,
-        actual: formatVnd(total), reason: `Suất ${show.startAt}: ${c.quantity} ghế hết ${formatVnd(total)}, vượt ngân sách.` });
-    }
+    if (best) reasons.push(...moviePriceIssues(c, show, best).map((m) => ({ ...m, reason: `Suất ${show.startAt}: ${m.reason}` })));
     if (reasons.length || !best) { res.excluded.push({ showId: show.id, label, reasons }); continue; }
 
     const seats = best.map((s) => s.code);
@@ -258,7 +258,8 @@ export function searchMovie(c: MovieConditions, booked: Record<string, string[]>
       ...(c.format ? [{ key: "format", label: "Định dạng", detail: `${show.format}, đúng yêu cầu` }] : []),
       { key: "seats", label: "Ghế", detail: `${seats.join(", ")}${c.seatsAdjacent && seats.length > 1 ? ": cạnh nhau" : ""}${zone !== "any" ? `, ${ZONE_LABEL[zone]}` : ""}, còn trống` },
       ...(c.noCombo ? [{ key: "combo", label: "Combo", detail: "Đơn không kèm combo, đúng lời dặn" }] : []),
-      budgetFit(total, c.budget),
+      ...(c.unitPrice ? [unitFit([show.priceVnd], c.unitPrice)] : []),
+      ...(c.budget ? [budgetFit(total, c.budget)] : []),
       ...escalateFits(c.escalateIf, show.startAt),
     ];
     const opt: ShowOption = {
@@ -267,7 +268,7 @@ export function searchMovie(c: MovieConditions, booked: Record<string, string[]>
       roomName: roomById(show.roomId)!.name, startAt: show.startAt, language: show.language,
       languageLabel: LANGUAGE_LABEL[show.language], format: show.format, seats, seatLabels: best.map(seatLabel),
       priceVnd: show.priceVnd, totalVnd: total, escalate: escalateHits(c, show), fits,
-      quantity: c.quantity, seatsAdjacent: c.seatsAdjacent, budget: c.budget,
+      quantity: c.quantity, seatsAdjacent: c.seatsAdjacent, budget: c.budget, unitPrice: c.unitPrice,
       layout: roomById(show.roomId)!.seats.map(({ code, row, number, block }) => ({ code, row, number, block })),
       taken: [...taken].sort(),
     };

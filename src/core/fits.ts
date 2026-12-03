@@ -1,6 +1,7 @@
 // "Vì sao phù hợp" (đặc tả 7.3: nguồn và lý do phù hợp / bị loại): mỗi điều kiện đã dặn mà lựa chọn đạt, ghi giá trị thực tế
 // so với điều kiện. Sinh cùng chỗ với các quy tắc loại lựa chọn (services/*/search.ts), giao diện chỉ hiển thị.
 import { formatVnd } from "./normalize";
+import { OP_SYMBOL, priceLabel, type PriceCond } from "./price";
 
 /** key: nhận diện mục (vd "seats" để giao diện thay bằng ghế người dùng tự chọn). */
 export type Fit = { key: string; label: string; detail: string };
@@ -8,8 +9,21 @@ export type Fit = { key: string; label: string; detail: string };
 /** "2026-12-04" -> "04/12/2026" */
 export const dateVN = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
 
-export function budgetFit(total: number, b: { op: "lte" | "lt"; amountVnd: number }): Fit {
-  return { key: "total", label: "Tổng tiền", detail: `${formatVnd(total)} ${b.op === "lte" ? "≤" : "<"} ngân sách ${formatVnd(b.amountVnd)}` };
+/** label: "Tổng tiền" (xe, phim), "Giá gói" (data), "Hạn mức" (điện/nước). Chỉ gọi khi số tiền đã đạt điều kiện (priceOk). */
+export function budgetFit(total: number, b: PriceCond, label = "Tổng tiền"): Fit {
+  return { key: "total", label, detail: satisfied(total, b) };
+}
+
+/** "840.000đ ≤ ngân sách 900.000đ", "900.000đ = 900.000đ", "120.000đ trong khoảng ≥ 100.000đ và ≤ 150.000đ". */
+function satisfied(amount: number, c: PriceCond): string {
+  if (c.op === "range") return `${formatVnd(amount)} trong khoảng ${priceLabel(c)}`;
+  return `${formatVnd(amount)} ${OP_SYMBOL[c.op]} ${c.op === "lt" || c.op === "lte" ? "ngân sách " : ""}${formatVnd(c.amountVnd)}`;
+}
+
+/** Giá từng vé đều đạt điều kiện mỗi vé. */
+export function unitFit(prices: number[], u: PriceCond): Fit {
+  const list = [...new Set(prices)].map(formatVnd).join(", ");
+  return { key: "unit", label: "Mỗi vé", detail: u.op === "range" ? `${list} trong khoảng ${priceLabel(u)}` : `${list}, mỗi vé ${priceLabel(u)}` };
 }
 
 /** Giờ trong khung đã dặn; khung cả ngày thì ghi "không giới hạn giờ". */
@@ -26,7 +40,7 @@ export function escalateFits(escalateIf: string[], at: string): Fit[] {
 
 /** Nhãn ngắn của điều kiện bị loại (theo trường của Mismatch), để tóm tắt "điều kiện chưa đáp ứng". */
 const UNMET_LABEL: Record<string, string> = {
-  total: "ngân sách", "package.price": "ngân sách", departAt: "giờ khởi hành", startAt: "giờ chiếu", arriveBy: "giờ đến",
+  total: "ngân sách / điều kiện tổng tiền", unit: "giá mỗi vé", "package.price": "giá gói", departAt: "giờ khởi hành", startAt: "giờ chiếu", arriveBy: "giờ đến",
   seats: "ghế còn trống", "seats.deck": "tầng", "seats.adjacent": "ghế cạnh nhau", "seats.zone": "khu vực ghế", "seats.position": "cửa sổ / lối đi",
   language: "phiên bản ngôn ngữ", format: "định dạng", "movie.genre": "thể loại phim", operator: "nhà xe",
   "package.quota": "dung lượng", "package.days": "thời hạn", "package.network": "loại mạng", "package.scope": "phạm vi",

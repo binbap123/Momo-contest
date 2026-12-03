@@ -141,7 +141,7 @@ function OptionCard({ service, option, selectable, disabled, selected, onSelect,
         {body.title}
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
           {d.status === "paid" && <Badge tone="amber" icon="check">Đã thanh toán</Badge>}
-          {d.withinBudget === false && <Badge tone="red" icon="warning">Vượt ngân sách</Badge>}
+          {d.withinBudget === false && <Badge tone="red" icon="warning">Không đạt điều kiện tổng tiền</Badge>}
           {badge}
           {/* Đề xuất của AI là nhãn phụ, không lấn át giá */}
           {recommended && <Badge tone="brand" icon="sparkle">{recommendNote ?? "AI đề xuất: rẻ nhất đủ yêu cầu"}</Badge>}

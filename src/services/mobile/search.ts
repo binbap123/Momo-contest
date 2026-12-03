@@ -4,6 +4,7 @@ import type { z } from "zod";
 import { autoPicked, type DataCond } from "@/core/mandate";
 import { formatVnd } from "@/core/normalize";
 import { budgetFit, type Fit } from "@/core/fits";
+import { priceLabel, priceOk, priceReason } from "@/core/price";
 import {
   packages, findSubscriber, findCarrier, maskMsisdn, describeQuota, formatDuration, groupOf, GROUP_LABEL,
   type DataPackage, type Subscriber, type PackageGroup,
@@ -84,10 +85,9 @@ export function needMismatches(pkg: DataPackage, cond: DataConditions): Mismatch
 }
 
 export function budgetMismatch(priceVnd: number, cond: DataConditions): Mismatch | null {
-  const b = cond.budget;
-  const ok = b.op === "lte" ? priceVnd <= b.amountVnd : priceVnd < b.amountVnd;
-  return ok ? null : { rule: "C2", field: "package.price", expected: `${b.op === "lte" ? "≤" : "<"} ${formatVnd(b.amountVnd)}`,
-    actual: formatVnd(priceVnd), reason: `Giá ${formatVnd(priceVnd)} vượt ngân sách.` };
+  const b = cond.budget; // gói data: điều kiện giá là giá gói (đơn chỉ có một dòng gói)
+  return priceOk(priceVnd, b) ? null : { rule: "C2", field: "package.price", expected: priceLabel(b),
+    actual: formatVnd(priceVnd), reason: priceReason("Giá gói", priceVnd, b) };
 }
 
 export function renewMismatch(autoRenew: boolean): Mismatch | null {
@@ -118,7 +118,7 @@ function dataFits(p: DataPackage, cond: DataConditions, sub: Subscriber): Fit[] 
     ...(auto ? [{ key: "auto", label: "Chọn gói", detail: "Hệ thống tự chọn theo yêu cầu của bạn: rẻ nhất trong các gói đạt điều kiện" }] : []),
     ...(cond.network !== "any" ? [{ key: "network", label: "Mạng", detail: `${NET[p.network]}, đúng yêu cầu` }] : []),
     { key: "renew", label: "Gia hạn", detail: "Mua một lần, hết gói thì dừng" },
-    budgetFit(p.priceVnd, cond.budget),
+    budgetFit(p.priceVnd, cond.budget, "Giá gói"),
   ];
 }
 

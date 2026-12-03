@@ -11,8 +11,8 @@
 | Chặng | Nội dung | Trạng thái |
 | --- | --- | --- |
 | 1 | Bỏ trả lời bổ sung; phân tích lại; sửa từng trường | Xong |
-| 2 | Schema và bộ so sánh giá; dữ liệu cũ vẫn đọc được | Chưa |
-| 3 | Hiểu câu, tìm kiếm, kiểm tra, thanh toán dùng chung bộ so sánh | Chưa |
+| 2 | Schema và bộ so sánh giá; dữ liệu cũ vẫn đọc được | Xong |
+| 3 | Hiểu câu, tìm kiếm, kiểm tra, thanh toán dùng chung bộ so sánh | Xong |
 | 4 | Test hồi quy, tài liệu, bộ đánh giá model thật (chưa chạy) | Chưa |
 
 ## Chặng 1: đã làm
@@ -32,7 +32,48 @@
 - **Sửa từng trường**: thẻ chỉ ghi đúng khóa vừa sửa (không gọi AI). Sửa sau khi xác nhận thì vẫn qua cơ chế cũ: chặn duyệt tới khi
   xác nhận lại, phiên bản tăng, tìm lại.
 
-## Kiểm tra đã chạy
+## Chặng 2: đã làm
+
+- `src/core/price.ts`: một kiểu `PriceCond` = một mức (`lt | lte | gt | gte | eq` + `amountVnd` nguyên dương) hoặc khoảng
+  (`min` / `max`, mỗi đầu có `inclusive`). Khoảng ngược hoặc rỗng (tính theo số nguyên đồng) bị Zod từ chối tại `max`, không tự đảo
+  biên. `priceOk` là bộ so sánh duy nhất; `priceLabel` ("≥ 100.000đ và < 150.000đ"), `priceReason` (nói đúng chiều: "vượt" /
+  "thấp hơn"), `priceCap` (≥ / > không có trần), `ticketPriceIssues` (dùng chung cho máy chủ và hai sơ đồ ghế).
+- `src/core/mandate.ts`: `Budget = PriceCond` nên giấy cũ chỉ có `lte` / `lt` đọc y như trước. Xe / phim: `budget` (tổng đơn) và
+  `unitPrice` (mỗi vé) đều tùy chọn nhưng phải có ít nhất một. `pendingPrice` (chưa rõ mỗi vé hay tổng) luôn chưa xác nhận được.
+  Gói data: `budget` = giá gói, bắt buộc. Điện / nước: hạn mức tùy chọn, nhận đủ toán tử, số tiền hóa đơn không bao giờ bị đổi.
+- `verify.ts`: C2 so tổng đơn bằng `priceOk`; C6 (mới, đặt sau C5 để không xê dịch thứ tự luật cũ) so từng dòng vé với `unitPrice`
+  (CHẶN), đơn không có dòng vé thì CẦN LÀM RÕ. Không lấy trung bình. Không cần migration (điều kiện lưu JSON).
+
+## Chặng 3: đã làm
+
+- **Hiểu câu** (`intent.ts`, đọc trên câu gốc, thắng đầu ra AI): "dưới / không quá / tối đa" → < / ≤; "trên / hơn / từ" → > / ≥;
+  "đúng / bằng" → =; "không dưới / ít nhất" → ≥ (kể cả viết tắt "k / ko / hok"); "100-150k", "từ A đến B", "trên A nhưng dưới B" →
+  khoảng (biên theo từ); "mỗi vé / giá vé" → mỗi vé, "tổng / cả thảy" → tổng, gói data → giá gói. "tầm / khoảng / cỡ X" → hỏi cách
+  so trên thẻ (gợi ý "≤ X"). Số tiền trơn → ≤ kèm cờ vàng "AI tự hiểu". Xe / phim nhiều vé mà không rõ phạm vi → hỏi "Mỗi vé / Tổng
+  tiền". "tầng trên / giường dưới" không bị đọc nhầm thành toán tử.
+- **AI**: schema Gemini / Groq chặt thêm `price_conditions` (scope, op, số nguyên, hai đầu khoảng, evidence); prompt nêu rõ quy tắc.
+  Câu gốc vẫn là căn cứ cuối: AI nói "tối đa 900k" cho câu "đúng giá 900k" thì giấy ủy quyền vẫn là "= 900.000đ".
+- **Tìm kiếm**: vé xe thử thêm các tổ hợp tầng (sau tổ hợp rẻ nhất) để có nhóm giường đạt điều kiện "≥ / = / khoảng", không chỉ nhóm rẻ
+  nhất; phim, data, điện nước dùng `priceOk`; lý do loại nêu đúng vé / tổng. Hai preset nhà cung cấp mới `price_up` / `price_down`
+  (±30k mỗi vé) để thử đổi giá sau khi tạo đơn.
+- **Thẻ ủy quyền** (`PriceInput.tsx`, `MandateCard.tsx`): ô Tổng tiền / Mỗi vé / Giá gói / Hạn mức chọn <, ≤, >, ≥, =, Khoảng; khoảng
+  ngược báo ngay dưới ô; "≥ / >" nhắc "không có mức trần"; ô "Giá này áp cho" với hai nút Mỗi vé / Tổng tiền khi chưa rõ phạm vi.
+
+## Kiểm tra đã chạy (chặng 2–3)
+
+- `tsc`, `eslint` sạch; `vitest` toàn bộ 695/695 (database Docker cổng 5434, AI và MoMo giả lập), chạy 3 lần. Một lần trước đó
+  `utility.db` DI-01 hỏng một lần rồi qua khi chạy riêng và ở hai lượt toàn bộ sau: chưa tìm ra nguyên nhân, ghi lại để theo dõi.
+- Nhóm A `tests/price.test.ts` (21): biên 149.999 / 150.000 / 150.001 cho cả năm toán tử, khoảng 4 kiểu biên, khoảng rỗng, mỗi vé và
+  tổng không lấy trung bình, dữ liệu cũ.
+- Nhóm B `tests/price-language.test.ts` (47) + `ai-parse.test.ts` (hợp đồng `price_conditions`): câu tiếng Việt có dấu / không dấu /
+  viết tắt, AI trả sai cách so.
+- Nhóm C `tests/price-pay.db.test.ts` (5, route thật + database test): "tổng đúng giá 900k", "không dưới 900k" + nhà cung cấp giảm
+  giá, "mỗi vé trên 400k nhưng dưới 460k" với vé lẫn tầng và tăng giá, "đúng 450k" chưa rõ phạm vi, giấy cũ "≤ 900k" trả được.
+- Nhóm D `tests/price-search.test.ts` (13): tìm / chọn ghế / kiểm tra đơn của cả bốn dịch vụ.
+- Kịch bản trình duyệt `price-ui` (17 kiểm tra): ký hiệu đủ, khoảng ngược báo tại ô và xác nhận bị từ chối (không tự đảo), khoảng
+  "> 800k và ≤ 900k" cho kết quả đúng, chọn Mỗi vé cho "đúng 110k", nhắc không trần, 390px không tràn.
+
+## Kiểm tra đã chạy (chặng 1)
 
 - Chặng 1:
   - `tsc` và `eslint` sạch.

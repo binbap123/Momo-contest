@@ -295,7 +295,8 @@ describe("busApi (transaction giả, không cần database)", () => {
 describe("kịch bản sửa đơn của bảng nhà cung cấp", () => {
   it("có đủ các kịch bản đã khai báo", () => {
     expect(Object.keys(BUS_PRESETS)).toEqual(
-      ["upper_deck", "other_pair", "across_aisle", "later_trip", "add_fee", "foreign_payee", "drop_seats", "other_operator", "back_of_bus"]);
+      ["upper_deck", "other_pair", "across_aisle", "later_trip", "add_fee", "foreign_payee", "drop_seats", "other_operator", "back_of_bus",
+        "price_up", "price_down"]);
   });
 
   it("upper_deck (XE-01): CHẶN, tổng giữ nguyên", async () => {

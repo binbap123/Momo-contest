@@ -11,14 +11,17 @@ export const SERVICE_VALUES = ["bus", "movie", "electricity", "water", "mobile_d
 
 type FieldSpec =
   | { kind: "enum"; values: readonly string[]; nullable: false; description?: string }
-  | { kind: "string" | "integer"; nullable: true; description?: string }
+  | { kind: "string" | "integer" | "boolean"; nullable: true; description?: string }
   | { kind: "string_array"; nullable: false; description?: string }
   /** Mảng object phẳng, mọi thuộc tính bắt buộc (strict của Groq đòi vậy); trường thiếu trong đầu ra cũ = mảng rỗng. */
   | { kind: "object_array"; nullable: false; optional: true; description?: string;
-      props: Record<string, { kind: "enum"; values: readonly string[]; description?: string } | { kind: "string"; nullable: true; description?: string }> };
+      props: Record<string, { kind: "enum"; values: readonly string[]; description?: string }
+        | { kind: "string" | "integer" | "boolean"; nullable: true; description?: string }> };
 
 export const AUTO_PICK_TARGETS = ["operator", "movie", "cinema", "package", "period", "any"] as const;
 export const AUTO_PICK_STANCES = ["delegate", "suggest", "forbid"] as const;
+export const PRICE_SCOPES = ["unit", "total", "unknown"] as const;
+export const PRICE_OPS_AI = ["lt", "lte", "gt", "gte", "eq", "range", "approx"] as const;
 
 const text = (description?: string): FieldSpec => ({ kind: "string", nullable: true, ...(description ? { description } : {}) });
 
@@ -51,6 +54,18 @@ export const PARSE_FIELDS: Record<keyof ParsedRaw, FieldSpec> = {
   genre_text: text("Vé phim: thể loại người dùng muốn hoặc loại trừ, chép nguyên: \"phim hoạt hình\", \"trừ phim kinh dị\"."),
   prefer_text: text("Ưu tiên khi chọn (không phải điều kiện bắt buộc), chép nguyên: \"rẻ nhất\", \"suất sớm nhất\", \"ưu tiên rẻ\"."),
   arrive_text: text("Vé xe: giờ phải đến nơi, chép nguyên: \"đến trước 8 giờ\". Không phải giờ khởi hành."),
+  price_conditions: { kind: "object_array", nullable: false, optional: true,
+    description: "Mọi điều kiện giá người dùng nói, mỗi điều kiện một phần tử. Không nói giá thì mảng rỗng. Không đoán cách so.",
+    props: {
+      scope: { kind: "enum", values: PRICE_SCOPES, description: "unit=giá mỗi vé; total=tổng tiền cả đơn, giá gói data hoặc tổng hóa đơn; unknown=không nói rõ" },
+      op: { kind: "enum", values: PRICE_OPS_AI, description: "lt=dưới; lte=tối đa/không quá; gt=trên/hơn; gte=tối thiểu/ít nhất/không dưới; eq=đúng giá; range=khoảng (từ A đến B); approx=tầm/khoảng một mức" },
+      amount_vnd: { kind: "integer", nullable: true, description: "Số tiền VND của lt/lte/gt/gte/eq/approx; null với range" },
+      min_vnd: { kind: "integer", nullable: true, description: "range: đầu dưới (VND)" },
+      min_inclusive: { kind: "boolean", nullable: true, description: "range: đầu dưới có gồm chính nó không (\"từ\", \"không dưới\" = true; \"trên\" = false)" },
+      max_vnd: { kind: "integer", nullable: true, description: "range: đầu trên (VND)" },
+      max_inclusive: { kind: "boolean", nullable: true, description: "range: đầu trên có gồm chính nó không (\"đến\", \"tối đa\" = true; \"dưới\" = false)" },
+      evidence: { kind: "string", nullable: true, description: "Chép NGUYÊN cụm giá trong câu" },
+    } },
 };
 
 export const PARSE_REQUIRED = ["service", "missing"] as const;
@@ -63,9 +78,10 @@ function geminiField(f: FieldSpec): Schema {
     case "enum": return { type: Type.STRING, enum: [...f.values], ...d };
     case "string": return { type: Type.STRING, nullable: true, ...d };
     case "integer": return { type: Type.INTEGER, nullable: true, ...d };
+    case "boolean": return { type: Type.BOOLEAN, nullable: true, ...d };
     case "string_array": return { type: Type.ARRAY, items: { type: Type.STRING }, ...d };
     case "object_array": return { type: Type.ARRAY, ...d, items: { type: Type.OBJECT,
-      properties: Object.fromEntries(Object.entries(f.props).map(([k, p]) => [k, geminiField({ ...p, nullable: p.kind === "string" } as FieldSpec)])),
+      properties: Object.fromEntries(Object.entries(f.props).map(([k, p]) => [k, geminiField({ ...p, nullable: p.kind !== "enum" } as FieldSpec)])),
       required: Object.keys(f.props) } };
   }
 }
@@ -87,9 +103,10 @@ function jsonField(f: FieldSpec): JsonSchema {
     case "enum": return { type: "string", enum: [...f.values], ...d };
     case "string": return { type: ["string", "null"], ...d };
     case "integer": return { type: ["integer", "null"], ...d };
+    case "boolean": return { type: ["boolean", "null"], ...d };
     case "string_array": return { type: "array", items: { type: "string" }, ...d };
     case "object_array": return { type: "array", ...d, items: { type: "object",
-      properties: Object.fromEntries(Object.entries(f.props).map(([k, p]) => [k, jsonField({ ...p, nullable: p.kind === "string" } as FieldSpec)])),
+      properties: Object.fromEntries(Object.entries(f.props).map(([k, p]) => [k, jsonField({ ...p, nullable: p.kind !== "enum" } as FieldSpec)])),
       required: Object.keys(f.props), additionalProperties: false } };
   }
 }
@@ -115,11 +132,14 @@ function zodField(f: FieldSpec): z.ZodType {
     case "enum": return z.enum(f.values as [string, ...string[]]);
     case "string": return z.string().nullable().optional();
     case "integer": return z.number().int().nullable().optional();
+    case "boolean": return z.boolean().nullable().optional();
     case "string_array": return z.array(z.string());
     // Mục lạ (target/stance ngoài danh sách) làm hỏng cả mảng thì bỏ cả mảng thay vì báo lỗi hợp đồng:
     // thiếu thông tin tự chọn chỉ làm ví hỏi lại, không nguy hiểm; còn các trường chính vẫn kiểm chặt.
+    // Điều kiện giá hỏng cũng chỉ làm ví đọc giá từ câu gốc (core/intent.ts), không tự đoán.
     case "object_array": return z.array(z.object(Object.fromEntries(Object.entries(f.props).map(([k, p]) => [k,
-      p.kind === "enum" ? z.enum(p.values as [string, ...string[]]) : z.string().nullable().optional()])))).nullable().optional().catch(undefined);
+      p.kind === "enum" ? z.enum(p.values as [string, ...string[]]) : p.kind === "integer" ? z.number().int().nullable().optional()
+        : p.kind === "boolean" ? z.boolean().nullable().optional() : z.string().nullable().optional()])))).nullable().optional().catch(undefined);
   }
 }
 

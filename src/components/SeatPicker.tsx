@@ -1,13 +1,14 @@
 "use client";
 // Sơ đồ ghế của một suất chiếu: AI gợi ý ghế, người dùng bấm để đổi. Máy chủ kiểm lại khi tạo đơn cuối.
 import { vnd } from "./format";
+import { ticketPriceIssues, type PriceCond } from "@/core/price";
 import { Icon } from "./icons";
 
 type LayoutSeat = { code: string; row: string; number: number; block: number };
 
 export type SeatPickData = {
   showId: string; quantity: number; seatsAdjacent: boolean; priceVnd: number;
-  budget: { op: "lte" | "lt"; amountVnd: number };
+  budget?: PriceCond; unitPrice?: PriceCond; // cùng bộ so sánh với máy chủ (core/price.ts)
   layout: LayoutSeat[]; taken: string[];
 };
 
@@ -20,11 +21,8 @@ export function seatProblem(d: SeatPickData, picked: string[]): string | null {
     const ok = seats.every((s, i) => i === 0 || (s.row === seats[i - 1].row && s.block === seats[i - 1].block && s.number === seats[i - 1].number + 1));
     if (!ok) return "Bạn đã dặn ghế cạnh nhau: chọn các ghế liền nhau, cùng hàng, không cách lối đi.";
   }
-  const total = picked.length * d.priceVnd;
-  if (!(d.budget.op === "lte" ? total <= d.budget.amountVnd : total < d.budget.amountVnd)) {
-    return `Tổng ${vnd(total)} vượt ngân sách ${vnd(d.budget.amountVnd)}.`;
-  }
-  return null;
+  const price = ticketPriceIssues(d, picked.map((code) => ({ code, amountVnd: d.priceVnd })));
+  return price[0]?.reason ?? null;
 }
 
 export function SeatPicker({ data, picked, onChange, disabled }: {

@@ -6,7 +6,8 @@ import { places, resolvePlace, type Place } from "@/services/utility/data";
 import { accentDateWords, deaccent } from "./text";
 import { cities, meansAnyOperator, operators, resolveCity, resolveOperators } from "@/services/bus/data";
 import { cinemas, findCinemaInText, findMovieInText, meansAnyCinema, movies, resolveCinema, resolveMovie } from "@/services/movie/data";
-import { applyIntent, type IntentReport, type IntentCheck } from "./intent";
+import { applyIntent, readPrices, type IntentReport, type IntentCheck } from "./intent";
+import { PRICE_OPS, type PriceOp } from "./price";
 import { AUTO_FIELDS, findArrivePhrase, readAutoPick } from "./autopick";
 import type { AutoPick, AutoTarget } from "./mandate";
 import { findPlaceByCode } from "@/services/utility/data";
@@ -31,25 +32,54 @@ export function parseVnd(text: string): number | null {
   return Number.isFinite(n) && n > 0 ? Math.round(n) : null;
 }
 
-// So không dấu để hiểu cả câu gõ không dấu. "chưa tới", "không đến" là nhỏ hơn hẳn (<), như "dưới".
-const LT_WORDS = "duoi|nho hon|it hon|thap hon|chua toi|chua den|khong toi|khong den|khong toi muc";
-const LTE_WORDS = "toi da|khong qua|nhieu nhat|trong vong|max|tro xuong|do lai";
-
-export function parseBudgetOp(text: string): "lte" | "lt" {
-  return new RegExp(LT_WORDS).test(deaccent(text)) ? "lt" : "lte";
+/** Cách so của một cụm giá ("dưới 500k" -> lt, "đúng 500k" -> eq, "không dưới 500k" -> gte), đọc bằng cùng bộ đọc với câu gốc
+ * (core/intent.ts). Cụm không có từ so sánh hoặc chỉ "tầm/khoảng" trả "lte" kèm stated = false để nơi gọi tô vàng / hỏi lại. */
+export function readPriceOp(text: string): { op: PriceOp; stated: boolean } {
+  const r = readPrices(text);
+  const it = r.kind === "read" && r.items.length === 1 ? r.items[0] : undefined;
+  const op = it && "op" in it.cond && it.cond.op !== "range" ? it.cond.op : undefined;
+  return op && it?.stated ? { op, stated: true } : { op: "lte", stated: false };
 }
 
-const OP_WORD = new RegExp(`${LT_WORDS}|${LTE_WORDS}`);
+export function parseBudgetOp(text: string): PriceOp {
+  return readPriceOp(text).op;
+}
 
 /**
  * Phép so sánh ngân sách. Đọc từ budget_text; nếu LLM bỏ mất từ so sánh ("300 nghìn" thay vì "dưới 300 nghìn")
- * thì tìm trong câu gốc một từ so sánh đứng ngay trước một con số. Không xét "dưới" lẻ ("tầng dưới") để tránh nhầm.
+ * thì tìm trong câu gốc từ so sánh đứng ngay trước đúng số tiền đó. Không xét "dưới" lẻ ("tầng dưới") để tránh nhầm.
  */
-export function budgetOp(budgetText: string | null | undefined, userText?: string): "lte" | "lt" {
-  const b = deaccent(budgetText ?? "");
-  if (OP_WORD.test(b) || !userText) return parseBudgetOp(b);
-  const m = deaccent(userText).match(new RegExp(`(${LT_WORDS}|${LTE_WORDS})\\s*(?:la\\s*)?\\d`));
-  return m ? parseBudgetOp(m[1]) : "lte";
+export function budgetOp(budgetText: string | null | undefined, userText?: string): PriceOp {
+  const own = readPriceOp(budgetText ?? "");
+  if (own.stated || !userText) return own.op;
+  const amount = budgetText ? parseVnd(budgetText) : null;
+  const r = readPrices(userText);
+  const it = r.kind === "read" ? r.items.find((x) => x.stated && "op" in x.cond && x.cond.op !== "range"
+    && (amount === null || (x.cond as { amountVnd: number }).amountVnd === amount)) : undefined;
+  return it && "op" in it.cond && it.cond.op !== "range" ? it.cond.op : "lte";
+}
+
+/** Điều kiện giá có cấu trúc của AI -> trường trên giấy ủy quyền (budget / unitPrice / pendingPrice). Phần tử hỏng thì bỏ;
+ * core/intent.ts đối chiếu lại với câu gốc nên AI đọc sai cũng không thành điều kiện. */
+export function aiPrices(list: AiPrice[] | null | undefined, service: Service, quantity: number | null | undefined) {
+  const out: { budget?: unknown; unitPrice?: unknown; pendingPrice?: unknown } = {};
+  const ticket = service === "bus" || service === "movie";
+  const int = (n: number | null | undefined) => typeof n === "number" && Number.isInteger(n) && n > 0 ? n : null;
+  for (const p of list ?? []) {
+    let cond: Record<string, unknown> | null = null;
+    if (p.op === "range") {
+      const lo = int(p.min_vnd), hi = int(p.max_vnd);
+      if (lo && hi) cond = { op: "range", min: { amountVnd: lo, inclusive: p.min_inclusive ?? true }, max: { amountVnd: hi, inclusive: p.max_inclusive ?? true } };
+    } else if (int(p.amount_vnd)) {
+      cond = p.op === "approx" ? { amountVnd: int(p.amount_vnd) } : (PRICE_OPS as readonly string[]).includes(p.op) ? { op: p.op, amountVnd: int(p.amount_vnd) } : null;
+    }
+    if (!cond) continue;
+    const capOnly = cond.op === "lt" || cond.op === "lte" || cond.op === undefined;
+    const field = !ticket ? (p.scope === "unit" ? null : "budget")
+      : quantity === 1 || p.scope === "total" ? "budget" : p.scope === "unit" ? "unitPrice" : capOnly ? "budget" : "pendingPrice";
+    if (field && out[field] === undefined) out[field] = cond;
+  }
+  return Object.keys(out).length ? out : null;
 }
 
 /** 900000 -> "900.000đ" */
@@ -278,7 +308,11 @@ export type ParsedRaw = {
   /** Thái độ với việc để ví chọn thay (xem core/autopick.ts). Đầu ra cũ / câu mẫu lưu sẵn không có trường này. */
   auto_pick?: { target: string; stance: string; evidence?: string | null }[] | null;
   genre_text?: string | null; prefer_text?: string | null; arrive_text?: string | null;
+  /** Điều kiện giá có cấu trúc (core/parseSchema.ts). Đầu ra cũ / câu mẫu không có thì đọc từ budget_text. */
+  price_conditions?: AiPrice[] | null;
 };
+export type AiPrice = { scope: string; op: string; amount_vnd?: number | null; min_vnd?: number | null; min_inclusive?: boolean | null;
+  max_vnd?: number | null; max_inclusive?: boolean | null; evidence?: string | null };
 
 export type Draft = {
   service: Service | null;
@@ -436,11 +470,13 @@ function normalizeRaw(raw: ParsedRaw, ctx: { now: Date; text?: string }): Draft 
     autoChecks.push({ field: "prefer", status: "verified", value: auto.prefer.value, evidence: { text: auto.prefer.evidence, start: -1, end: -1 } });
   }
 
-  // Ngân sách
+  // Điều kiện giá: ưu tiên bản có cấu trúc của AI, không có thì đọc budget_text như trước. intent.ts đối chiếu lại với câu gốc.
   const parsed = raw.budget_text ? parseVnd(raw.budget_text) : null;
   const amountVnd = parsed ?? raw.budget_vnd_guess ?? null;
   const isBill = service === "electricity" || service === "water"; // hóa đơn: số tiền = tổng hóa đơn đã chọn, hạn mức không bắt buộc
-  if (amountVnd === null) { if (!isBill) missing.push("budget"); }
+  const structured = aiPrices(raw.price_conditions, service, raw.quantity);
+  if (structured) Object.assign(c, structured);
+  else if (amountVnd === null) { if (!isBill) missing.push("budget"); }
   else {
     if (parsed === null) assumptions.push("budget.amountVnd");
     c.budget = { op: budgetOp(raw.budget_text, ctx.text), amountVnd };

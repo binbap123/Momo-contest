@@ -7,7 +7,8 @@ import { billPayments, bills, type MandateRow } from "@/db/schema";
 import type { ElecCond, WaterCond } from "@/core/mandate";
 import type { NewOrder, SearchOption, SearchResult } from "@/core/service-api";
 import { formatVnd } from "@/core/normalize";
-import type { Fit } from "@/core/fits";
+import { budgetFit, type Fit } from "@/core/fits";
+import { priceOk } from "@/core/price";
 import {
   type Place, type UtilityService, SERVICE_LABEL, dueDateOf, formatPeriod, maskCode, placeById, providerById,
 } from "./data";
@@ -159,18 +160,19 @@ export async function lookupBills(tx: Tx, mandate: MandateRow): Promise<SearchRe
       providerName: providerById(acc.providerId)?.name ?? acc.providerId,
       bills: rows.map((r) => ({ billCode: r.billCode, period: r.period, amountVnd: r.amountVnd, dueDate: dueDateOf(r.period), status: r.status })),
       totalVnd: total,
-      ...(b ? { withinBudget: b.op === "lte" ? total <= b.amountVnd : total < b.amountVnd } : {}),
+      ...(b ? { withinBudget: priceOk(total, b) } : {}),
     },
   };
   // Vì sao phù hợp (đặc tả 7.3): chỉ khi mọi hóa đơn còn nợ và trong hạn mức (không thì ví dừng / chặn, không có gì để "phù hợp").
-  const withinCap = !b || (b.op === "lte" ? total <= b.amountVnd : total < b.amountVnd);
+  // Hạn mức chỉ để kiểm tra: số tiền là số thật của các hóa đơn, ví không bao giờ đổi hay trả một phần cho khớp điều kiện.
+  const withinCap = !b || priceOk(total, b);
   if (rows.every((r) => r.status === "unpaid") && withinCap) {
     const fits: Fit[] = [
       { key: "place", label: "Địa điểm", detail: `${place.name}, mã khách ${maskCode(acc.customerCode)} lấy từ danh bạ` },
       { key: "provider", label: "Đơn vị thu", detail: `${providerById(acc.providerId)?.name ?? acc.providerId}, người nhận đã xác minh` },
       { key: "bills", label: "Hóa đơn", detail: `Đúng ${rows.length} hóa đơn bạn đã chọn (${rows.map((r) => `kỳ ${formatPeriod(r.period)}`).join(", ")}), còn nợ` },
       { key: "amount", label: "Số tiền", detail: `${formatVnd(total)}, đúng số phải trả trong sổ công nợ` },
-      ...(b ? [{ key: "total", label: "Hạn mức", detail: `${formatVnd(total)} ${b.op === "lte" ? "≤" : "<"} hạn mức ${formatVnd(b.amountVnd)}` }] : []),
+      ...(b ? [budgetFit(total, b, "Hạn mức")] : []),
     ];
     option.data.fits = fits;
   }
